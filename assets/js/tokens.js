@@ -489,6 +489,7 @@ function renderTokens(list, found, px, hint){
   if (found && found.__addr && found.__addr !== LAST_ADDR) return;
   // an older pass of the same wallet (A, B, back to A while A still read)
   if (found && found.__gen && found.__gen !== RUN_GEN) return;
+  overlayFresh(found);
   LAST = { found: found, px: px, hint: hint };
 
   const rows = found.map(t => {
@@ -696,6 +697,7 @@ async function loadBalances(addr, force){
     const owReady = owMarket().catch(() => null);
   // one local file, and it names assets neither the feed nor the chain will
   const listReady = cl8yList().catch(() => null);
+    const started = Date.now();
     const bank = await getJSON(LCD + '/cosmos/bank/v1beta1/balances/' + addr);
     const px = Object.assign({}, cacheGetStale('px') || {});
     prices().then(function (fresh) {
@@ -711,6 +713,7 @@ async function loadBalances(addr, force){
     const found = [];
     found.__addr = addr;
     found.__gen = gen;
+    found.__started = started;
 
     // every native denom the address actually holds, ibc ones resolved to
     // whatever they were before they crossed the bridge
@@ -935,8 +938,67 @@ async function loadBalances(addr, force){
 // the screen has to be told to look again. Two guards: never twice at once,
 // and never more often than every fifteen seconds - the chain does not move
 // faster than that, and neither should the polling.
-async function refreshBalances(force){
+/* ---------------- right after a transaction ----------------
+   A claim, a swap or a send changes a few balances, and the full pass that
+   redraws the list can take a while: it queues behind everything else on the
+   one node (positions read again, a sweep still running), and a forced pass
+   waits for a running one. So the balances alone are read first - the bank,
+   and balance{} of each token row on screen plus any token the transaction
+   named - and laid over the list at once. No pools and no sweep: the full
+   pass after it fills in the rest. A token the transaction paid out that the
+   wallet never held gets its row here and is remembered for every pass. */
+let FRESH = { addr: '', at: 0, v: {}, rows: [] };
+const FRESH_MS = 5 * 60 * 1000;
+function overlayFresh(found){
+  if (!found || FRESH.addr !== LAST_ADDR || !FRESH.at || Date.now() - FRESH.at > FRESH_MS) return;
+  // a pass that started after these reads has newer numbers of its own
+  if (found.__started && found.__started >= FRESH.at) return;
+  for (const r of found) { const k = keyOfRow(r); if (k in FRESH.v) r.v = FRESH.v[k]; }
+  for (const n of FRESH.rows) if (!found.some(r => r.contract === n.contract)) found.push(Object.assign({}, n));
+}
+async function quickBalances(addr, keys){
+  if (!addr || addr !== LAST_ADDR) return;
+  const at = Date.now();
+  const on = LAST.found.slice();
+  const v = {}, rows = [];
+  const bank = await getJSON(LCD + '/cosmos/bank/v1beta1/balances/' + addr, 8000, 2).catch(() => null);
+  if (bank) {
+    const got = {};
+    for (const b of (bank.balances || [])) if (b && /^\d+$/.test(String(b.amount))) got[b.denom] = b.amount;
+    for (const r of on) if (!r.contract && r.denom) v['native:' + r.denom] = amt(got[r.denom] || '0', r.dec != null ? r.dec : 6);
+  }
+  const cs = on.filter(r => r.contract).map(r => r.contract)
+    .concat((keys || []).filter(k => /^cw20:/.test(k)).map(k => k.slice(5)))
+    .filter((c, i, a) => a.indexOf(c) === i);
+  const bals = await mapLimit(cs, 8, c => smart(c, { balance: { address: addr } }, 2)
+    .then(r => String((r.data && r.data.balance) || '0')).catch(() => null));
+  const fresh = [];
+  for (let i = 0; i < cs.length; i++) {
+    if (bals[i] === null) continue;            // no answer is not a zero
+    const row = on.find(r => r.contract === cs[i]);
+    if (row) { v['cw20:' + cs[i]] = amt(bals[i], row.dec != null ? row.dec : 6); continue; }
+    if (Number(bals[i]) > 0) fresh.push(cs[i]);
+  }
+  for (const r of await mapLimit(fresh, 6, c => tokenRow(c, addr, bals[cs.indexOf(c)]))) if (r) rows.push(r);
+  if (addr !== LAST_ADDR) return;
+  if (rows.length) remember(addr, rows.map(r => r.contract));
+  FRESH = { addr: addr, at: at, v: v, rows: rows };
+  const list = $('#tok-list');
+  if (list && LAST.found.length) {
+    renderTokens(list, LAST.found, LAST.px, LAST.hint);
+    if (rows.length) priceRows(list, LAST.found, LAST.px).catch(() => null);
+  }
+}
+
+async function refreshBalances(force, keys){
   if (!LAST_ADDR) return;
+  // the numbers a transaction changed, on screen in a second or two; asked
+  // again a few seconds on, as a node can answer from the block before
+  if (force) {
+    const a = LAST_ADDR;
+    quickBalances(a, keys).catch(() => {});
+    setTimeout(() => { if (LAST_ADDR === a) quickBalances(a, keys).catch(() => {}); }, 5000);
+  }
   // A forced read comes from someone who knows the chain just moved. A pass
   // already running may have read the old state, and loadBalances returns at
   // once while it runs - which swallowed exactly the refresh after a send.
