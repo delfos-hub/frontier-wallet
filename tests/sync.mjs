@@ -128,7 +128,13 @@ const web = await device(PHRASE_A, ADDR_A), tg = await device(PHRASE_A, ADDR_A);
   web.set([tok('JURIS'), tok('TCO')]);
   ok('a pick on the web wallet is written', (await web.sync()) === 'written' && KV.puts === 1);
   const stored = JSON.stringify(KV.data);
-  ok('the Worker holds no address, contract or symbol', !/terra1|JURIS|TCO|cw20/.test(stored));
+  // the sealed blob is checked as bytes, not as text: its base64 can spell
+  // "TCO" by chance (about once in 150-200 runs); everything else as text
+  const recs = Object.entries(KV.data).map(([k, v]) => [k, JSON.parse(v)]);
+  const plain = JSON.stringify(recs.map(([k, r]) => [k, Object.assign({}, r, { d: undefined })]));
+  const sealed = recs.map(([, r]) => Buffer.from(String(r.d || ''), 'base64').toString('latin1')).join('');
+  ok('the Worker holds no address, contract or symbol', !/terra1|JURIS|TCO|cw20/.test(plain) && !/terra1|JURIS|cw20/.test(sealed) &&
+    recs.every(([, r]) => /^[A-Za-z0-9+/]+=*$/.test(String(r.d)) && Buffer.from(r.d, 'base64').toString('base64') === r.d));
   ok('nor the token that guards the record', (() => { const rec = JSON.parse(Object.values(KV.data)[0]); return /^[0-9a-f]{64}$/.test(rec.a) && !stored.includes(Object.keys(KV.data)[0].slice(4) + rec.a); })());
   ok('the Mini App opens with the same list', (await tg.sync()) === 'read' && tg.list() === 'JURIS,TCO');
   ok('reading wrote nothing', KV.puts === 1);
