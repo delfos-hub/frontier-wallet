@@ -434,6 +434,8 @@ async function review(){
   const out = $('#send-out');
   const to = $('#send-to').value.trim();
   let human = $('#send-amt').value.trim();
+  // the field as reviewed: the send checks the form still says this
+  const typed = human;
   const memo = $('#send-memo').value.trim();
   const from = S.SAVED && S.SAVED.addr;
   const t = SEND_TOK, dec = decOf(t);
@@ -535,7 +537,7 @@ async function review(){
 
     ARMED = null;
     const b = $('#send-go');
-    if (b) b.addEventListener('click', () => confirmSend(b, to, human, memo, from, gasFee));
+    if (b) b.addEventListener('click', () => confirmSend(b, to, human, memo, from, gasFee, typed));
     // one button at a time: the reviewed send, or the review
     reviewBtn(!b);
     buzz('success');
@@ -551,14 +553,20 @@ async function review(){
 // here, and the review recomputes the real figure anyway.
 // First press arms, second sends. Deliberate rather than decorative: one
 // stray tap on a phone should not move money.
-async function confirmSend(btn, to, human, memo, from, maxFee){
+// human is the reviewed amount ({ raw }), typed the field's text at the review:
+// the text is what the form is compared with, the integer what is signed.
+// Comparing the field with { raw } never matched, so every second press went
+// back to the review instead of sending.
+async function confirmSend(btn, to, human, memo, from, maxFee, typed){
   const label = btn.textContent;
-  if (ARMED !== human + '|' + to) {
-    ARMED = human + '|' + to;
+  const arm = (human && typeof human === 'object' ? human.raw : human) + '|' + to;
+  if (typed === undefined) typed = typeof human === 'string' ? human : '';
+  if (ARMED !== arm) {
+    ARMED = arm;
     btn.textContent = 'Press again to send - this cannot be undone';
     btn.classList.add('danger');
     setTimeout(() => {
-      if (ARMED === human + '|' + to) {
+      if (ARMED === arm) {
         ARMED = null;
         btn.textContent = label;
         btn.classList.remove('danger');
@@ -567,7 +575,7 @@ async function confirmSend(btn, to, human, memo, from, maxFee){
     return;
   }
   // only what the review showed, for the form as it is now
-  if ($('#send-to').value.trim() !== to || $('#send-amt').value.trim() !== human || $('#send-memo').value.trim() !== memo) {
+  if ($('#send-to').value.trim() !== to || $('#send-amt').value.trim() !== typed || $('#send-memo').value.trim() !== memo) {
     ARMED = null; $('#send-out').innerHTML = ''; reviewBtn(true); return;
   }
   ARMED = null;

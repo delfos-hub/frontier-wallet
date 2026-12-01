@@ -157,7 +157,48 @@ group('a send review belongs to its form and names the recipient');
   ok('editing the form invalidates a review on its way', /REV\+\+;/.test(tx));
   ok('both review panels show the recipient in full', (rv.match(/line\('To', '<code class="saddr">' \+ esc\(to\) \+ '<\/code>'\)/g) || []).length === 2);
   const cs = tx.slice(tx.indexOf('async function confirmSend('));
-  ok('sending checks the form is still what was reviewed', /\$\('#send-to'\)\.value\.trim\(\) !== to \|\| \$\('#send-amt'\)\.value\.trim\(\) !== human/.test(cs));
+  ok('sending checks the form is still what was reviewed (the text as typed)', /\$\('#send-to'\)\.value\.trim\(\) !== to \|\| \$\('#send-amt'\)\.value\.trim\(\) !== typed/.test(cs));
+}
+
+group('the second press sends (it went back to the review since the amount became { raw })');
+{
+  const body = tx.slice(tx.indexOf('async function confirmSend('), tx.indexOf('/* ---------------- after the send'));
+  const mk = (fields) => {
+    const els = {};
+    const el = id => (els[id] = els[id] || { value: '', innerHTML: '', textContent: '', disabled: false, hidden: false, classList: { add(){}, remove(){} } });
+    Object.entries(fields).forEach(([k, v]) => { el(k).value = v; });
+    const sent = [], reviewed = [];
+    const run = new Function('$', 'sent', 'reviewed', `
+      let ARMED = null;
+      const SEND_TOK = { sym: 'LTK', contract: 'terra1ltk', dec: 6 };
+      const S = { MNEMONIC: 'm' }, MAINNET = {};
+      const decOf = t => t.dec, balanceOf = () => 1569.211215, isCw20 = t => !!t.contract;
+      const toRaw = (h, d) => (h && typeof h === 'object') ? h.raw : String(Math.round(Number(h) * 10 ** d));
+      const cw20Step = (t, to, human) => ({ contract: t.contract, msg: { transfer: { recipient: to, amount: toRaw(human, 6) } } });
+      const sendSwap = async (from, steps) => { sent.push(steps); return { hash: 'H' }; };
+      const sendNative = async () => { sent.push('native'); return 'H'; };
+      const reviewBtn = show => { if (show) reviewed.push(1); };
+      const buzz = () => {}, esc = String, clearSend = () => {}, go = () => {}, track = () => {};
+      const formatRaw = r => r, currentLang = () => 'en';
+      ${body}
+      return confirmSend;`);
+    return { confirmSend: run((s) => el(s.replace('#', '')), sent, reviewed), sent, reviewed, el };
+  };
+  const T = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '1569.211215', 'send-memo': '' });
+  const btn = { textContent: 'Send 1,569.211215 LTK', disabled: false, classList: { add(){}, remove(){} } };
+  const human = { raw: '1569211215' };
+  await T.confirmSend(btn, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', human, '', 'terra1me', 1000, '1569.211215');
+  ok('first press arms', /Press again/.test(btn.textContent) && T.sent.length === 0);
+  await T.confirmSend(btn, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', human, '', 'terra1me', 1000, '1569.211215');
+  ok('second press sends, without going back to the review', T.sent.length === 1 && T.reviewed.length === 0, JSON.stringify(T.sent) + ' reviewed=' + T.reviewed.length);
+  ok('the signed amount is the reviewed integer', T.sent[0][0].msg.transfer.amount === '1569211215');
+  const U = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '1569.211215', 'send-memo': '' });
+  const b2 = { textContent: 'Send', disabled: false, classList: { add(){}, remove(){} } };
+  await U.confirmSend(b2, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', human, '', 'terra1me', 1000, '1569.211215');
+  U.el('send-amt').value = '10';
+  await U.confirmSend(b2, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', human, '', 'terra1me', 1000, '1569.211215');
+  ok('a field changed between the presses still goes back to the review, nothing sent', U.sent.length === 0 && U.reviewed.length === 1);
+  ok('the review hands the field’s text on with the amount', /confirmSend\(b, to, human, memo, from, gasFee, typed\)/.test(tx) && /const typed = human;/.test(tx));
 }
 
 report();
