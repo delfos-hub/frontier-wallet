@@ -167,22 +167,24 @@ group('the second press sends (it went back to the review since the amount becam
     const els = {};
     const el = id => (els[id] = els[id] || { value: '', innerHTML: '', textContent: '', disabled: false, hidden: false, classList: { add(){}, remove(){} } });
     Object.entries(fields).forEach(([k, v]) => { el(k).value = v; });
-    const sent = [], reviewed = [];
-    const run = new Function('$', 'sent', 'reviewed', `
+    const sent = [], reviewed = [], timers = [];
+    const run = new Function('$', 'sent', 'reviewed', 'setTimeout', 'fail', `
       let ARMED = null;
       const SEND_TOK = { sym: 'LTK', contract: 'terra1ltk', dec: 6 };
       const S = { MNEMONIC: 'm' }, MAINNET = {};
       const decOf = t => t.dec, balanceOf = () => 1569.211215, isCw20 = t => !!t.contract;
       const toRaw = (h, d) => (h && typeof h === 'object') ? h.raw : String(Math.round(Number(h) * 10 ** d));
       const cw20Step = (t, to, human) => ({ contract: t.contract, msg: { transfer: { recipient: to, amount: toRaw(human, 6) } } });
-      const sendSwap = async (from, steps) => { sent.push(steps); return { hash: 'H' }; };
+      const sendSwap = async (from, steps) => { if (fail.on) throw new Error('fee estimate failed: out of gas'); sent.push(steps); return { hash: 'H' }; };
       const sendNative = async () => { sent.push('native'); return 'H'; };
       const reviewBtn = show => { if (show) reviewed.push(1); };
       const buzz = () => {}, esc = String, clearSend = () => {}, go = () => {}, track = () => {};
       const formatRaw = r => r, currentLang = () => 'en';
       ${body}
-      return confirmSend;`);
-    return { confirmSend: run((s) => el(s.replace('#', '')), sent, reviewed), sent, reviewed, el };
+      return { confirmSend, disarm: () => { ARMED = null; } };`);
+    const fail = { on: false };
+    const R = run((s) => el(s.replace('#', '')), sent, reviewed, (f, ms) => timers.push({ f, ms }), fail);
+    return { confirmSend: R.confirmSend, disarm: R.disarm, sent, reviewed, el, timers, fail };
   };
   const T = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '1569.211215', 'send-memo': '' });
   const btn = { textContent: 'Send 1,569.211215 LTK', disabled: false, classList: { add(){}, remove(){} } };
@@ -198,6 +200,29 @@ group('the second press sends (it went back to the review since the amount becam
   U.el('send-amt').value = '10';
   await U.confirmSend(b2, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', human, '', 'terra1me', 1000, '1569.211215');
   ok('a field changed between the presses still goes back to the review, nothing sent', U.sent.length === 0 && U.reviewed.length === 1);
+  // #90 review: a refusal before sending offers the fee check again
+  const F = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '5', 'send-memo': '' });
+  const b3 = { textContent: 'Send 5 LTK', disabled: false, classList: { add(){}, remove(){} } };
+  F.fail.on = true;
+  await F.confirmSend(b3, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  await F.confirmSend(b3, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  ok('the fee estimate fails at sending: the error is shown and the fee check is offered again',
+    F.sent.length === 0 && F.reviewed.length === 1 && /out of gas/.test(F.el('send-out').innerHTML) && b3.disabled === false, F.el('send-out').innerHTML);
+  F.fail.on = false;
+  // #90 review: each arming has its own timer
+  const M = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '5', 'send-memo': '' });
+  const first = { textContent: 'Send 5 LTK', disabled: false, classList: { add(){}, remove(){} } };
+  await M.confirmSend(first, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  // the memo is edited (the form drops the arming) and reviewed again: a new button
+  M.disarm(); M.el('send-memo').value = 'deposit 42';
+  const second = { textContent: 'Send 5 LTK', disabled: false, classList: { add(){}, remove(){} } };
+  await M.confirmSend(second, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, 'deposit 42', 'terra1me', 1000, '5');
+  M.timers[0].f();                        // the first arming's timer runs out now
+  ok('the first arming’s timer leaves the second one armed', /Press again/.test(second.textContent));
+  await M.confirmSend(second, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, 'deposit 42', 'terra1me', 1000, '5');
+  ok('so the next press sends: no third press', M.sent.length === 1);
+  M.timers[1].f();
+  ok('its own timer, once it has sent, changes nothing', M.sent.length === 1);
   ok('the review hands the field’s text on with the amount', /confirmSend\(b, to, human, memo, from, gasFee, typed\)/.test(tx) && /const typed = human;/.test(tx));
 }
 

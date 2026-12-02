@@ -559,9 +559,12 @@ async function review(){
 // back to the review instead of sending.
 async function confirmSend(btn, to, human, memo, from, maxFee, typed){
   const label = btn.textContent;
-  const arm = (human && typeof human === 'object' ? human.raw : human) + '|' + to;
   if (typed === undefined) typed = typeof human === 'string' ? human : '';
-  if (ARMED !== arm) {
+  // each arming is its own: a timer left from an earlier one (the same amount
+  // and recipient, before the memo was edited and reviewed again) must not
+  // disarm this one and ask for a third press (#90 review)
+  if (!ARMED || ARMED.btn !== btn) {
+    const arm = { btn: btn };
     ARMED = arm;
     btn.textContent = 'Press again to send - this cannot be undone';
     btn.classList.add('danger');
@@ -592,11 +595,14 @@ async function confirmSend(btn, to, human, memo, from, maxFee, typed){
       ? (await sendSwap(from, [cw20Step(t, to, human)], S.MNEMONIC, MAINNET, memo, maxFee)).hash
       : await sendNative(from, to, t.denom, human, memo, S.MNEMONIC, maxFee);
   } catch (e) {
-    // refused before it left: nothing moved, the form stays as it was
+    // refused before it left (the fee estimate failed, the node said no):
+    // nothing moved, the form stays as it was, and the fee check is offered
+    // again so the same transfer can be tried once more (#90 review)
     out.innerHTML = '<div class="sbad">' + esc(e.message || e) + '</div>';
     btn.disabled = false;
     btn.textContent = label;
     btn.classList.remove('danger');
+    reviewBtn(true);
     buzz('error');
     return;
   }
