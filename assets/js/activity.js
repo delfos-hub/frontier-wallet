@@ -968,8 +968,11 @@ async function pageIn(me, drawn){
   } catch (e) { if (LOADED_FOR === me) MORE = true; }
 }
 
+// the wallet whose rows the list shows now (a read or a kept list)
+let ON_SCREEN = '';
 function render(){
   const me = S.ADDR || (S.SAVED && S.SAVED.addr) || '';
+  ON_SCREEN = me;
   const list = $('#ac-list');
   const chips = $('#ac-chips');
   if (chips) chips.innerHTML = GROUPS.map(g =>
@@ -1263,12 +1266,20 @@ document.addEventListener('frontier:wallet', () => {
   // another wallet: the list shown belongs to the old one, and a read still
   // running for it must not land here
   const me = S.ADDR || (S.SAVED && S.SAVED.addr) || '';
-  if (LOADED_FOR && LOADED_FOR !== me) {
+  // judged by the rows on screen (drawn from a read or from a kept list), not
+  // only by the last read: A -> B (B's kept rows drawn) -> C must repaint too
+  if ((LOADED_FOR && LOADED_FOR !== me) || (ON_SCREEN && ON_SCREEN !== me)) {
     LOADED_FOR = ''; LOADED = ''; ALL = []; MORE = true;
-    // the old wallet's figures leave the screen now, not when the new read starts
+    // the old wallet's rows, figures and count go together, now, not when the
+    // next read starts (the tab waits for its move before reading, #77
+    // review): the new wallet's kept list if there is one, else the reading
+    // state; the chain read still waits
     clearSummary();
-    const list = document.getElementById('ac-list');
-    if (list) list.innerHTML = '<div class="empty">Reading the chain</div>';
+    const note = document.getElementById('ac-note');
+    if (note) note.textContent = '';
+    const kept = me ? cached(me) : null;
+    if (kept && kept.length) { ALL = kept.slice(); SHOWN = 40; render(); }
+    else { const list = document.getElementById('ac-list'); if (list) list.innerHTML = '<div class="empty">Reading the chain</div>'; ON_SCREEN = me; }
   }
   clearTimeout(load._pre);
   load._pre = setTimeout(() => {
@@ -1330,9 +1341,13 @@ $('#tx-copy').addEventListener('click', async function () {
   setTimeout(() => { this.textContent = back; }, 1500);
 });
 
+// Work a screen starts when it comes on waits for the move onto it to finish
+// (0.24 s on a desktop, 0.42 s on a phone): run in the same frame as the
+// switch, a repaint of a long list held the first frame of the move back.
+const later = fn => setTimeout(fn, document.documentElement.classList.contains('dk') ? 280 : 460);
 // loaded when the tab is opened, not on boot: the home screen has enough to do
 document.querySelectorAll('[data-tab="activity"]').forEach(b =>
-  b.addEventListener('click', () => { load(); }));
+  b.addEventListener('click', () => { later(load); }));
 
 /* A transaction from somewhere else in the wallet: a send that just landed,
    a notification's Details button. Read by hash if the list has not got it. */
