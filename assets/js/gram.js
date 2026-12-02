@@ -386,6 +386,9 @@ document.addEventListener('click', e => {
 // its Open button's tab) is drawn for the new one before any delay (#77 review)
 document.addEventListener('frontier:wallet', () => {
   WAITING_N = 0; HOME_TAB = '';
+  // the old wallet's waiting-buyer count leaves the card with it
+  const n = $('#xc-gram-n');
+  if (n) { n.textContent = '0'; n.hidden = true; }
   if (card && !card.hidden) homeDeal();
 });
 if (card && !card.hidden) paintMarket(keptMarket());
@@ -1443,13 +1446,14 @@ function badge(n){
 function windowLeft(t){ return t.created + (POLICY ? POLICY.answer_window_sec : 900) - now(); }
 const stillWaiting = t => windowLeft(t) > 0 && !mineFor(t.ton_lock).id;
 
-function alertTake(t){
+// the card is the maker's: dropped once another wallet is open
+function alertTake(t, me){
   notify({
     key: 'gram:take:' + t.ton_lock, kind: 'info', theme: 'gram', live: true, icon: 'GRAM',
     label: 'New buyer \u00b7 GRAM',
     title: human(t.lunc, 6) + ' LUNC for ' + human(t.gram, 9) + ' GRAM',
     text: () => 'Answer within ' + left(windowLeft(t)) + ', or the buyer\u2019s GRAM goes back and it counts as a miss.',
-    valid: () => stillWaiting(t),
+    valid: () => addrOf() === me && stillWaiting(t),
     actions: [{ label: 'Answer', primary: true, run: () => openDeal(t.ton_lock, true) }]
   });
 }
@@ -1481,10 +1485,15 @@ async function watchTakes(){
   try { d = await api('/takes?maker=' + encodeURIComponent(me)); }
   catch (e) {
     // the Worker unreachable: this device's own locks are still followed (audit D1)
+    if (addrOf() !== me) return;
     if (now() - LAST_SWEEP >= 60) { LAST_SWEEP = now(); resolveIds().then(() => checkFinished(ownDeals([]))); }
     return;
   }
+  // an answer for a wallet that is no longer open is not drawn anywhere: not
+  // on the card, the badge, the Sell tab or as a notification (#77 review)
+  if (addrOf() !== me) return;
   if (!POLICY) { try { setPolicy((await api('/offers')).policy); } catch (e) {} }
+  if (addrOf() !== me) return;
   const waiting = (d.takes || []).filter(t => t.status === 'pending' && stillWaiting(t));
   badge(waiting.length);
   const fresh = waiting.filter(t => !SEEN.has(t.ton_lock));
@@ -1500,7 +1509,7 @@ async function watchTakes(){
       resolveIds().then(() => { const own = ownDeals(takes); if (own.length) checkFinished(own); });
     }
   }
-  fresh.forEach(alertTake);
+  fresh.forEach(t => alertTake(t, me));
 }
 let LAST_SWEEP = 0;
 

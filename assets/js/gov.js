@@ -743,6 +743,17 @@ function draw(){ return isDesk() ? drawDesk() : drawPhone(); }
 // after the wallet changed is kept for that wallet but never drawn, and the
 // wallet now open gets its own read as soon as the old one ends.
 let LOADING = '', LOAD_AGAIN = false;
+// What this device kept for the wallet open now, drawn at once, or the reading
+// state: never another wallet's proposals and vote. Called the moment the tab
+// comes on (#77 review); the chain read waits for the move.
+function showFor(a){
+  if (DATA && DATA.addr === a) return;
+  const k = keptRaw(a);
+  if (k) { DATA = build(k); DATA.addr = a; draw(); return; }
+  DATA = null;
+  const body = $('#gov-body');
+  if (body) body.innerHTML = '<div class="empty"><span class="spin"></span>Reading proposals</div>';
+}
 async function loadGov(){
   const a = addrOf();
   if (LOADING) { LOAD_AGAIN = true; return; }
@@ -751,11 +762,7 @@ async function loadGov(){
   validators().catch(() => {});          // the voters list needs them; start now
   // what this device kept from the last visit, drawn at once; the chain is
   // read meanwhile and the screen redrawn when it answers
-  if (!DATA || DATA.addr !== a) {
-    const k = keptRaw(a);
-    if (k) { DATA = build(k); DATA.addr = a; draw(); }
-    else body.innerHTML = '<div class="empty"><span class="spin"></span>Reading proposals</div>';
-  }
+  showFor(a);
   try {
     const raw = await fetchRaw(a);
     keepRaw(raw);
@@ -1391,9 +1398,14 @@ const later = fn => setTimeout(fn, document.documentElement.classList.contains('
   let was = st.classList.contains('on');
   new MutationObserver(() => {
     const on = st.classList.contains('on');
-    if (on && !was) later(loadGov);
+    // this wallet's kept state at once, the chain after the move
+    if (on && !was) { showFor(addrOf()); later(loadGov); }
     was = on;
   }).observe(st, { attributes: true, attributeFilter: ['class'] });
+  // another wallet while the tab is open: the same, so no vote of the old one stays
+  document.addEventListener('frontier:wallet', () => {
+    if (st.classList.contains('on')) { showFor(addrOf()); later(loadGov); }
+  });
 })();
 
 // the wide layout comes and goes with the window (desktop.js sets html.dk)

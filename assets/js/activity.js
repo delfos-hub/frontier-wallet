@@ -968,8 +968,11 @@ async function pageIn(me, drawn){
   } catch (e) { if (LOADED_FOR === me) MORE = true; }
 }
 
+// the wallet whose rows the list shows now (a read or a kept list)
+let ON_SCREEN = '';
 function render(){
   const me = S.ADDR || (S.SAVED && S.SAVED.addr) || '';
+  ON_SCREEN = me;
   const list = $('#ac-list');
   const chips = $('#ac-chips');
   if (chips) chips.innerHTML = GROUPS.map(g =>
@@ -1263,16 +1266,20 @@ document.addEventListener('frontier:wallet', () => {
   // another wallet: the list shown belongs to the old one, and a read still
   // running for it must not land here
   const me = S.ADDR || (S.SAVED && S.SAVED.addr) || '';
-  if (LOADED_FOR && LOADED_FOR !== me) {
+  // judged by the rows on screen (drawn from a read or from a kept list), not
+  // only by the last read: A -> B (B's kept rows drawn) -> C must repaint too
+  if ((LOADED_FOR && LOADED_FOR !== me) || (ON_SCREEN && ON_SCREEN !== me)) {
     LOADED_FOR = ''; LOADED = ''; ALL = []; MORE = true;
-    // the old wallet's rows and figures go now, not when the next read starts
-    // (the tab waits for its move before reading, #77 review): the new
-    // wallet's kept list if there is one, else the reading state; the chain
-    // read still waits
+    // the old wallet's rows, figures and count go together, now, not when the
+    // next read starts (the tab waits for its move before reading, #77
+    // review): the new wallet's kept list if there is one, else the reading
+    // state; the chain read still waits
     clearSummary();
+    const note = document.getElementById('ac-note');
+    if (note) note.textContent = '';
     const kept = me ? cached(me) : null;
     if (kept && kept.length) { ALL = kept.slice(); SHOWN = 40; render(); }
-    else { const list = document.getElementById('ac-list'); if (list) list.innerHTML = '<div class="empty">Reading the chain</div>'; }
+    else { const list = document.getElementById('ac-list'); if (list) list.innerHTML = '<div class="empty">Reading the chain</div>'; ON_SCREEN = me; }
   }
   clearTimeout(load._pre);
   load._pre = setTimeout(() => {

@@ -397,7 +397,7 @@ group('rows: approvals to others, grouped unstakes, wallet switch');
   B.clearSummary();
   ok('clearSummary empties it', doc.box.hidden && doc.box.innerHTML === '' && doc.box.dataset.for === '');
   const wl = src.slice(src.indexOf("document.addEventListener('frontier:wallet'"), src.indexOf('function openLink('));
-  ok('the wallet-change event clears it at once', /if \(LOADED_FOR && LOADED_FOR !== me\) \{[\s\S]*clearSummary\(\);/.test(wl));
+  ok('the wallet-change event clears it at once', /if \(\(LOADED_FOR && LOADED_FOR !== me\) \|\| \(ON_SCREEN && ON_SCREEN !== me\)\) \{[\s\S]*clearSummary\(\);/.test(wl));
   const rd = lift(src, 'async function read(');
   ok('and read() clears it before waiting for the old wallet’s read', rd.indexOf('clearSummary()') >= 0 && rd.indexOf('clearSummary()') < rd.indexOf('while (FETCH_P)'));
 }

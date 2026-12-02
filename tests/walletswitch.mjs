@@ -131,6 +131,140 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     ok('after ' + delay + ' ms: the market read runs, B still has no deal', market === 1 && !env.shown());
   }
 }
+const gov = fs.readFileSync(path.resolve('assets/js/gov.js'), 'utf8');
+const C3 = 'terra1' + 'c'.repeat(38);
+// the Activity handler with a render that marks the wallet on screen as the real one does
+const mkAct = (P, C, S, cachedFor, chainFor) => new Function('document', 'S', 'setTimeout', 'clearTimeout', 'cachedFor', 'chainFor',
+  `let ALL = [], LOADED = '', LOADED_FOR = '', MORE = true, SHOWN = 40, ON_SCREEN = '';
+   const $ = s => document.getElementById(s.replace('#', ''));
+   const cached = me => cachedFor[me] || null;
+   const clearSummary = () => { document.getElementById('ac-sum').innerHTML = ''; };
+   function render(){ ON_SCREEN = S.ADDR;
+     document.getElementById('ac-list').innerHTML = ALL.map(t => '<div class="ac-row" data-h="' + t.txhash + '">' + t.txhash + '</div>').join('');
+     document.getElementById('ac-note').textContent = ALL.length ? ALL.length + ' transactions read so far.' : ''; }
+   function load(){ const me = S.ADDR; if (LOADED === me) return; LOADED_FOR = me; ALL = chainFor[me].slice(); LOADED = me; render(); }
+   ${act.slice(act.indexOf('const later = fn =>'), act.indexOf(';', act.indexOf('const later = fn =>')) + 1)}
+   ${act.slice(act.indexOf("document.addEventListener('frontier:wallet', () => {"), act.indexOf('});', act.indexOf("document.addEventListener('frontier:wallet', () => {")) + 3)}
+   return { load, later, rows: () => document.getElementById('ac-list').innerHTML, note: () => document.getElementById('ac-note').textContent };`)(P.doc, S, C.setTimeout, C.clearTimeout, cachedFor, chainFor);
+
+for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]) {
+  group('#77 review on 5dfbf17, ' + where + ' (' + delay + ' ms)');
+  // Activity: A -> B (B's kept row drawn, Activity not opened) -> C
+  {
+    const P = page(), C = clock(), S = { ADDR: A };
+    P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
+    const env = mkAct(P, C, S, { [B]: [{ txhash: 'Bkept' }] }, { [A]: [{ txhash: 'A1' }], [B]: [{ txhash: 'B1' }], [C3]: [{ txhash: 'C1' }] });
+    env.load();
+    S.ADDR = B; P.fire('frontier:wallet');
+    ok('A -> B: B’s kept row, nothing of A’s', /Bkept/.test(env.rows()) && !/A1/.test(env.rows()));
+    S.ADDR = C3; P.fire('frontier:wallet');
+    env.later(env.load);
+    ok('B -> C before C’s read: no row of B’s (or A’s), the reading state', !/Bkept|B1|A1/.test(env.rows()) && /Reading the chain/.test(env.rows()), env.rows());
+    ok('and no count from another wallet', env.note() === '', env.note());
+    C.advance(delay);
+    ok('after the read: C’s own row only', /C1/.test(env.rows()) && !/Bkept|A1/.test(env.rows()), env.rows());
+  }
+  // Activity: A (count on screen) -> empty B
+  {
+    const P = page(), C = clock(), S = { ADDR: A };
+    P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
+    const env = mkAct(P, C, S, {}, { [A]: [{ txhash: 'A1' }, { txhash: 'A2' }], [B]: [] });
+    env.load();
+    ok('A’s count is on screen', /2 transactions/.test(env.note()));
+    S.ADDR = B; P.fire('frontier:wallet'); env.later(env.load);
+    ok('A -> empty B: no count of A’s under the reading state', env.note() === '' && /Reading the chain/.test(env.rows()), env.note());
+    C.advance(delay);
+    ok('after B’s read: B’s own (empty) state, still no count of A’s', env.note() === '' && !/A1/.test(env.rows()));
+  }
+
+  // Vote: A voted Yes, B has not voted
+  {
+    const P = page(), C = clock(), S = { ADDR: A };
+    P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
+    const obs = [];
+    const kept = { [A]: { vote: 'Yes' } };
+    const reads = [];
+    const G = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'MutationObserver', 'kept', 'reads',
+      `let DATA = null;
+       const $ = s => document.getElementById(s.replace('#', ''));
+       const addrOf = () => S.ADDR;
+       const keptRaw = a => kept[a] || null;
+       const keepRaw = r => { kept[r.addr] = r; };
+       const build = k => Object.assign({}, k);
+       const esc = String;
+       const draw = () => { $('#gov-body').innerHTML = DATA.vote ? 'You voted ' + DATA.vote : 'You have not voted'; };
+       const validators = () => Promise.resolve();
+       const badgeFromData = () => {};
+       const fetchRaw = a => new Promise(r => reads.push({ a, done: v => r(Object.assign({ addr: a }, v)) }));
+       ${gov.slice(gov.indexOf('const later = fn =>'), gov.indexOf(';', gov.indexOf('const later = fn =>')) + 1)}
+       ${gov.slice(gov.indexOf("let LOADING = '', LOAD_AGAIN = false;"), gov.indexOf('/* ---------------- one proposal'))}
+       ${gov.slice(gov.indexOf("(function () {\n  const st = document.getElementById('st-gov');"), gov.indexOf('})();', gov.indexOf("(function () {\n  const st = document.getElementById('st-gov');")) + 5)}
+       return { body: () => $('#gov-body').innerHTML };`)(P.doc, S, C.setTimeout, C.clearTimeout,
+       class { constructor(cb){ this.cb = cb; } observe(el){ obs.push({ el, cb: this.cb }); } }, kept, reads);
+    const st = P.el('st-gov');
+    const open = () => { st.classList.add('on'); obs.filter(o => o.el === st).forEach(o => o.cb()); };
+    const close = () => { st.classList.remove('on'); obs.filter(o => o.el === st).forEach(o => o.cb()); };
+    open(); C.advance(delay); reads.shift().done({ vote: 'Yes' }); await new Promise(r => setTimeout(r, 0));
+    ok('A’s Vote says You voted Yes', /You voted Yes/.test(G.body()), G.body());
+    close();
+    S.ADDR = B; P.fire('frontier:wallet');
+    open();
+    ok('B’s Vote opened: A’s vote is gone at once (reading state)', !/You voted Yes/.test(G.body()) && /Reading proposals/.test(G.body()), G.body());
+    C.advance(delay - 1);
+    ok('still no vote of A’s through the delay', !/You voted Yes/.test(G.body()));
+    C.advance(1);
+    ok('then B’s read starts', reads.length === 1 && reads[0].a === B);
+    reads.shift().done({ vote: '' }); await new Promise(r => setTimeout(r, 0));
+    ok('and B’s own state: not voted', /You have not voted/.test(G.body()), G.body());
+    // B with a kept state: shown at once
+    close(); S.ADDR = A; P.fire('frontier:wallet'); open();
+    ok('back to A: A’s kept vote shown at once, before the read', /You voted Yes/.test(G.body()));
+  }
+
+  // GRAM: a waiting-buyer badge on screen, and a late answer for A
+  {
+    const P = page(), C = clock(), S = { ADDR: A };
+    P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
+    const asks = [], cards = [];
+    const take = { ton_lock: 'L1', status: 'pending', created: Date.now() / 1000, lunc: '5000000', gram: '1000000000' };
+    const W = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'asks', 'cards',
+      `const $ = s => document.getElementById(s.replace('#', ''));
+       const addrOf = () => S.ADDR;
+       const card = $('#xc-gram');
+       const now = () => Date.now() / 1000;
+       const human = (raw, dec) => String(Number(raw) / Math.pow(10, dec));
+       const hm = () => '1 h'; const left = () => '10 min';
+       const buysOf = () => ({}); const ownDeals = () => []; const mineFor = () => ({});
+       const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
+       const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
+       const drawTakes = () => {}; const openDeal = () => {};
+       const api = () => new Promise(r => asks.push(r));
+       const notify = c => cards.push(c);
+       let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
+       ${lift(gram, 'function homeDeal(')}
+       ${gram.slice(gram.indexOf("document.addEventListener('frontier:wallet', () => {\n  WAITING_N = 0;"), gram.indexOf('});', gram.indexOf("document.addEventListener('frontier:wallet', () => {\n  WAITING_N = 0;")) + 3)}
+       const SEEN = new Set();
+       ${lift(gram, 'function badge(n)')}
+       ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
+       ${lift(gram, 'async function watchTakes()')}
+       let LAST_SWEEP = 0;
+       return { watchTakes, n: () => $('#xc-gram-n'), deal: () => !$('#xc-gram-deal').hidden, go: () => $('#xc-gram-deal-go').textContent };`)(P.doc, S, C.setTimeout, C.clearTimeout, asks, cards);
+    P.el('st-gram'); P.doc.hidden = false;
+    let w = W.watchTakes(); asks.shift()({ takes: [take] }); await w;
+    ok('A: one buyer waiting, the badge shows 1 and the card says Answer', W.n().hidden === false && W.n().textContent === '1' && W.deal() && W.go() === 'Answer');
+    S.ADDR = B; P.fire('frontier:wallet');
+    ok('switch to B: the badge is cleared at once', W.n().hidden === true && W.deal() === false);
+    // a poll for A still in flight lands after the switch
+    S.ADDR = A; w = W.watchTakes(); S.ADDR = B; P.fire('frontier:wallet');
+    const before = cards.length;
+    asks.shift()({ takes: [Object.assign({}, take, { ton_lock: 'L2' })] }); await w;
+    ok('A’s late answer: no badge, no Answer on B’s card, no new alert', W.n().hidden === true && W.deal() === false && cards.length === before);
+    ok('an alert raised for A is not valid once B is open', cards.every(c => !c.valid()));
+    w = W.watchTakes(); asks.shift()({ takes: [] }); await w;
+    ok('B’s own answer (no buyer): still clear', W.n().hidden === true && W.deal() === false);
+  }
+}
+ok('the real render marks the wallet whose rows are on screen', /function render\(\)\{\s*const me = [^;]+;\s*ON_SCREEN = me;/.test(act));
 ok('Home shown draws the deal at once and only delays the market read',
   /new MutationObserver\(\(\) => \{ if \(onHome\(\) && card && !card\.hidden\) \{ homeDeal\(\); later\(\(\) => homeCard\(false\)\); \} \}\)/.test(gram));
 report();
