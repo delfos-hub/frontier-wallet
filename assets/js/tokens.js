@@ -489,6 +489,7 @@ function renderTokens(list, found, px, hint){
   if (found && found.__addr && found.__addr !== LAST_ADDR) return;
   // an older pass of the same wallet (A, B, back to A while A still read)
   if (found && found.__gen && found.__gen !== RUN_GEN) return;
+  overlayFresh(found);
   LAST = { found: found, px: px, hint: hint };
 
   const rows = found.map(t => {
@@ -696,6 +697,7 @@ async function loadBalances(addr, force){
     const owReady = owMarket().catch(() => null);
   // one local file, and it names assets neither the feed nor the chain will
   const listReady = cl8yList().catch(() => null);
+    const started = Date.now();
     const bank = await getJSON(LCD + '/cosmos/bank/v1beta1/balances/' + addr);
     const px = Object.assign({}, cacheGetStale('px') || {});
     prices().then(function (fresh) {
@@ -711,6 +713,20 @@ async function loadBalances(addr, force){
     const found = [];
     found.__addr = addr;
     found.__gen = gen;
+    found.__started = started;
+    // what this pass has read: every coin (the bank answer is complete) and,
+    // below, each token contract it asked
+    found.__bank = true;
+    found.__read = new Set();
+    {
+      // LUNC for staking and fees, a confirmed zero included, unless a quick
+      // read asked after this one already set it
+      const q = FRESH.addr === addr && FRESH.v['native:uluna'];
+      if (LAST_ADDR === addr && !(q && q.at > started)) {
+        const lu = (bank.balances || []).find(b => b && b.denom === 'uluna');
+        LUNC_RAW = lu && /^\d+$/.test(String(lu.amount)) ? Number(lu.amount) : 0;
+      }
+    }
 
     // every native denom the address actually holds, ibc ones resolved to
     // whatever they were before they crossed the bridge
@@ -723,7 +739,6 @@ async function loadBalances(addr, force){
         // the denom is what a swap has to name in offer_asset; the symbol is
         // only what a human reads
         found.push({ sym: m.sym, v: amt(b.amount, m.dec), note: '', denom: b.denom, dec: m.dec });
-        if (b.denom === 'uluna' && LAST_ADDR === addr) LUNC_RAW = Number(b.amount);
       } else if (KNOWN_IBC[b.denom]) {
         // named here, ahead of the market map: two different USDCs must never
         // show under the same name, and one of them is being retired
@@ -790,6 +805,8 @@ async function loadBalances(addr, force){
     // node does not start refusing.
     const seeded = await mapLimit(firstRound, 10, c => tokenRow(c, addr, undefined, true));
     for (const r of seeded) if (r) found.push(r);
+    // a token whose read failed (no row) is not one this pass knows about
+    seeded.forEach((r, i) => { if (r) found.__read.add('cw20:' + firstRound[i]); });
     reusePools(found);
     remember(addr, seeded.filter(Boolean).map(r => r.contract));
     // From here the list is complete as far as this address knows, so the
@@ -935,8 +952,123 @@ async function loadBalances(addr, force){
 // the screen has to be told to look again. Two guards: never twice at once,
 // and never more often than every fifteen seconds - the chain does not move
 // faster than that, and neither should the polling.
-async function refreshBalances(force){
+/* ---------------- right after a transaction ----------------
+   A claim, a swap or a send changes a few balances, and the full pass that
+   redraws the list can take a while: it queues behind everything else on the
+   one node (positions read again, a sweep still running), and a forced pass
+   waits for a running one. So the balances alone are read first - the bank,
+   and balance{} of each token row on screen plus any token the transaction
+   named - and laid over the list at once. No pools and no sweep: the full
+   pass after it fills in the rest. A token the transaction paid out that the
+   wallet never held gets its row here and is remembered for every pass. */
+// Per wallet, the newest accepted quick read of each asset: its value, when
+// it was asked and its order. A slower earlier answer never replaces a later
+// one (#91 review); a full pass that started after a read has newer numbers
+// of its own and is drawn as it read.
+let FRESH = { addr: '', v: {}, rows: {} };
+let QSEQ = 0;
+const FRESH_MS = 5 * 60 * 1000;
+const freshFor = addr => { if (FRESH.addr !== addr) FRESH = { addr: addr, v: {}, rows: {} }; return FRESH; };
+// a quick read is taken only if it is newer than the one already taken
+const takeFresh = (F, k, val, at, seq) => { const e = F.v[k]; if (e && e.seq > seq) return false; F.v[k] = { v: val, at: at, seq: seq }; return true; };
+function overlayFresh(found){
+  if (!found || FRESH.addr !== LAST_ADDR) return;
+  const now = Date.now(), after = e => found.__started && found.__started >= e.at;
+  for (const r of found) {
+    const e = FRESH.v[keyOfRow(r)];
+    if (e && now - e.at < FRESH_MS && !after(e)) r.v = e.v;
+  }
+  // a token a transaction paid out for the first time keeps its row until a
+  // pass that started after it has read that very token (and so knows)
+  for (const k of Object.keys(FRESH.rows)) {
+    const e = FRESH.rows[k], val = FRESH.v[k];
+    const read = /^native:/.test(k) ? found.__bank : !!(found.__read && found.__read.has(k));
+    if (after(e) && read) { delete FRESH.rows[k]; continue; }
+    if (found.some(r => keyOfRow(r) === k)) continue;
+    const row = Object.assign({}, e.row);
+    if (val) row.v = val.v;
+    if (row.v > 0) found.push(row);
+  }
+}
+// a native row named as the full loader names it, without asking the node
+// anything (an unknown ibc hash keeps the name the loader cached, or "IBC")
+function nativeRow(denom, amount){
+  if (NATIVE[denom]) { const m = NATIVE[denom]; return { sym: m.sym, v: amt(amount, m.dec), note: '', denom: denom, dec: m.dec }; }
+  if (KNOWN_IBC[denom]) { const k = KNOWN_IBC[denom]; return { sym: k.sym, v: amt(amount, k.dec), note: k.note, denom: denom, dec: k.dec, logo: k.logo, usd: k.usd }; }
+  if (denom.startsWith('ibc/')) {
+    const mapped = knownAsset('native:' + denom);
+    if (mapped && mapped.sym) return { sym: mapped.sym, v: amt(amount, mapped.dec), note: 'IBC', denom: denom, dec: mapped.dec, logo: mapped.logo };
+    const seen = cacheGetStale('ibc:' + denom);
+    return { sym: seen && seen.sym ? clean(seen.sym, 16) : 'IBC', v: amt(amount, 6), note: seen && seen.sym ? clean(seen.note, 60) : denom.slice(4, 12) + '\u2026', denom: denom, dec: 6 };
+  }
+  return { sym: denom.toUpperCase(), v: amt(amount, 6), note: '', denom: denom, dec: 6 };
+}
+async function quickBalances(addr, keys){
+  if (!addr || addr !== LAST_ADDR) return;
+  const seq = ++QSEQ, at = Date.now();
+  const on = LAST.found.slice();
+  const named = keys || [];
+  const bank = await getJSON(LCD + '/cosmos/bank/v1beta1/balances/' + addr, 8000, 2).catch(() => null);
+  const cs = on.filter(r => r.contract).map(r => r.contract)
+    .concat(named.filter(k => /^cw20:/.test(k)).map(k => k.slice(5)))
+    .filter((c, i, a) => a.indexOf(c) === i);
+  const bals = await mapLimit(cs, 8, c => smart(c, { balance: { address: addr } }, 2)
+    .then(r => String((r.data && r.data.balance) || '0')).catch(() => null));
+  if (addr !== LAST_ADDR) return;
+  const F = freshFor(addr);
+  if (bank && Array.isArray(bank.balances)) {
+    const got = {};
+    for (const b of bank.balances) if (b && /^[a-zA-Z][a-zA-Z0-9/:._-]{2,127}$/.test(String(b.denom)) && /^\d+$/.test(String(b.amount))) got[b.denom] = b.amount;
+    // the LUNC that staking and the fee check spend from: the same answer
+    // as the number on screen, a confirmed zero included
+    if (takeFresh(F, 'native:uluna', amt(got.uluna || '0', 6), at, seq)) LUNC_RAW = Number(got.uluna || 0);
+    for (const r of on) if (!r.contract && r.denom && r.denom !== 'uluna') takeFresh(F, 'native:' + r.denom, amt(got[r.denom] || '0', r.dec != null ? r.dec : 6), at, seq);
+    // a coin the transaction named and the wallet did not show yet
+    for (const k of named.filter(k => /^native:/.test(k))) {
+      const d = k.slice(7);
+      if (on.some(r => !r.contract && r.denom === d) || !(Number(got[d]) > 0)) continue;
+      const row = nativeRow(d, got[d]);
+      if (takeFresh(F, k, row.v, at, seq) && !F.rows[k]) F.rows[k] = { row: row, at: at };
+    }
+  }
+  const fresh = [];
+  for (let i = 0; i < cs.length; i++) {
+    if (bals[i] === null) continue;            // no answer is not a zero
+    const k = 'cw20:' + cs[i];
+    const row = on.find(r => r.contract === cs[i]) || (F.rows[k] && F.rows[k].row);
+    if (row) { takeFresh(F, k, amt(bals[i], row.dec != null ? row.dec : 6), at, seq); continue; }
+    if (Number(bals[i]) > 0) fresh.push(i);
+  }
+  for (const i of fresh) {
+    const r = await tokenRow(cs[i], addr, bals[i]).catch(() => null);
+    if (!r || addr !== LAST_ADDR) continue;
+    const k = 'cw20:' + cs[i];
+    if (takeFresh(F, k, r.v, at, seq) && !F.rows[k]) F.rows[k] = { row: r, at: at };
+  }
+  if (addr !== LAST_ADDR) return;
+  const added = Object.keys(F.rows).filter(k => /^cw20:/.test(k)).map(k => k.slice(5));
+  if (added.length) remember(addr, added);
+  const list = $('#tok-list');
+  if (list && LAST.found.length) {
+    // drawn over whatever list is on screen for this wallet, even while a
+    // newer full pass is still reading (it draws its own when it is done)
+    const view = LAST.found.slice();
+    ['__addr', '__started', '__read', '__bank'].forEach(p => { view[p] = LAST.found[p]; });
+    view.__addr = addr; view.__gen = RUN_GEN;
+    renderTokens(list, view, LAST.px, LAST.hint);
+    if (fresh.length) priceRows(list, LAST.found, LAST.px).catch(() => null);
+  }
+}
+
+async function refreshBalances(force, keys){
   if (!LAST_ADDR) return;
+  // the numbers a transaction changed, on screen in a second or two; asked
+  // again a few seconds on, as a node can answer from the block before
+  if (force) {
+    const a = LAST_ADDR;
+    quickBalances(a, keys).catch(() => {});
+    setTimeout(() => { if (LAST_ADDR === a) quickBalances(a, keys).catch(() => {}); }, 5000);
+  }
   // A forced read comes from someone who knows the chain just moved. A pass
   // already running may have read the old state, and loadBalances returns at
   // once while it runs - which swallowed exactly the refresh after a send.
