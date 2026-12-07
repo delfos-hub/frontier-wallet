@@ -277,6 +277,14 @@ group('broadcast: a lost answer is uncertain, a refusal is certain (#90 review)'
   ok('HTTP 408 with an empty body: uncertain', r.err && r.err.uncertain === true);
   r = await run(json(408, { tx_response: { code: 5, raw_log: 'insufficient funds' } }));
   ok('a 408 that carries an explicit rejection stays a rejection', r.err && !r.err.uncertain && /code 5/.test(r.err.message));
+  r = await run(json(408, { tx_response: { code: 19, codespace: 'sdk', raw_log: 'tx already in mempool' } }));
+  ok('HTTP 408 carrying sdk code 19: uncertain, followed by its hash (no second payment)', r.err && r.err.uncertain === true && r.err.hash === H, r.err && r.err.message);
+  r = await run(json(502, { tx_response: { code: 19, codespace: 'sdk', raw_log: 'tx already in mempool' } }));
+  ok('HTTP 502 carrying sdk code 19: uncertain, followed by its hash', r.err && r.err.uncertain === true && r.err.hash === H, r.err && r.err.message);
+  r = await run(json(400, { tx_response: { code: 19, codespace: 'sdk', raw_log: 'tx already in mempool' } }));
+  ok('any status carrying sdk code 19 is followed, never offered again', r.err && r.err.uncertain === true && r.err.hash === H, r.err && r.err.message);
+  r = await run(json(502, { tx_response: { code: 19, codespace: 'wasm', raw_log: 'other' } }));
+  ok('a 502 with code 19 from another module stays a rejection', r.err && !r.err.uncertain && /code 19/.test(r.err.message));
   r = await run(json(200, { tx_response: { code: 19, codespace: 'wasm', raw_log: 'other' } }));
   ok('code 19 from another module is a rejection', r.err && !r.err.uncertain);
   r = await run(json(200, { tx_response: { code: 0, txhash: 'X' } }));

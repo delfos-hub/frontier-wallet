@@ -266,15 +266,17 @@ async function broadcast(raw, net = MAINNET){
     throw unsure('The node\'s answer was lost, so it may have taken this transfer.');
   }
   const res = (d && d.tx_response) || {};
+  // sdk code 19: this very transaction is already in the node's mempool (an
+  // earlier send of it got through): not a refusal, it is on its way. Checked
+  // before the HTTP status, as a gateway can wrap it in a 408 or a 502 (#90
+  // review): sending again would pay twice.
+  if (Number(res.code) === 19 && (!res.codespace || res.codespace === 'sdk')) throw unsure('The node already has this transfer and is waiting for a block.');
   if (!r.ok) {
     // a gateway that timed out may have passed it on; any other 4xx is a refusal
     if (timedOut(r.status) && !res.code) throw unsure('The node did not confirm this transfer (' + r.status + '), so it may have taken it.');
     if (res.code) throw new Error('rejected (code ' + res.code + '): ' + (res.raw_log || ''));
     throw new Error((d && d.message) || ('broadcast -> ' + r.status));
   }
-  // sdk code 19: this very transaction is already in the node's mempool (an
-  // earlier send of it got through): not a refusal, it is on its way
-  if (res.code === 19 && (!res.codespace || res.codespace === 'sdk')) throw unsure('The node already has this transfer and is waiting for a block.');
   if (res.code) throw new Error('rejected (code ' + res.code + '): ' + (res.raw_log || ''));
   mine(hash);
   return hash;
