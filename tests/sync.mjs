@@ -128,7 +128,39 @@ const web = await device(PHRASE_A, ADDR_A), tg = await device(PHRASE_A, ADDR_A);
   web.set([tok('JURIS'), tok('TCO')]);
   ok('a pick on the web wallet is written', (await web.sync()) === 'written' && KV.puts === 1);
   const stored = JSON.stringify(KV.data);
-  ok('the Worker holds no address, contract or symbol', !/terra1|JURIS|TCO|cw20/.test(stored));
+  // The record's id and metadata are checked as text. The sealed blob d is
+  // checked by what it is: canonical base64 that the wallet's own AES-GCM key
+  // opens (first 12 bytes the IV) to exactly the list picked. A text search
+  // over it, encoded or decoded, can meet "TCO" or "cw20" by chance.
+  const recs = Object.entries(KV.data).map(([k, v]) => [k, JSON.parse(v)]);
+  const plain = JSON.stringify(recs.map(([k, r]) => [k, Object.assign({}, r, { d: undefined })]));
+  const vc = await import(pathToFileURL(path.join(ROOT, 'vendor', 'crypto.js')).href);
+  const node = vc.bip32.HDKey.fromMasterSeed(await vc.bip39.mnemonicToSeed(PHRASE_A)).derive("m/44'/330'/0'/0/0");
+  const { key } = await web.m.deriveKeys(node.privateKey);
+  const opened = [];
+  for (const [, r] of recs) {
+    const raw = Buffer.from(String(r.d), 'base64');
+    try {
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.subarray(0, 12) }, key, raw.subarray(12));
+      opened.push(JSON.parse(new TextDecoder().decode(pt)));
+    } catch (e) { opened.push(null); }
+  }
+  ok('the Worker holds no address, contract or symbol: id and metadata in clear, the list only sealed',
+    recs.length === 1 && !/terra1|JURIS|TCO|cw20/.test(plain) &&
+    recs.every(([, r]) => /^[A-Za-z0-9+/]+=*$/.test(String(r.d)) && Buffer.from(r.d, 'base64').toString('base64') === r.d) &&
+    opened[0] && JSON.stringify(opened[0].s.fav.v) === JSON.stringify([tok('JURIS'), tok('TCO')]), JSON.stringify(opened));
+  // the case that failed the text search: "cw20" in the IV itself
+  {
+    const real = crypto.getRandomValues.bind(crypto);
+    crypto.getRandomValues = u => { if (u.length === 12) { u.set(Buffer.from('cw20cw20cw20')); return u; } return real(u); };
+    const d2 = await web.m.seal(key, { v: 1, s: { fav: { t: 1, v: [tok('JURIS'), tok('TCO')] } } });
+    crypto.getRandomValues = real;
+    const raw = Buffer.from(d2, 'base64');
+    let back = null;
+    try { back = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.subarray(0, 12) }, key, raw.subarray(12)))); } catch (e) {}
+    ok('an IV that spells cw20 is still just an envelope that opens to the list', raw.subarray(0, 4).toString() === 'cw20' &&
+      back && JSON.stringify(back.s.fav.v) === JSON.stringify([tok('JURIS'), tok('TCO')]));
+  }
   ok('nor the token that guards the record', (() => { const rec = JSON.parse(Object.values(KV.data)[0]); return /^[0-9a-f]{64}$/.test(rec.a) && !stored.includes(Object.keys(KV.data)[0].slice(4) + rec.a); })());
   ok('the Mini App opens with the same list', (await tg.sync()) === 'read' && tg.list() === 'JURIS,TCO');
   ok('reading wrote nothing', KV.puts === 1);
