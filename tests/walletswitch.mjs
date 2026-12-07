@@ -292,6 +292,71 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     await answer([take]);
     ok('and it does not come back on a later read', !cardUp() && shows.length === 2);
   }
+  // GRAM: older and incomplete takes answers keep the card; stale cards go in one step (#77 review on 6d15fdc)
+  {
+    const P = page(), C = clock(), S = { ADDR: A };
+    P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
+    P.doc.querySelector = () => null;
+    P.doc.createElement = () => ({ addEventListener(){}, set textContent(v){}, set className(v){}, set type(v){} });
+    ['nt-card', 'nt-btns'].forEach(id => { P.el(id).appendChild = () => {}; });
+    const shows = [];
+    const NT = new Function('document', '$', 'iconHTML', 'paintIcons', 'buzz', 'setInterval', 'clearInterval', 'window',
+      notifySrc.replace(/^import .*$/mg, '') .replace(/^export .*$/mg, '') + '\nreturn { notify, dismiss };')(
+      P.doc, q => P.doc.getElementById(q.replace('#', '')), () => '', () => {}, () => shows.push(P.el('nt-title').textContent),
+      () => 0, () => {}, {});
+    const asks = [];
+    const take = { ton_lock: 'L1', status: 'pending', created: Date.now() / 1000, lunc: '5000000', gram: '1000000000' };
+    const W = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'asks', 'notify', 'dismiss',
+      `const $ = s => document.getElementById(s.replace('#', ''));
+       const addrOf = () => S.ADDR;
+       const card = $('#xc-gram');
+       const now = () => Date.now() / 1000;
+       const human = (raw, dec) => String(Number(raw) / Math.pow(10, dec));
+       const hm = () => '1 h'; const left = () => '10 min';
+       const buysOf = () => ({}); const ownDeals = () => []; const mineFor = () => ({});
+       const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
+       const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
+       const drawTakes = () => {}; const openDeal = () => {};
+       const api = () => new Promise(r => asks.push(r));
+       let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
+       ${lift(gram, 'function homeDeal(')}
+       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
+       ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
+       ${lift(gram, 'function badge(n)')}
+       ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
+       ${lift(gram, 'async function watchTakes()')}
+       let LAST_SWEEP = 0;
+       return { watchTakes, n: () => $('#xc-gram-n'), deal: () => !$('#xc-gram-deal').hidden, go: () => $('#xc-gram-deal-go').textContent };`)(P.doc, S, C.setTimeout, C.clearTimeout, asks, NT.notify, NT.dismiss);
+    const flush = () => new Promise(r => setTimeout(r, 0));
+    const answer = async (takes) => { C.advance(0); const r = asks.shift(); if (r) r({ takes }); await flush(); await flush(); };
+    const cardUp = () => P.el('nt-card').hidden === false;
+    // one read of the takes, answered with this body
+    const raw = async (body) => { const w = W.watchTakes(); await flush(); const r = asks.shift(); r(body); await w; await flush(); };
+    const poll = takes => raw({ takes });
+    const take2 = Object.assign({}, take, { ton_lock: 'L2', lunc: '7000000' });
+    P.el('st-gram'); P.doc.hidden = false;
+    P.fire('frontier:wallet', { addr: A }); await answer([take, take2]);
+    ok('two buyers: the first card is up, the second waits in the queue', cardUp() && shows.length === 1);
+    // an older read lands after a newer one
+    const older = W.watchTakes(); const olderAsk = asks.shift();
+    const newer = W.watchTakes(); asks.shift()({ takes: [take, take2] }); await newer; await flush();
+    olderAsk({ takes: [] }); await older; await flush();
+    ok('an older answer without the buyers, landing after a newer one, keeps the card and the badge',
+      cardUp() && W.n().textContent === '2' && shows.length === 1, W.n().textContent);
+    // incomplete answers
+    await raw({});
+    ok('an answer with no takes list keeps the card', cardUp() && shows.length === 1);
+    await raw({ takes: [{ ton_lock: 'L1' }, { ton_lock: 'L2' }] });
+    ok('takes listed without a status keep their cards', cardUp() && shows.length === 1);
+    await raw({ takes: [], next: 'p2' });
+    ok('a partial list (next page) that leaves them out keeps the cards', cardUp() && shows.length === 1);
+    // both buyers gone in one confirmed answer
+    await poll([Object.assign({}, take, { status: 'answered' }), Object.assign({}, take2, { status: 'refunded' })]);
+    ok('the server confirms both are over: the card on screen goes', !cardUp());
+    ok('and the queued one is removed in the same step: no second card, no chime in between', shows.length === 1, JSON.stringify(shows));
+    await poll([take]);
+    ok('nothing comes back on the next read', !cardUp() && shows.length === 1);
+  }
   // a queued card of A, and a card of B, when A's server read says A's buyer left
   {
     const P = page(), C = clock(), S = { ADDR: A };

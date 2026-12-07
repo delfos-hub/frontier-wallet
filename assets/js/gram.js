@@ -1448,6 +1448,9 @@ async function answerTake(t, b){
 const SEEN = new Set();
 // the takes a card was raised for, and the wallet each belongs to
 const ALERTED = new Map();
+// takes reads in the order they were asked: an answer to an older read that
+// lands after a newer one was taken changes nothing (#77 review)
+let TAKES_ASK = 0, TAKES_TAKEN = 0;
 function badge(n){
   const el = $('#xc-gram-n');
   if (!el) return;
@@ -1498,6 +1501,7 @@ async function watchTakes(){
   // is claimed with the relayer down (audit E2); without one it stays quiet
   if (document.hidden && !ownDeals([]).length) return;
   let d;
+  const ask = ++TAKES_ASK;
   try { d = await api('/takes?maker=' + encodeURIComponent(me)); }
   catch (e) {
     // the Worker unreachable: this device's own locks are still followed (audit D1)
@@ -1508,21 +1512,36 @@ async function watchTakes(){
   // an answer for a wallet that is no longer open is not drawn anywhere: not
   // on the card, the badge, the Sell tab or as a notification (#77 review)
   if (addrOf() !== me) return;
+  // an answer without a list says nothing about the buyers: all kept
+  if (!d || !Array.isArray(d.takes)) return;
   if (!POLICY) { try { setPolicy((await api('/offers')).policy); } catch (e) {} }
-  if (addrOf() !== me) return;
-  const waiting = (d.takes || []).filter(t => t.status === 'pending' && stillWaiting(t));
+  if (addrOf() !== me || ask < TAKES_TAKEN) return;
+  TAKES_TAKEN = ask;
+  const waiting = d.takes.filter(t => t && t.status === 'pending' && stillWaiting(t));
   badge(waiting.length);
   const fresh = waiting.filter(t => !SEEN.has(t.ton_lock));
   waiting.forEach(t => SEEN.add(t.ton_lock));
-  // the server says this wallet's buyer no longer waits (answered, refunded,
-  // gone from the list, or its window closed): its card goes at once, from
-  // the screen or the queue (#77 review). Another wallet's cards are kept.
+  // The server says this wallet's buyer no longer waits: the take is listed
+  // with another status, its window closed, or a complete list leaves it
+  // out. Those cards all go at once, from the screen and the queue (#77
+  // review). A take listed without a readable status, or missing from a list
+  // the server marks as partial, is not known to be over: its card stays.
+  // Another wallet's cards are kept.
+  const partial = !!(d.next || d.more || d.cursor || d.truncated);
+  const over = ton => {
+    const t = d.takes.find(x => x && x.ton_lock === ton);
+    if (!t) return !partial;
+    if (typeof t.status !== 'string') return false;
+    return t.status !== 'pending' || !stillWaiting(t);
+  };
+  const gone = [];
   for (const [ton, who] of ALERTED) {
-    if (who !== me || waiting.some(t => t.ton_lock === ton)) continue;
+    if (who !== me || !over(ton)) continue;
     ALERTED.delete(ton);
-    dismiss('gram:take:' + ton, me);
+    gone.push('gram:take:' + ton);
   }
-  if ($('#st-gram').classList.contains('on')) { TAKES = d.takes || []; drawTakes(TAKES, d.stats || {}); }
+  dismiss(gone, me);
+  if ($('#st-gram').classList.contains('on')) { TAKES = d.takes; drawTakes(TAKES, d.stats || {}); }
   else {
     // off the GRAM screen, answered deals are still seen through: a GRAM
     // left to release is claimed from here (audit round 3, A)
