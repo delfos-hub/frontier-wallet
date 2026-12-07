@@ -269,6 +269,16 @@ group('broadcast: a lost answer is uncertain, a refusal is certain (#90 review)'
   ok('a 4xx refusal is certain: the retry stays open', r.err && !r.err.uncertain && /tx parse error/.test(r.err.message));
   r = await run(json(200, { tx_response: { code: 32, raw_log: 'account sequence mismatch' } }));
   ok('a non-zero code is certain', r.err && !r.err.uncertain && /code 32/.test(r.err.message));
+  r = await run(json(200, { tx_response: { code: 19, codespace: 'sdk', raw_log: 'tx already in mempool' } }));
+  ok('sdk code 19 (already in the mempool): uncertain, followed by its hash', r.err && r.err.uncertain === true && r.err.hash === H);
+  r = await run(json(408, { message: 'request timeout' }));
+  ok('HTTP 408 with no rejection from the node: uncertain', r.err && r.err.uncertain === true && r.err.hash === H);
+  r = await run(() => ({ ok: false, status: 408, json: async () => { throw new SyntaxError('not JSON'); } }));
+  ok('HTTP 408 with an empty body: uncertain', r.err && r.err.uncertain === true);
+  r = await run(json(408, { tx_response: { code: 5, raw_log: 'insufficient funds' } }));
+  ok('a 408 that carries an explicit rejection stays a rejection', r.err && !r.err.uncertain && /code 5/.test(r.err.message));
+  r = await run(json(200, { tx_response: { code: 19, codespace: 'wasm', raw_log: 'other' } }));
+  ok('code 19 from another module is a rejection', r.err && !r.err.uncertain);
   r = await run(json(200, { tx_response: { code: 0, txhash: 'X' } }));
   ok('accepted: the hash of the signed bytes, not the node\'s', r.ok === H);
 }

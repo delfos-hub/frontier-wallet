@@ -258,17 +258,23 @@ async function broadcast(raw, net = MAINNET){
       body: JSON.stringify({ tx_bytes: b64(raw), mode: 'BROADCAST_MODE_SYNC' })
     });
   } catch (e) { throw unsure('The node did not answer, so it may have taken this transfer.'); }
+  // 408 is a timeout, not a refusal: whoever timed out may have passed it on
+  const timedOut = st => st >= 500 || st === 408;
   try { d = await r.json(); }
   catch (e) {
-    if (r.status >= 400 && r.status < 500) throw new Error('broadcast -> ' + r.status);
+    if (r.status >= 400 && r.status < 500 && !timedOut(r.status)) throw new Error('broadcast -> ' + r.status);
     throw unsure('The node\'s answer was lost, so it may have taken this transfer.');
   }
   const res = (d && d.tx_response) || {};
   if (!r.ok) {
-    // a gateway that timed out may have passed it on; a 4xx is a refusal
-    if (r.status >= 500 && !res.code) throw unsure('The node did not confirm this transfer (' + r.status + '), so it may have taken it.');
+    // a gateway that timed out may have passed it on; any other 4xx is a refusal
+    if (timedOut(r.status) && !res.code) throw unsure('The node did not confirm this transfer (' + r.status + '), so it may have taken it.');
+    if (res.code) throw new Error('rejected (code ' + res.code + '): ' + (res.raw_log || ''));
     throw new Error((d && d.message) || ('broadcast -> ' + r.status));
   }
+  // sdk code 19: this very transaction is already in the node's mempool (an
+  // earlier send of it got through): not a refusal, it is on its way
+  if (res.code === 19 && (!res.codespace || res.codespace === 'sdk')) throw unsure('The node already has this transfer and is waiting for a block.');
   if (res.code) throw new Error('rejected (code ' + res.code + '): ' + (res.raw_log || ''));
   mine(hash);
   return hash;
