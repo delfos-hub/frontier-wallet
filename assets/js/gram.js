@@ -1448,9 +1448,14 @@ async function answerTake(t, b){
 const SEEN = new Set();
 // the takes a card was raised for, and the wallet each belongs to
 const ALERTED = new Map();
-// takes reads in the order they were asked: an answer to an older read that
-// lands after a newer one was taken changes nothing (#77 review)
-let TAKES_ASK = 0, TAKES_TAKEN = 0;
+// takes reads in the order they were asked, per wallet: an answer to an
+// older read for a wallet that lands after a newer one for the same wallet
+// was taken changes nothing. Another wallet's reads do not count (#77 review).
+let TAKES_ASK = 0;
+const TAKES_TAKEN = new Map();
+// per wallet, each buyer's last confirmed state: what a partial page leaves
+// out, or a take listed without a status, keeps it (#77 review)
+const TAKES_KNOWN = new Map();
 function badge(n){
   const el = $('#xc-gram-n');
   if (!el) return;
@@ -1515,33 +1520,39 @@ async function watchTakes(){
   // an answer without a list says nothing about the buyers: all kept
   if (!d || !Array.isArray(d.takes)) return;
   if (!POLICY) { try { setPolicy((await api('/offers')).policy); } catch (e) {} }
-  if (addrOf() !== me || ask < TAKES_TAKEN) return;
-  TAKES_TAKEN = ask;
-  const waiting = d.takes.filter(t => t && t.status === 'pending' && stillWaiting(t));
+  if (addrOf() !== me || ask < (TAKES_TAKEN.get(me) || 0)) return;
+  TAKES_TAKEN.set(me, ask);
+  // The list this answer confirms, merged with what was confirmed before: a
+  // take without a readable status keeps its last confirmed state, and a
+  // partial list (a next page) keeps every take it leaves out. Only a
+  // complete list can say a buyer is gone. Home's badge and Answer button,
+  // the Sell tab and the notification queue all read this one list.
+  const prev = TAKES_KNOWN.get(me) || new Map();
+  const partial = !!(d.next || d.more || d.cursor || d.truncated);
+  const list = [];
+  for (const t of d.takes) {
+    if (!t || typeof t.ton_lock !== 'string') continue;
+    if (typeof t.status === 'string') list.push(t);
+    else if (prev.has(t.ton_lock)) list.push(prev.get(t.ton_lock));
+  }
+  if (partial) for (const [ton, t] of prev) if (!list.some(x => x.ton_lock === ton)) list.push(t);
+  TAKES_KNOWN.set(me, new Map(list.map(t => [t.ton_lock, t])));
+  const waiting = list.filter(t => t.status === 'pending' && stillWaiting(t));
   badge(waiting.length);
   const fresh = waiting.filter(t => !SEEN.has(t.ton_lock));
   waiting.forEach(t => SEEN.add(t.ton_lock));
-  // The server says this wallet's buyer no longer waits: the take is listed
-  // with another status, its window closed, or a complete list leaves it
-  // out. Those cards all go at once, from the screen and the queue (#77
-  // review). A take listed without a readable status, or missing from a list
-  // the server marks as partial, is not known to be over: its card stays.
-  // Another wallet's cards are kept.
-  const partial = !!(d.next || d.more || d.cursor || d.truncated);
-  const over = ton => {
-    const t = d.takes.find(x => x && x.ton_lock === ton);
-    if (!t) return !partial;
-    if (typeof t.status !== 'string') return false;
-    return t.status !== 'pending' || !stillWaiting(t);
-  };
+  // The server says this wallet's buyer no longer waits (listed with another
+  // status, its window closed, or left out of a complete list): those cards
+  // all go at once, from the screen and the queue, together with the badge
+  // and the Answer button above. Another wallet's cards are kept.
   const gone = [];
   for (const [ton, who] of ALERTED) {
-    if (who !== me || !over(ton)) continue;
+    if (who !== me || waiting.some(t => t.ton_lock === ton)) continue;
     ALERTED.delete(ton);
     gone.push('gram:take:' + ton);
   }
   dismiss(gone, me);
-  if ($('#st-gram').classList.contains('on')) { TAKES = d.takes; drawTakes(TAKES, d.stats || {}); }
+  if ($('#st-gram').classList.contains('on')) { TAKES = list; drawTakes(TAKES, d.stats || {}); }
   else {
     // off the GRAM screen, answered deals are still seen through: a GRAM
     // left to release is claimed from here (audit round 3, A)

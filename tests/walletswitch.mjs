@@ -344,18 +344,76 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     ok('an older answer without the buyers, landing after a newer one, keeps the card and the badge',
       cardUp() && W.n().textContent === '2' && shows.length === 1, W.n().textContent);
     // incomplete answers
+    const home2 = () => W.n().hidden === false && W.n().textContent === '2' && W.deal() && W.go() === 'Answer';
     await raw({});
-    ok('an answer with no takes list keeps the card', cardUp() && shows.length === 1);
+    ok('an answer with no takes list keeps the card, the badge at 2 and Answer', cardUp() && shows.length === 1 && home2());
     await raw({ takes: [{ ton_lock: 'L1' }, { ton_lock: 'L2' }] });
-    ok('takes listed without a status keep their cards', cardUp() && shows.length === 1);
+    ok('both buyers listed without a status: card, badge 2 and Answer kept', cardUp() && shows.length === 1 && home2(), W.n().textContent);
     await raw({ takes: [], next: 'p2' });
-    ok('a partial list (next page) that leaves them out keeps the cards', cardUp() && shows.length === 1);
-    // both buyers gone in one confirmed answer
-    await poll([Object.assign({}, take, { status: 'answered' }), Object.assign({}, take2, { status: 'refunded' })]);
-    ok('the server confirms both are over: the card on screen goes', !cardUp());
-    ok('and the queued one is removed in the same step: no second card, no chime in between', shows.length === 1, JSON.stringify(shows));
-    await poll([take]);
-    ok('nothing comes back on the next read', !cardUp() && shows.length === 1);
+    ok('a partial page { takes: [], next } that leaves them out: card, badge 2 and Answer kept', cardUp() && shows.length === 1 && home2(), W.n().textContent);
+    // a complete empty list: both buyers gone, everything clears together
+    await poll([]);
+    ok('a complete empty list clears the badge and the Answer button', W.n().hidden === true && W.deal() === false);
+    ok('and the card on screen in the same step', !cardUp());
+    ok('the queued card is removed with it: no second card, no chime in between', shows.length === 1, JSON.stringify(shows));
+    await poll([]);
+    ok('nothing comes back on the next read', !cardUp() && shows.length === 1 && W.n().hidden === true);
+  }
+  // per wallet: B's read does not hide A's usable answer (#77 review on d77c3f5)
+  {
+    const P = page(), C = clock(), S = { ADDR: A };
+    P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
+    P.doc.querySelector = () => null;
+    P.doc.createElement = () => ({ addEventListener(){}, set textContent(v){}, set className(v){}, set type(v){} });
+    ['nt-card', 'nt-btns'].forEach(id => { P.el(id).appendChild = () => {}; });
+    const shows = [];
+    const NT = new Function('document', '$', 'iconHTML', 'paintIcons', 'buzz', 'setInterval', 'clearInterval', 'window',
+      notifySrc.replace(/^import .*$/mg, '') .replace(/^export .*$/mg, '') + '\nreturn { notify, dismiss };')(
+      P.doc, q => P.doc.getElementById(q.replace('#', '')), () => '', () => {}, () => shows.push(P.el('nt-title').textContent),
+      () => 0, () => {}, {});
+    const asks = [];
+    const take = { ton_lock: 'L1', status: 'pending', created: Date.now() / 1000, lunc: '5000000', gram: '1000000000' };
+    const W = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'asks', 'notify', 'dismiss',
+      `const $ = s => document.getElementById(s.replace('#', ''));
+       const addrOf = () => S.ADDR;
+       const card = $('#xc-gram');
+       const now = () => Date.now() / 1000;
+       const human = (raw, dec) => String(Number(raw) / Math.pow(10, dec));
+       const hm = () => '1 h'; const left = () => '10 min';
+       const buysOf = () => ({}); const ownDeals = () => []; const mineFor = () => ({});
+       const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
+       const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
+       const drawTakes = () => {}; const openDeal = () => {};
+       const api = () => new Promise(r => asks.push(r));
+       let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
+       ${lift(gram, 'function homeDeal(')}
+       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
+       ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
+       ${lift(gram, 'function badge(n)')}
+       ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
+       ${lift(gram, 'async function watchTakes()')}
+       let LAST_SWEEP = 0;
+       return { watchTakes, n: () => $('#xc-gram-n'), deal: () => !$('#xc-gram-deal').hidden, go: () => $('#xc-gram-deal-go').textContent };`)(P.doc, S, C.setTimeout, C.clearTimeout, asks, NT.notify, NT.dismiss);
+    const flush = () => new Promise(r => setTimeout(r, 0));
+    const answer = async (takes) => { C.advance(0); const r = asks.shift(); if (r) r({ takes }); await flush(); await flush(); };
+    const cardUp = () => P.el('nt-card').hidden === false;
+    const cleanB = () => W.n().hidden === true && W.deal() === false && !cardUp();
+    P.el('st-gram'); P.doc.hidden = false;
+    P.fire('frontier:wallet', { addr: A }); await answer([take]);
+    ok('A: a buyer, the card is up', cardUp() && shows.length === 1);
+    // a second poll for A, held open
+    const held = W.watchTakes(); const heldAns = asks.shift();
+    S.ADDR = B; P.fire('frontier:wallet', { addr: B });
+    await answer([]);
+    ok('B: its poll completes, B is clear', cleanB());
+    S.ADDR = A; P.fire('frontier:wallet', { addr: A });
+    ok('back on A: A\u2019s card is up again', cardUp());
+    C.advance(0); asks.shift()({}); await flush(); await flush();
+    ok('A\u2019s new poll returns {}: the card stays', cardUp());
+    heldAns({ takes: [] }); await held; await flush();
+    ok('the held poll for A returns a complete empty list: the card goes at once', !cardUp() && W.n().hidden === true && W.deal() === false);
+    S.ADDR = B; P.fire('frontier:wallet', { addr: B }); await answer([]);
+    ok('and B stayed clear', cleanB());
   }
   // a queued card of A, and a card of B, when A's server read says A's buyer left
   {
