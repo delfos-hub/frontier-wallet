@@ -44,7 +44,16 @@ async function tokenRow(c, addr, known, keep){
     if (own && own.logo) fixed = Object.assign({}, fixed, { logo: own.logo });
     else if (pub && pub.logo && !fixed.logo) fixed = Object.assign({}, fixed, { logo: pub.logo });
     DEC['cw20:' + c] = d.decimals;
-    const v = amt(bal.data && bal.data.balance, d.decimals);
+    // An answer without a valid balance is not a zero (#91 review): the row
+    // keeps the amount already on screen and is marked unread, or is left
+    // out when there is none.
+    const raw = cwAmount(bal);
+    let v = raw === null ? null : amt(raw, d.decimals), unread = false;
+    if (v === null) {
+      const was = LAST_ADDR === addr && LAST.found.find(r => r.contract === c);
+      if (!was || !keep) return null;
+      v = was.v; unread = true;
+    }
     if (!(v > 0) && !keep) return null;
     // No pricing here. A balance is the one read that has to happen; a price is
     // many, and making the row wait on them is what left the screen empty.
@@ -53,7 +62,8 @@ async function tokenRow(c, addr, known, keep){
     return { sym: d.symbol, v: v, dec: d.decimals, note: d.name,
              logo: fixed.logo, pool: null, contract: c,
              // fixed price only for the exact contract in KNOWN_CW20
-             usd: own && own.usd != null ? own.usd : undefined };
+             usd: own && own.usd != null ? own.usd : undefined,
+             unread: unread || undefined };
   } catch (e) { return null; }   // a dead contract must not take the screen down
 }
 
@@ -697,8 +707,9 @@ async function loadBalances(addr, force){
     const owReady = owMarket().catch(() => null);
   // one local file, and it names assets neither the feed nor the chain will
   const listReady = cl8yList().catch(() => null);
-    const started = Date.now();
-    const bank = await getJSON(LCD + '/cosmos/bank/v1beta1/balances/' + addr);
+    const started = Date.now(), order = ++ASK;
+    // every page: a coin on a later page is not a zero
+    const bank = await bankAll(addr);
     const px = Object.assign({}, cacheGetStale('px') || {});
     prices().then(function (fresh) {
       if (!fresh || (!fresh.LUNC && !fresh.USTC)) return;
@@ -714,19 +725,12 @@ async function loadBalances(addr, force){
     found.__addr = addr;
     found.__gen = gen;
     found.__started = started;
+    found.__order = order;
     // what this pass has read: every coin (the bank answer is complete) and,
     // below, each token contract it asked
     found.__bank = true;
     found.__read = new Set();
-    {
-      // LUNC for staking and fees, a confirmed zero included, unless a quick
-      // read asked after this one already set it
-      const q = FRESH.addr === addr && FRESH.v['native:uluna'];
-      if (LAST_ADDR === addr && !(q && q.at > started)) {
-        const lu = (bank.balances || []).find(b => b && b.denom === 'uluna');
-        LUNC_RAW = lu && /^\d+$/.test(String(lu.amount)) ? Number(lu.amount) : 0;
-      }
-    }
+    if (LAST_ADDR === addr) { fullRead(addr, order, true, []); fullLunc(addr, order, bank.balances); }
 
     // every native denom the address actually holds, ibc ones resolved to
     // whatever they were before they crossed the bridge
@@ -806,7 +810,10 @@ async function loadBalances(addr, force){
     const seeded = await mapLimit(firstRound, 10, c => tokenRow(c, addr, undefined, true));
     for (const r of seeded) if (r) found.push(r);
     // a token whose read failed (no row) is not one this pass knows about
-    seeded.forEach((r, i) => { if (r) found.__read.add('cw20:' + firstRound[i]); });
+    // nor one whose answer had no balance (it keeps the amount it had)
+    const readOk = (r, i) => r && !r.unread;
+    seeded.forEach((r, i) => { if (readOk(r, i)) found.__read.add('cw20:' + firstRound[i]); });
+    if (LAST_ADDR === addr) fullRead(addr, order, false, firstRound.filter((c, i) => readOk(seeded[i], i)));
     reusePools(found);
     remember(addr, seeded.filter(Boolean).map(r => r.contract));
     // From here the list is complete as far as this address knows, so the
@@ -961,19 +968,26 @@ async function loadBalances(addr, force){
    named - and laid over the list at once. No pools and no sweep: the full
    pass after it fills in the rest. A token the transaction paid out that the
    wallet never held gets its row here and is remembered for every pass. */
-// Per wallet, the newest accepted quick read of each asset: its value, when
-// it was asked and its order. A slower earlier answer never replaces a later
-// one (#91 review); a full pass that started after a read has newer numbers
-// of its own and is drawn as it read.
-let FRESH = { addr: '', v: {}, rows: {} };
-let QSEQ = 0;
+// Per wallet, the newest accepted read of each asset. Every read, quick or
+// full, takes a number from one counter when it is asked (ASK), and an answer
+// is taken only if no read asked after it has already been taken: a slower
+// earlier answer never replaces a later one, whichever kind each is (#91
+// review). The full pass records what it read (fullBank for every coin when
+// its bank answer was complete, fullCw for each token it asked), so a quick
+// answer asked before it is refused too, for the screen, the delegation
+// maximum and the fee check alike. A confirmed zero is recorded the same
+// way, with or without a row on screen.
+let FRESH = { addr: '', v: {}, rows: {}, fullBank: 0, fullCw: {} };
+let ASK = 0;
 const FRESH_MS = 5 * 60 * 1000;
-const freshFor = addr => { if (FRESH.addr !== addr) FRESH = { addr: addr, v: {}, rows: {} }; return FRESH; };
-// a quick read is taken only if it is newer than the one already taken
-const takeFresh = (F, k, val, at, seq) => { const e = F.v[k]; if (e && e.seq > seq) return false; F.v[k] = { v: val, at: at, seq: seq }; return true; };
+const freshFor = addr => { if (FRESH.addr !== addr) FRESH = { addr: addr, v: {}, rows: {}, fullBank: 0, fullCw: {} }; return FRESH; };
+const newerFull = (F, k, seq) => /^native:/.test(k) ? F.fullBank > seq : (F.fullCw[k.slice(5)] || 0) > seq;
+// would a quick read asked as `seq` still be taken for k?
+const mayTake = (F, k, seq) => !(F.v[k] && F.v[k].seq > seq) && !newerFull(F, k, seq);
+const takeFresh = (F, k, val, at, seq) => { if (!mayTake(F, k, seq)) return false; F.v[k] = { v: val, at: at, seq: seq }; return true; };
 function overlayFresh(found){
   if (!found || FRESH.addr !== LAST_ADDR) return;
-  const now = Date.now(), after = e => found.__started && found.__started >= e.at;
+  const now = Date.now(), after = e => found.__order && found.__order > e.seq;
   for (const r of found) {
     const e = FRESH.v[keyOfRow(r)];
     if (e && now - e.at < FRESH_MS && !after(e)) r.v = e.v;
@@ -990,6 +1004,41 @@ function overlayFresh(found){
     if (row.v > 0) found.push(row);
   }
 }
+// Every page of the bank's answer. A coin missing from one page may be on the
+// next, so an answer is complete only when the last page has been read; a
+// page that fails, or a cursor seen twice, makes the whole read fail (#91
+// review: a first page without LUNC had shown 0 LUNC).
+async function bankAll(addr, ms, tries){
+  const out = [], keys = new Set();
+  let key = '';
+  for (let n = 0; n < 20; n++) {
+    const j = await getJSON(LCD + '/cosmos/bank/v1beta1/balances/' + addr + (key ? '?pagination.key=' + encodeURIComponent(key) : ''), ms, tries);
+    if (!j || !Array.isArray(j.balances)) throw new Error('the bank gave no list');
+    out.push(...j.balances);
+    const next = j.pagination && j.pagination.next_key;
+    if (!next) return { balances: out };
+    if (keys.has(next)) throw new Error('the bank gave the same page again');
+    keys.add(next); key = next;
+  }
+  throw new Error('too many bank pages');
+}
+// a CW20 balance{} answer: its amount, or null when it gives none (not zero)
+const cwAmount = r => { const b = r && r.data && r.data.balance; return typeof b === 'string' && /^\d+$/.test(b) ? b : null; };
+// what the full pass read, recorded for the quick reads asked before it
+function fullRead(addr, order, bank, contracts){
+  const F = freshFor(addr);
+  if (bank) F.fullBank = Math.max(F.fullBank, order);
+  for (const c of contracts || []) F.fullCw[c] = Math.max(F.fullCw[c] || 0, order);
+}
+// LUNC for staking and fees from a complete full bank answer, a confirmed
+// zero included, unless a quick read asked after it was already taken
+function fullLunc(addr, order, balances){
+  if (LAST_ADDR !== addr) return;
+  const q = FRESH.addr === addr && FRESH.v['native:uluna'];
+  if (q && q.seq > order) return;
+  const lu = balances.find(b => b && b.denom === 'uluna');
+  LUNC_RAW = lu && /^\d+$/.test(String(lu.amount)) ? Number(lu.amount) : 0;
+}
 // a native row named as the full loader names it, without asking the node
 // anything (an unknown ibc hash keeps the name the loader cached, or "IBC")
 function nativeRow(denom, amount){
@@ -1005,30 +1054,32 @@ function nativeRow(denom, amount){
 }
 async function quickBalances(addr, keys){
   if (!addr || addr !== LAST_ADDR) return;
-  const seq = ++QSEQ, at = Date.now();
+  const seq = ++ASK, at = Date.now();
   const on = LAST.found.slice();
   const named = keys || [];
-  const bank = await getJSON(LCD + '/cosmos/bank/v1beta1/balances/' + addr, 8000, 2).catch(() => null);
+  const bank = await bankAll(addr, 8000, 2).catch(() => null);
   const cs = on.filter(r => r.contract).map(r => r.contract)
     .concat(named.filter(k => /^cw20:/.test(k)).map(k => k.slice(5)))
     .filter((c, i, a) => a.indexOf(c) === i);
   const bals = await mapLimit(cs, 8, c => smart(c, { balance: { address: addr } }, 2)
-    .then(r => String((r.data && r.data.balance) || '0')).catch(() => null));
+    .then(cwAmount).catch(() => null));
   if (addr !== LAST_ADDR) return;
   const F = freshFor(addr);
-  if (bank && Array.isArray(bank.balances)) {
+  if (bank) {
     const got = {};
     for (const b of bank.balances) if (b && /^[a-zA-Z][a-zA-Z0-9/:._-]{2,127}$/.test(String(b.denom)) && /^\d+$/.test(String(b.amount))) got[b.denom] = b.amount;
     // the LUNC that staking and the fee check spend from: the same answer
     // as the number on screen, a confirmed zero included
     if (takeFresh(F, 'native:uluna', amt(got.uluna || '0', 6), at, seq)) LUNC_RAW = Number(got.uluna || 0);
     for (const r of on) if (!r.contract && r.denom && r.denom !== 'uluna') takeFresh(F, 'native:' + r.denom, amt(got[r.denom] || '0', r.dec != null ? r.dec : 6), at, seq);
-    // a coin the transaction named and the wallet did not show yet
+    // a coin the transaction named and the wallet did not show yet; its
+    // zero is recorded too, so an older positive answer cannot bring it back
     for (const k of named.filter(k => /^native:/.test(k))) {
       const d = k.slice(7);
-      if (on.some(r => !r.contract && r.denom === d) || !(Number(got[d]) > 0)) continue;
+      if (on.some(r => !r.contract && r.denom === d)) continue;
+      if (!(Number(got[d]) > 0)) { takeFresh(F, k, 0, at, seq); continue; }
       const row = nativeRow(d, got[d]);
-      if (takeFresh(F, k, row.v, at, seq) && !F.rows[k]) F.rows[k] = { row: row, at: at };
+      if (takeFresh(F, k, row.v, at, seq) && !F.rows[k]) F.rows[k] = { row: row, at: at, seq: seq };
     }
   }
   const fresh = [];
@@ -1037,13 +1088,15 @@ async function quickBalances(addr, keys){
     const k = 'cw20:' + cs[i];
     const row = on.find(r => r.contract === cs[i]) || (F.rows[k] && F.rows[k].row);
     if (row) { takeFresh(F, k, amt(bals[i], row.dec != null ? row.dec : 6), at, seq); continue; }
-    if (Number(bals[i]) > 0) fresh.push(i);
+    // a token not on screen: its zero is recorded, a positive one gets a row
+    if (!(Number(bals[i]) > 0)) { takeFresh(F, k, 0, at, seq); continue; }
+    if (mayTake(F, k, seq)) fresh.push(i);
   }
   for (const i of fresh) {
     const r = await tokenRow(cs[i], addr, bals[i]).catch(() => null);
     if (!r || addr !== LAST_ADDR) continue;
     const k = 'cw20:' + cs[i];
-    if (takeFresh(F, k, r.v, at, seq) && !F.rows[k]) F.rows[k] = { row: r, at: at };
+    if (takeFresh(F, k, r.v, at, seq) && !F.rows[k]) F.rows[k] = { row: r, at: at, seq: seq };
   }
   if (addr !== LAST_ADDR) return;
   const added = Object.keys(F.rows).filter(k => /^cw20:/.test(k)).map(k => k.slice(5));
@@ -1053,7 +1106,7 @@ async function quickBalances(addr, keys){
     // drawn over whatever list is on screen for this wallet, even while a
     // newer full pass is still reading (it draws its own when it is done)
     const view = LAST.found.slice();
-    ['__addr', '__started', '__read', '__bank'].forEach(p => { view[p] = LAST.found[p]; });
+    ['__addr', '__started', '__order', '__read', '__bank'].forEach(p => { view[p] = LAST.found[p]; });
     view.__addr = addr; view.__gen = RUN_GEN;
     renderTokens(list, view, LAST.px, LAST.hint);
     if (fresh.length) priceRows(list, LAST.found, LAST.px).catch(() => null);

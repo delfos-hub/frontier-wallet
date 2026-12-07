@@ -31,8 +31,10 @@ function node(){
   return { q, ask,
     find: (kind, what, i = 0) => q.filter(x => x.kind === kind && (what === undefined || x.what === what))[i],
     // i counts the requests of that kind still waiting for an answer
-    bank: (amounts, i) => { const x = q.filter(x => x.kind === 'bank' && !x.done)[i]; x.done = true; x.res({ balances: Object.entries(amounts).map(([denom, amount]) => ({ denom, amount })) }); },
-    cw: (c, amount, i) => { const x = q.filter(x => x.kind === 'smart' && x.what === c && !x.done)[i]; x.done = true; x.res({ data: { balance: amount } }); } };
+    bank: (amounts, i, next) => { const x = q.filter(x => x.kind === 'bank' && !x.done)[i]; x.done = true; x.res({ balances: Object.entries(amounts).map(([denom, amount]) => ({ denom, amount })), pagination: { next_key: next || null } }); },
+    cw: (c, amount, i) => { const x = q.filter(x => x.kind === 'smart' && x.what === c && !x.done)[i]; x.done = true; x.res({ data: { balance: amount } }); },
+    // a token answer as the node gave it, balance or not
+    cwRaw: (c, body, i) => { const x = q.filter(x => x.kind === 'smart' && x.what === c && !x.done)[i]; x.done = true; x.res(body); } };
 }
 
 function wallet(N){
@@ -48,7 +50,7 @@ function wallet(N){
      const amt = (raw, dec) => Number(raw || 0) / Math.pow(10, dec);
      const $ = () => ({});
      const keyOfRow = r => r.contract ? 'cw20:' + r.contract : 'native:' + r.denom;
-     const getJSON = () => N.ask('bank');
+     const getJSON = (url) => N.ask('bank', url);
      const smart = (c) => N.ask('smart', c);
      const mapLimit = (xs, n, f) => Promise.all(xs.map(f));
      const tokenRow = async (c, addr, bal) => ({ sym: c.slice(6).toUpperCase(), v: Number(bal) / 1e6, dec: 6, contract: c });
@@ -67,14 +69,20 @@ function wallet(N){
      async function loadBalances(addr){
        if (RUNNING && RUN_FOR === addr) return;
        RUNNING = true; RUN_FOR = addr; const gen = ++RUN_GEN; LAST_ADDR = addr;
-       const started = Date.now();
-       const run = { gen, started };
+       // as the loader: its number is taken when it asks the bank
+       const started = Date.now(), order = ++ASK;
+       const run = { gen, started, order };
        runs.push(run);
-       await new Promise(r => { run.finish = (rows, read) => {
-         const f = rows.slice(); f.__addr = addr; f.__gen = gen; f.__started = started; f.__bank = true; f.__read = new Set(read || []);
+       // bank: the complete bank answer it read, as the loader passes it on
+       await new Promise(r => { run.finish = (rows, read, bank) => {
+         const f = rows.slice(); f.__addr = addr; f.__gen = gen; f.__started = started; f.__order = order; f.__bank = true; f.__read = new Set(read || []);
+         if (LAST_ADDR === addr) {
+           if (bank) { fullRead(addr, order, true, []); fullLunc(addr, order, Object.entries(bank).map(([denom, amount]) => ({ denom, amount }))); }
+           fullRead(addr, order, false, (read || []).map(k => k.slice(5)));
+         }
          renderTokens(null, f, {}, ''); RUNNING = false; r(); }; });
      }
-     ${between(src, '// Per wallet, the newest accepted quick read', 'async function refreshBalances(')}
+     ${between(src, '// Per wallet, the newest accepted read', 'async function refreshBalances(')}
      ${fnOf(src, 'async function refreshBalances(')}
      return { refreshBalances,
        open: (a, rows) => { LAST_ADDR = a; const f = rows.slice(); f.__addr = a; f.__gen = RUN_GEN; f.__started = 1; f.__bank = true; f.__read = new Set(); LAST = { found: f, px: {}, hint: '' }; },
@@ -168,7 +176,7 @@ group('staking spends the LUNC on screen');
   ok('a confirmed zero is a zero for staking too', T.luncRaw() === 0 && has(T, /LUNC=0\b/), T.luncRaw() + ' ' + T.screen());
   ok('the delegation maximum is then 0', limits({ kind: 'delegate' }).max === 0n);
   ok('the full loader sets LUNC_RAW for a confirmed zero as well, unless a newer quick read set it',
-    src.includes("LUNC_RAW = lu && /^\\d+$/.test(String(lu.amount)) ? Number(lu.amount) : 0;") && src.includes('!(q && q.at > started)'));
+    src.includes("LUNC_RAW = lu && /^\\d+$/.test(String(lu.amount)) ? Number(lu.amount) : 0;") && /fullLunc\(addr, order, bank\.balances\)/.test(src));
 }
 
 group('what is not known is not changed, and another wallet');
@@ -185,6 +193,101 @@ group('what is not known is not changed, and another wallet');
   const n = U.drawn.length;
   N2.bank({ uluna: '1' }, 0); await settle(); N2.cw(LTK, '9', 0); N2.cw(JUR, '9', 0); await settle();
   ok('reads for A that land after a switch to B are not drawn', U.drawn.length === n && U.luncRaw() === 0);
+}
+
+group('#91 review: a late quick answer cannot move staking away from Home');
+{
+  const N = node(), T = wallet(N);
+  T.open(A, rows0());
+  const lim = () => new Function('luncRaw', 'RESERVE', 'DATA', 'delegatedTo', fnOf(stake, 'function limits(f)') + '\nreturn limits;')(
+    T.luncRaw, 20000000n, {}, () => 0n)({ kind: 'delegate' }).max;
+  const done = T.refreshBalances(true, []); await settle();
+  // the full pass asked after the quick read and answers first: 150
+  T.runs[0].finish([{ sym: 'LUNC', v: 150, dec: 6, denom: 'uluna' }, { sym: 'LTK', v: 1, dec: 6, contract: LTK }, { sym: 'JURIS', v: 5, dec: 6, contract: JUR }], [], { uluna: '150000000' });
+  await done; await settle();
+  ok('the newer full read: Home 150, staking offers 130', has(T, /LUNC=150\b/) && lim() === 130000000n, T.screen() + ' ' + lim());
+  // then the older quick answer: 100
+  N.bank({ uluna: '100000000' }, 0); await settle(); N.cw(LTK, '1000000', 0); N.cw(JUR, '5000000', 0); await settle();
+  ok('the older quick answer changes neither: Home 150', has(T, /LUNC=150\b/), T.screen());
+  ok('and staking still offers 130 (fee check reads the same LUNC_RAW)', lim() === 130000000n && T.luncRaw() === 150000000, String(lim()));
+}
+
+group('#91 review: a spent reward does not come back from an older answer');
+{
+  const N = node(), T = wallet(N);
+  T.open(A, rows0());
+  T.refreshBalances(true, ['native:uusd', 'cw20:' + NEW]); await settle();
+  T.timers.find(t => t.ms === 5000).f(); await settle();
+  // the newer read (the retry) confirms zero for both, with no row on screen
+  N.bank({ uluna: '100000000' }, 1); await settle(); N.cw(LTK, '1000000', 0); N.cw(JUR, '5000000', 0); N.cw(NEW, '0', 0); await settle();
+  ok('no row for either after the confirmed zero', !has(T, /USTC=|NEW=/), T.screen());
+  // the older read then answers 7 USTC and 3 NEW
+  N.bank({ uluna: '100000000', uusd: '7000000' }, 0); await settle(); N.cw(LTK, '1000000', 0); N.cw(JUR, '5000000', 0); N.cw(NEW, '3000000', 0); await settle();
+  ok('the older positive answer recreates neither the native nor the CW20 balance', !has(T, /USTC=|NEW=/), T.screen());
+  ok('the token is not remembered from the older answer', !T.remembered.includes(NEW));
+}
+{
+  // the same with a newer full pass that read the token and found nothing
+  const N = node(), T = wallet(N);
+  T.open(A, rows0());
+  const done = T.refreshBalances(true, ['cw20:' + NEW]); await settle();
+  T.runs[0].finish(rows0(), ['cw20:' + LTK, 'cw20:' + JUR, 'cw20:' + NEW], { uluna: '100000000' }); await done; await settle();
+  N.bank({ uluna: '100000000' }, 0); await settle(); N.cw(LTK, '1000000', 0); N.cw(JUR, '5000000', 0); N.cw(NEW, '3000000', 0); await settle();
+  ok('a newer full pass that read the token wins over an older quick 3', !has(T, /NEW=/), T.screen());
+}
+
+group('#91 review: an incomplete answer is not a zero');
+{
+  const N = node(), T = wallet(N);
+  T.open(A, rows0());
+  T.refreshBalances(true, []); await settle();
+  N.bank({ uusd: '1' }, 0, 'k1'); await settle();
+  const next = N.q.find(x => x.kind === 'bank' && !x.done);
+  ok('a first bank page without LUNC but with next_key: the next page is asked', !!next && /pagination\.key=k1/.test(next.what), next && next.what);
+  ok('and nothing is drawn as zero before it is read', has(T, /LUNC=100\b/) && T.luncRaw() === 0 && T.drawn.length === 0, T.screen());
+  N.bank({ uluna: '120000000' }, 0); await settle(); N.cw(LTK, '1000000', 0); N.cw(JUR, '5000000', 0); await settle();
+  ok('LUNC from the second page: Home 120 and staking reads 120', has(T, /LUNC=120\b/) && T.luncRaw() === 120000000, T.screen());
+}
+{
+  const N = node(), T = wallet(N);
+  T.open(A, rows0());
+  T.refreshBalances(true, []); await settle();
+  N.bank({ uusd: '1' }, 0, 'k1'); await settle();
+  N.q.find(x => x.kind === 'bank' && !x.done).rej(new Error('down')); await settle();
+  N.cw(LTK, '1000000', 0); N.cw(JUR, '5000000', 0); await settle();
+  ok('a later page that fails keeps the known LUNC', has(T, /LUNC=100\b/) && T.luncRaw() === 0, T.screen());
+}
+{
+  const N = node(), T = wallet(N);
+  T.open(A, rows0());
+  T.refreshBalances(true, []); await settle();
+  N.bank({ uluna: '100000000' }, 0); await settle();
+  N.cwRaw(LTK, { data: {} }, 0); N.cwRaw(JUR, { data: { balance: 'lots' } }, 0); await settle();
+  ok('a CW20 answer without data.balance, or with an invalid one, keeps the last known amount', has(T, /LTK=1\b/) && has(T, /JURIS=5\b/), T.screen());
+  T.timers.find(t => t.ms === 5000).f(); await settle();
+  N.bank({ uluna: '100000000' }, 0); await settle(); N.cw(LTK, '0', 0); N.cw(JUR, '0', 0); await settle();
+  ok('a confirmed zero still updates the wallet', has(T, /LTK=0\b/) && has(T, /JURIS=0\b/), T.screen());
+}
+
+group('#91 review: the full pass keeps a token whose answer has no balance');
+{
+  const mk = (answer, onScreen) => new Function('LAST_ADDR', 'LAST', 'answer',
+    `const cacheGet = () => ({ sym: 'LTK', dec: 6, note: '' }), cacheSet = () => {}, knownAsset = () => null, KNOWN_CW20 = {}, DEC = {};
+     const clean = s => s, amt = (raw, dec) => Number(raw || 0) / Math.pow(10, dec);
+     const smart = async () => answer;
+     ${src.slice(src.indexOf('const cwAmount = r =>'), src.indexOf('\n', src.indexOf('const cwAmount = r =>')))}
+     ${fnOf(src, 'async function tokenRow(')}
+     return tokenRow;`)(A, { found: onScreen ? [{ sym: 'LTK', v: 1, dec: 6, contract: LTK }] : [] }, answer);
+  const r1 = await mk({ data: {} }, true)(LTK, A, undefined, true);
+  ok('no data.balance: the row keeps 1 and is marked unread', r1 && r1.v === 1 && r1.unread === true, JSON.stringify(r1));
+  const r2 = await mk({ data: { balance: '-5' } }, true)(LTK, A, undefined, true);
+  ok('an invalid balance: the same', r2 && r2.v === 1 && r2.unread === true, JSON.stringify(r2));
+  const r3 = await mk({ data: {} }, false)(LTK, A, undefined, true);
+  ok('with nothing known, no row rather than a zero', r3 === null);
+  const r4 = await mk({ data: { balance: '0' } }, true)(LTK, A, undefined, true);
+  ok('a confirmed zero is a zero', r4 && r4.v === 0 && !r4.unread, JSON.stringify(r4));
+  ok('an unread row is not counted as read by the pass',
+    /const readOk = \(r, i\) => r && !r\.unread;/.test(src) && /fullRead\(addr, order, false, firstRound\.filter\(\(c, i\) => readOk\(seeded\[i\], i\)\)\)/.test(src));
 }
 
 group('where it is used');
