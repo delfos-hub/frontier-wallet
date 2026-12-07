@@ -397,6 +397,9 @@ document.addEventListener('frontier:wallet', e => {
     const n = $('#xc-gram-n');
     if (n) { n.textContent = '0'; n.hidden = true; }
   }
+  // this wallet's last confirmed buyers, at once: the badge, Answer and its
+  // queued notification come back together, whatever its first read says
+  if (a !== CARD_FOR && a) badge(waitingIn(knownTakes(a)).length);
   CARD_FOR = a;
   if (card && !card.hidden) homeDeal();
   setTimeout(watchTakes, 0);
@@ -422,6 +425,8 @@ async function load(){
   showTon();
   say('#gx-status', 'Loading');
   loadMarket();
+  // the Sell screen's takes read counts in the same order as the poll's
+  const ask = ++TAKES_ASK;
   try {
     const [book, takes, bal] = await Promise.all([
       api('/offers'),
@@ -440,8 +445,13 @@ async function load(){
     BOOK = (book.offers || []).filter(o => o.maker !== me);
     drawBook();
     drawBuys();
-    TAKES = takes.takes || [];
-    drawTakes(TAKES, takes.stats || {});
+    // the same confirmed state as the poll: a partial page keeps a confirmed
+    // buyer, and a complete empty list here is not undone by a later partial
+    // poll. Home and the notifications follow it (#77 review)
+    const list = me && addrOf() === me ? takeTakes(me, ask, takes) : null;
+    if (list) showWaiting(me, list).forEach(t => alertTake(t, me));
+    TAKES = me ? knownTakes(me) : [];
+    drawTakes(TAKES, (takes && takes.stats) || {});
     dutyPaint();
     tgStatus();
     say('#gx-status', '');
@@ -1456,6 +1466,52 @@ const TAKES_TAKEN = new Map();
 // per wallet, each buyer's last confirmed state: what a partial page leaves
 // out, or a take listed without a status, keeps it (#77 review)
 const TAKES_KNOWN = new Map();
+// An answer to a takes read (the Sell screen's or the poll's), asked as
+// `ask`, for wallet me. Returns the list it confirms, merged with what was
+// confirmed before, or null when it changes nothing: an older read than one
+// already taken for this wallet, or an answer without a list. A take without
+// a readable status keeps its last confirmed state, and a partial list (a
+// next page) keeps every take it leaves out; only a complete list can say a
+// buyer is gone. Home's badge and Answer button, the Sell tab and the
+// notification queue all read this one list (#77 review).
+function takeTakes(me, ask, d){
+  if (!d || !Array.isArray(d.takes)) return null;
+  if (ask < (TAKES_TAKEN.get(me) || 0)) return null;
+  TAKES_TAKEN.set(me, ask);
+  const prev = TAKES_KNOWN.get(me) || new Map();
+  const partial = !!(d.next || d.more || d.cursor || d.truncated);
+  const list = [];
+  for (const t of d.takes) {
+    if (!t || typeof t.ton_lock !== 'string') continue;
+    if (typeof t.status === 'string') list.push(t);
+    else if (prev.has(t.ton_lock)) list.push(prev.get(t.ton_lock));
+  }
+  if (partial) for (const [ton, t] of prev) if (!list.some(x => x.ton_lock === ton)) list.push(t);
+  TAKES_KNOWN.set(me, new Map(list.map(t => [t.ton_lock, t])));
+  return list;
+}
+// the confirmed list a wallet has now (its last accepted answer)
+const knownTakes = me => Array.from((TAKES_KNOWN.get(me) || new Map()).values());
+const waitingIn = list => list.filter(t => t.status === 'pending' && stillWaiting(t));
+// Home's badge and Answer button and the notification queue, from one list.
+// The server says a buyer no longer waits (listed with another status, its
+// window closed, or left out of a complete list): those cards all go at
+// once, from the screen and the queue, together with the badge and the
+// button. Another wallet's cards are kept. Returns the buyers to announce.
+function showWaiting(me, list){
+  const waiting = waitingIn(list);
+  badge(waiting.length);
+  const fresh = waiting.filter(t => !SEEN.has(t.ton_lock));
+  waiting.forEach(t => SEEN.add(t.ton_lock));
+  const gone = [];
+  for (const [ton, who] of ALERTED) {
+    if (who !== me || waiting.some(t => t.ton_lock === ton)) continue;
+    ALERTED.delete(ton);
+    gone.push('gram:take:' + ton);
+  }
+  dismiss(gone, me);
+  return fresh;
+}
 function badge(n){
   const el = $('#xc-gram-n');
   if (!el) return;
@@ -1520,38 +1576,10 @@ async function watchTakes(){
   // an answer without a list says nothing about the buyers: all kept
   if (!d || !Array.isArray(d.takes)) return;
   if (!POLICY) { try { setPolicy((await api('/offers')).policy); } catch (e) {} }
-  if (addrOf() !== me || ask < (TAKES_TAKEN.get(me) || 0)) return;
-  TAKES_TAKEN.set(me, ask);
-  // The list this answer confirms, merged with what was confirmed before: a
-  // take without a readable status keeps its last confirmed state, and a
-  // partial list (a next page) keeps every take it leaves out. Only a
-  // complete list can say a buyer is gone. Home's badge and Answer button,
-  // the Sell tab and the notification queue all read this one list.
-  const prev = TAKES_KNOWN.get(me) || new Map();
-  const partial = !!(d.next || d.more || d.cursor || d.truncated);
-  const list = [];
-  for (const t of d.takes) {
-    if (!t || typeof t.ton_lock !== 'string') continue;
-    if (typeof t.status === 'string') list.push(t);
-    else if (prev.has(t.ton_lock)) list.push(prev.get(t.ton_lock));
-  }
-  if (partial) for (const [ton, t] of prev) if (!list.some(x => x.ton_lock === ton)) list.push(t);
-  TAKES_KNOWN.set(me, new Map(list.map(t => [t.ton_lock, t])));
-  const waiting = list.filter(t => t.status === 'pending' && stillWaiting(t));
-  badge(waiting.length);
-  const fresh = waiting.filter(t => !SEEN.has(t.ton_lock));
-  waiting.forEach(t => SEEN.add(t.ton_lock));
-  // The server says this wallet's buyer no longer waits (listed with another
-  // status, its window closed, or left out of a complete list): those cards
-  // all go at once, from the screen and the queue, together with the badge
-  // and the Answer button above. Another wallet's cards are kept.
-  const gone = [];
-  for (const [ton, who] of ALERTED) {
-    if (who !== me || waiting.some(t => t.ton_lock === ton)) continue;
-    ALERTED.delete(ton);
-    gone.push('gram:take:' + ton);
-  }
-  dismiss(gone, me);
+  if (addrOf() !== me) return;
+  const list = takeTakes(me, ask, d);
+  if (!list) return;
+  const fresh = showWaiting(me, list);
   if ($('#st-gram').classList.contains('on')) { TAKES = list; drawTakes(TAKES, d.stats || {}); }
   else {
     // off the GRAM screen, answered deals are still seen through: a GRAM

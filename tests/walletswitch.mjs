@@ -109,6 +109,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const homeMarket = () => { marketRead(); };
        const onHome = () => true;
        const SEEN = new Set(), watchTakes = () => {};
+       const badge = () => {}, waitingIn = () => [], knownTakes = () => [];
        function openSwap(name){ opened.push(name); }
        ${gram.slice(gram.indexOf('let HOME_AT = 0, HOME_TAB'), gram.indexOf(';', gram.indexOf('let HOME_AT = 0, HOME_TAB')) + 1)}
        ${lift(gram, 'function homeDeal(')}
@@ -358,6 +359,105 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     ok('the queued card is removed with it: no second card, no chime in between', shows.length === 1, JSON.stringify(shows));
     await poll([]);
     ok('nothing comes back on the next read', !cardUp() && shows.length === 1 && W.n().hidden === true);
+  }
+  // the Sell screen's read and the poll share one confirmed state, and a
+  // wallet's Home comes back with its notification (#77 review on d25f319)
+  {
+    const mk = () => {
+      const P = page(), C = clock(), S = { ADDR: A };
+      P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
+      const R = { rows: [], said: [], answered: 0 };
+      P.doc.querySelector = sel => { const m = /data-ton="([^"]+)"/.exec(sel); return m && R.rows.includes(m[1])
+        ? { scrollIntoView(){}, classList: { remove(){}, add(){} }, offsetWidth: 0, querySelector: () => ({}) } : null; };
+      P.doc.createElement = () => ({ addEventListener(){}, set textContent(v){}, set className(v){}, set type(v){} });
+      ['nt-card', 'nt-btns'].forEach(id => { P.el(id).appendChild = () => {}; });
+      const shows = [], cards = [];
+      const NT = new Function('document', '$', 'iconHTML', 'paintIcons', 'buzz', 'setInterval', 'clearInterval', 'window',
+        notifySrc.replace(/^import .*$/mg, '') .replace(/^export .*$/mg, '') + '\nreturn { notify, dismiss };')(
+        P.doc, q => P.doc.getElementById(q.replace('#', '')), () => '', () => {}, () => shows.push(P.el('nt-title').textContent),
+        () => 0, () => {}, {});
+      const asks = [];
+      const W = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'asks', 'notify', 'dismiss', 'R',
+        `const $ = s => document.getElementById(s.replace('#', ''));
+         const addrOf = () => S.ADDR;
+         const card = $('#xc-gram');
+         const now = () => Date.now() / 1000;
+         const human = (raw, dec) => String(Number(raw) / Math.pow(10, dec));
+         const hm = () => '1 h'; const left = () => '10 min';
+         const buysOf = () => ({}); const ownDeals = () => []; const mineFor = () => ({});
+         const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
+         let POLICY_ERR = '', BAL = 0n, MY_LIVE = 0n, BOOK = [];
+         const PAUSED_MSG = '';
+         const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
+         const NET = { lcd: '' }; const getJSON = () => Promise.resolve({});
+         const showTon = () => {}, loadMarket = () => {}, drawOffers = () => {}, drawBook = () => {}, drawBuys = () => {},
+               dutyPaint = () => {}, tgStatus = () => {}, preview = () => {}, report_ = () => {}, tonKey = () => 'k';
+         const localStorage = { getItem: () => null };
+         function say(id, t){ R.said.push(t || ''); }
+         // the Sell tab draws a row for each buyer still waiting
+         const drawTakes = l => { R.rows = l.filter(t => t.status === 'pending').map(t => t.ton_lock); };
+         const go = () => { $('#st-gram').classList.add('on'); }; const tab = () => {};
+         const answerTake = () => { R.answered++; };
+         const CSS = { escape: x => x };
+         const api = p => p === '/offers' ? Promise.resolve({ policy: {}, offers: [] }) : new Promise(r => asks.push(r));
+         let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
+         ${lift(gram, 'function homeDeal(')}
+         ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
+         ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
+         ${lift(gram, 'function badge(n)')}
+         ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
+         ${lift(gram, 'async function openDeal(')}
+         ${lift(gram, 'async function load()')}
+         ${lift(gram, 'async function watchTakes()')}
+         let LAST_SWEEP = 0;
+         return { watchTakes, load, n: () => $('#xc-gram-n'), deal: () => !$('#xc-gram-deal').hidden, go: () => $('#xc-gram-deal-go').textContent };`)(
+        P.doc, S, C.setTimeout, C.clearTimeout, asks, n => { cards.push(n); NT.notify(n); }, NT.dismiss, R);
+      P.el('st-gram'); P.doc.hidden = false;
+      const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0)); };
+      const raw = async body => { const w = W.watchTakes(); await flush(); asks.shift()(body); await w; await flush(); };
+      return { P, C, S, R, W, NT, asks, shows, cards, flush, raw, cardUp: () => P.el('nt-card').hidden === false };
+    };
+    const take = { ton_lock: 'L1', status: 'pending', created: Date.now() / 1000, lunc: '5000000', gram: '1000000000' };
+    const home = (E, k) => k ? E.W.n().hidden === false && E.W.n().textContent === String(k) && E.W.deal() && E.W.go() === 'Answer'
+                             : E.W.n().hidden === true && E.W.deal() === false;
+    // 1a. Answer on the notification, the Sell read returns a partial page
+    {
+      const E = mk();
+      E.P.fire('frontier:wallet', { addr: A }); E.C.advance(0); E.asks.shift()({ takes: [take] }); await E.flush();
+      ok('one confirmed buyer: badge 1, Answer and the card', home(E, 1) && E.cardUp() && E.cards.length === 1);
+      const od = E.cards[0].actions[0].run(); await E.flush();
+      E.asks.shift()({ takes: [], next: 'p2' });
+      for (let k = 0; k < 25; k++) { E.C.advance(250); await E.flush(); }
+      await od;
+      ok('Answer, and Sell gets { takes: [], next }: the buyer is still there, its answer sheet opens',
+        E.R.rows.includes('L1') && E.R.answered === 1, JSON.stringify(E.R));
+      ok('no “no longer waiting” message, and Home still shows 1 with Answer', !E.R.said.some(t => /no longer waiting/.test(t)) && home(E, 1));
+    }
+    // 1b. a complete empty list on Sell, then a partial poll
+    {
+      const E = mk();
+      E.P.fire('frontier:wallet', { addr: A }); E.C.advance(0); E.asks.shift()({ takes: [take] }); await E.flush();
+      const ld = E.W.load(); await E.flush(); E.asks.shift()({ takes: [] }); await ld; await E.flush();
+      ok('Sell reads a complete empty list: the row, the badge, Answer and the card go together', E.R.rows.length === 0 && home(E, 0) && !E.cardUp());
+      await E.raw({ takes: [], next: 'p2' });
+      ok('a partial poll afterwards cannot restore the row, the badge or the card', E.R.rows.length === 0 && home(E, 0) && !E.cardUp() && E.shows.length === 1);
+    }
+    // 2. back to A after an empty B, A's first read returns {}
+    {
+      const E = mk();
+      E.P.fire('frontier:wallet', { addr: A }); E.C.advance(0); E.asks.shift()({ takes: [take] }); await E.flush();
+      ok('A: badge 1, Answer and the card', home(E, 1) && E.cardUp());
+      E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); E.C.advance(0); E.asks.shift()({ takes: [] }); await E.flush();
+      ok('B is clear: no badge, no Answer, no card', home(E, 0) && !E.cardUp());
+      E.S.ADDR = A; E.P.fire('frontier:wallet', { addr: A });
+      ok('back on A, before any read: badge 1, Answer and the notification together', home(E, 1) && E.cardUp(), E.W.n().textContent);
+      E.C.advance(0); E.asks.shift()({}); await E.flush();
+      ok('A’s first read returns {}: all three stay', home(E, 1) && E.cardUp());
+      await E.raw({ takes: [] });
+      ok('a later complete empty list clears all three', home(E, 0) && !E.cardUp());
+      E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); E.C.advance(0); E.asks.shift()({ takes: [] }); await E.flush();
+      ok('and B is still clear', home(E, 0) && !E.cardUp());
+    }
   }
   // per wallet: B's read does not hide A's usable answer (#77 review on d77c3f5)
   {
