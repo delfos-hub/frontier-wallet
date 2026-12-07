@@ -233,12 +233,12 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     ['nt-card', 'nt-btns'].forEach(id => { P.el(id).appendChild = () => {}; });
     const shows = [];
     const NT = new Function('document', '$', 'iconHTML', 'paintIcons', 'buzz', 'setInterval', 'clearInterval', 'window',
-      notifySrc.replace(/^import .*$/mg, '') .replace(/^export .*$/mg, '') + '\nreturn { notify };')(
+      notifySrc.replace(/^import .*$/mg, '') .replace(/^export .*$/mg, '') + '\nreturn { notify, dismiss };')(
       P.doc, q => P.doc.getElementById(q.replace('#', '')), () => '', () => {}, () => shows.push(P.el('nt-title').textContent),
       () => 0, () => {}, {});
     const asks = [];
     const take = { ton_lock: 'L1', status: 'pending', created: Date.now() / 1000, lunc: '5000000', gram: '1000000000' };
-    const W = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'asks', 'notify',
+    const W = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'asks', 'notify', 'dismiss',
       `const $ = s => document.getElementById(s.replace('#', ''));
        const addrOf = () => S.ADDR;
        const card = $('#xc-gram');
@@ -253,12 +253,12 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
        ${lift(gram, 'function homeDeal(')}
        ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
-       const SEEN = new Set();
+       ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
        ${lift(gram, 'function badge(n)')}
        ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
        ${lift(gram, 'async function watchTakes()')}
        let LAST_SWEEP = 0;
-       return { watchTakes, n: () => $('#xc-gram-n'), deal: () => !$('#xc-gram-deal').hidden, go: () => $('#xc-gram-deal-go').textContent };`)(P.doc, S, C.setTimeout, C.clearTimeout, asks, NT.notify);
+       return { watchTakes, n: () => $('#xc-gram-n'), deal: () => !$('#xc-gram-deal').hidden, go: () => $('#xc-gram-deal-go').textContent };`)(P.doc, S, C.setTimeout, C.clearTimeout, asks, NT.notify, NT.dismiss);
     const flush = () => new Promise(r => setTimeout(r, 0));
     const answer = async (takes) => { C.advance(0); const r = asks.shift(); if (r) r({ takes }); await flush(); await flush(); };
     const cardUp = () => P.el('nt-card').hidden === false;
@@ -286,6 +286,35 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     P.fire('frontier:wallet', { addr: A });
     ok('unlocking the same wallet keeps the badge and the Answer button, before any read', W.n().hidden === false && W.n().textContent === '1' && W.deal() && W.go() === 'Answer');
     ok('and no card is shown twice', shows.length === 2);
+    // the server then says the buyer no longer waits: the card goes at once
+    await answer([Object.assign({}, take, { status: 'answered' })]);
+    ok('the server confirms the buyer no longer waits: the card leaves the screen at once', !cardUp() && W.n().hidden === true, P.el('nt-card').hidden);
+    await answer([take]);
+    ok('and it does not come back on a later read', !cardUp() && shows.length === 2);
+  }
+  // a queued card of A, and a card of B, when A's server read says A's buyer left
+  {
+    const P = page(), C = clock(), S = { ADDR: A };
+    P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
+    P.doc.querySelector = () => null;
+    P.doc.createElement = () => ({ addEventListener(){}, set textContent(v){}, set className(v){}, set type(v){} });
+    ['nt-card', 'nt-btns'].forEach(id => { P.el(id).appendChild = () => {}; });
+    const shows = [];
+    const NT = new Function('document', '$', 'iconHTML', 'paintIcons', 'buzz', 'setInterval', 'clearInterval', 'window',
+      notifySrc.replace(/^import .*$/mg, '') .replace(/^export .*$/mg, '') + '\nreturn { notify, dismiss };')(
+      P.doc, q => P.doc.getElementById(q.replace('#', '')), () => '', () => {}, () => shows.push(P.el('nt-title').textContent),
+      () => 0, () => {}, {});
+    // a card queued behind another (A's second buyer waits behind the first)
+    P.fire('frontier:wallet', { addr: A });
+    NT.notify({ key: 'k1', title: 'first', wallet: A });
+    NT.notify({ key: 'gram:take:L9', title: 'second', wallet: A });
+    NT.notify({ key: 'gram:take:LB', title: 'B', wallet: B });
+    NT.dismiss('gram:take:L9', A);
+    NT.dismiss('gram:take:LB', A);      // A's read cannot take B's card away
+    NT.dismiss('k1', A);
+    ok('a dismissed card waiting in the queue is never shown', shows.length === 1 && shows[0] === 'first', JSON.stringify(shows));
+    P.fire('frontier:wallet', { addr: B });
+    ok('B\u2019s card is not taken away by a dismissal for A', !P.el('nt-card').hidden && /^B$/.test(P.el('nt-title').textContent), shows.join(','));
   }
 }
 ok('the real render marks the wallet whose rows are on screen', /function render\(\)\{\s*const me = [^;]+;\s*ON_SCREEN = me;/.test(act));

@@ -18,6 +18,9 @@
                 another wallet open it waits in the queue (and leaves the
                 screen if it was up); it comes up once that wallet is back
      chime(kind)   'alert' two tones up, 'done' three
+     dismiss(key, wallet)   the card no longer applies (the server says so):
+                it leaves the queue, or the screen if it is up. With wallet,
+                only that wallet's card of that key is taken away
 
    Cards wait while the wallet is locked (nothing is shown over the PIN
    screen) and while a sheet is open (a confirmation is never covered); they
@@ -140,6 +143,14 @@ function done(){
   pump();
 }
 
+// a card that no longer applies: out of the queue, and off the screen if up.
+// Its key stays shown, so the same take does not come back later.
+function dismiss(key, wallet){
+  const its = c => c && c.key === key && (!wallet || c.wallet === wallet);
+  for (let i = QUEUE.length - 1; i >= 0; i--) if (its(QUEUE[i])) QUEUE.splice(i, 1);
+  if (its(CURRENT)) done();
+}
+
 // a small red count on any element (an action button, a card)
 function badge(el, n){
   if (!el) return;
@@ -149,4 +160,4 @@ function badge(el, n){
   b.hidden = !n;
 }
 
-export { notify, chime, badge };
+export { notify, chime, badge, dismiss };

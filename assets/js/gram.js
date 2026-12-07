@@ -21,7 +21,7 @@ import { decryptSeed } from './storage.js';
 import { dryRunSwap, sendSwap, signArbitrary, toRaw } from './tx.js';
 import { rawOf as tonRaw, readLock, takeRefOf } from './gram-ton.js';
 import { buildLock, claimMessage, refundMessage } from './gram-tonlock.js';
-import { chime, notify } from './notify.js';
+import { chime, dismiss, notify } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
 
 const NET = GRAM_NET;
@@ -1446,6 +1446,8 @@ async function answerTake(t, b){
    answered or its window closed meanwhile. The home card keeps a count.
    With the wallet closed, the Telegram bot tells the maker (offers Worker). */
 const SEEN = new Set();
+// the takes a card was raised for, and the wallet each belongs to
+const ALERTED = new Map();
 function badge(n){
   const el = $('#xc-gram-n');
   if (!el) return;
@@ -1458,6 +1460,7 @@ const stillWaiting = t => windowLeft(t) > 0 && !mineFor(t.ton_lock).id;
 
 // the card is the maker's: dropped once another wallet is open
 function alertTake(t, me){
+  ALERTED.set(t.ton_lock, me);
   notify({
     key: 'gram:take:' + t.ton_lock, kind: 'info', theme: 'gram', live: true, icon: 'GRAM',
     label: 'New buyer \u00b7 GRAM',
@@ -1511,6 +1514,14 @@ async function watchTakes(){
   badge(waiting.length);
   const fresh = waiting.filter(t => !SEEN.has(t.ton_lock));
   waiting.forEach(t => SEEN.add(t.ton_lock));
+  // the server says this wallet's buyer no longer waits (answered, refunded,
+  // gone from the list, or its window closed): its card goes at once, from
+  // the screen or the queue (#77 review). Another wallet's cards are kept.
+  for (const [ton, who] of ALERTED) {
+    if (who !== me || waiting.some(t => t.ton_lock === ton)) continue;
+    ALERTED.delete(ton);
+    dismiss('gram:take:' + ton, me);
+  }
   if ($('#st-gram').classList.contains('on')) { TAKES = d.takes || []; drawTakes(TAKES, d.stats || {}); }
   else {
     // off the GRAM screen, answered deals are still seen through: a GRAM
