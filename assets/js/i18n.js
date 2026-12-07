@@ -38,8 +38,11 @@ function buildPats(){
   for (const k in DICT[LANG]) {
     if (k.indexOf('{') < 0 || k.charAt(0) === '@') continue;
     const src = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\{(\w+)\\\}/g, '(?<$1>.+?)');
-    try { PATS.push([new RegExp('^' + src + '$'), DICT[LANG][k]]); } catch (e) {}
+    try { PATS.push([new RegExp('^' + src + '$'), DICT[LANG][k], k.replace(/\{\w+\}/g, '').length]); } catch (e) {}
   }
+  // the pattern with the most fixed text first: "Staked {x}" also matches the
+  // whole staking note, and used to win over the note's own sentence
+  PATS.sort((a, b) => b[2] - a[2]);
 }
 function lookup(key){
   const d = DICT[LANG];

@@ -233,6 +233,12 @@ const EXTRA = {
   'Jailed': ['Заблокирован', 'Emprisonné', 'Sospeso', 'Encarcelado', 'Hapiste'],
   'Claim rewards': ['Забрать награды', 'Réclamer les récompenses', 'Riscuoti le ricompense', 'Reclamar recompensas', 'Ödülleri talep et'],
   'Restake rewards': ['Рестейк наград', 'Restaker les récompenses', 'Rimetti in stake le ricompense', 'Re-stakear recompensas', 'Ödülleri yeniden stake et'],
+  // the staking review's lines (stake.js reviewLines)
+  'Stake {n} LUNC': ['Застейкать {n} LUNC', 'Staker {n} LUNC', 'Metti in stake {n} LUNC', 'Hacer staking de {n} LUNC', '{n} LUNC stake et'],
+  'Unstake {n} LUNC': ['Вывести {n} LUNC', 'Retirer {n} LUNC', 'Ritira {n} LUNC', 'Retirar {n} LUNC', '{n} LUNC stake\u2019ini çöz'],
+  'Move {n} LUNC': ['Перенести {n} LUNC', 'Déplacer {n} LUNC', 'Sposta {n} LUNC', 'Mover {n} LUNC', '{n} LUNC taşı'],
+  '{n}% of rewards': ['{n}% от наград', '{n} % des récompenses', '{n}% delle ricompense', '{n}% de las recompensas', 'ödüllerin %{n}\u2019i'],
+  'Commission': ['Комиссия', 'Commission', 'Commissione', 'Comisión', 'Komisyon'],
   'Move stake': ['Перенести стейк', 'Déplacer le stake', 'Sposta lo stake', 'Mover staking', 'Stake\u2019i taşı'],
   'Unstake LUNC': ['Вывести LUNC', 'Retirer des LUNC', 'Ritira LUNC', 'Retirar LUNC', 'LUNC stake\u2019ini çöz'],
   'Stake with which validator?': ['У какого валидатора стейкать?', 'Staker chez quel validateur ?', 'Con quale validatore?', '¿Con qué validador?', 'Hangi validatörde stake edilsin?'],

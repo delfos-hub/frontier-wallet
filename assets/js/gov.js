@@ -1318,15 +1318,15 @@ async function confirm(btn, f, opt){
     f.armed = true;
     const label = btn.textContent;
     btn.textContent = 'Press again to sign';
-    btn.classList.add('danger');
+    btn.classList.add('armed');
     setTimeout(() => {
-      if (FLOW === f && f.armed && !f.sent) { f.armed = false; btn.textContent = label; btn.classList.remove('danger'); }
+      if (FLOW === f && f.armed && !f.sent) { f.armed = false; btn.textContent = label; btn.classList.remove('armed'); }
     }, 8000);
     return;
   }
   f.sent = true;
   btn.disabled = true;
-  btn.classList.remove('danger');
+  btn.classList.remove('armed');
   btn.textContent = 'Signing and sending\u2026';
   document.querySelectorAll('#gov-sheet-body .gov-opt, #gov-pane .gov-opt').forEach(x => { x.disabled = true; });
   const out = $('#gov-out');

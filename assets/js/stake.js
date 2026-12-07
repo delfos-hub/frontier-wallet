@@ -592,7 +592,7 @@ async function review(){
   const warn = warningOf(f);
   view('<div class="p2p-lines">' + lines.map(l => '<div class="p2p-line"><span>' + esc(l[0]) + '</span><b>' + esc(l[1]) + '</b></div>').join('') + '</div>' +
     '<div class="tiny" id="stk-fee" style="text-align:left">Checking with the chain\u2026</div>' +
-    (warn ? '<div class="warn" style="margin:10px 0"><svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg><p>' + esc(warn) + '</p></div>' : '') +
+    (warn ? '<div class="warn note" style="margin:10px 0"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg><p>' + esc(warn) + '</p></div>' : '') +
     '<div id="stk-out"></div>' +
     '<button class="btn solid" id="stk-go" type="button" disabled>Confirm</button>');
   try {
@@ -622,15 +622,15 @@ async function confirm(btn, f){
     f.armed = true;
     const label = btn.textContent;
     btn.textContent = 'Press again to sign';
-    btn.classList.add('danger');
+    btn.classList.add('armed');
     setTimeout(() => {
-      if (FLOW === f && f.armed && !f.sent) { f.armed = false; btn.textContent = label; btn.classList.remove('danger'); }
+      if (FLOW === f && f.armed && !f.sent) { f.armed = false; btn.textContent = label; btn.classList.remove('armed'); }
     }, 8000);
     return;
   }
   f.sent = true;
   btn.disabled = true;
-  btn.classList.remove('danger');
+  btn.classList.remove('armed');
   btn.textContent = 'Signing and sending\u2026';
   const out = $('#stk-out');
   try {

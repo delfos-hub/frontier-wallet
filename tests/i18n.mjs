@@ -39,4 +39,18 @@ const core = fs.readFileSync(path.join(SRC, 'core.js'), 'utf8');
 ok('a cell is rewritten only when what this module would write changes (no repaint loop)',
    /const LAST = new WeakMap\(\)/.test(core) && /LAST\.get\(el\) !== html/.test(core) && !/el\.innerHTML !== html/.test(core));
 
+group('patterns: the most specific wins (staking review in French)');
+{
+  const src = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
+  const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const T = new Function('DICT', 'LANG', 'let PATS = [];\n' + cut('function buildPats(){', 'function doPh(') + '\nbuildPats();\nreturn lookup;');
+  const fr = T(DICT, 'fr');
+  ok('the staking note is translated whole, not as "Staked {x}"',
+    fr('Staked LUNC earns rewards and can be moved at any time. Taking it back out takes 21 days.') === 'Les LUNC stakés rapportent des récompenses et peuvent être déplacés à tout moment. Les retirer prend 21 jours.',
+    fr('Staked LUNC earns rewards and can be moved at any time. Taking it back out takes 21 days.'));
+  ok('"Staked {x}" still translates what it is for', fr('Staked 5 LUNC') === 'Staké 5 LUNC');
+  ok('the review lines: action and commission', fr('Stake 5 000 LUNC') === 'Staker 5 000 LUNC' && fr('2.5% of rewards') === '2.5 % des récompenses' && fr('Commission') === 'Commission');
+  const ru = T(DICT, 'ru');
+  ok('and in Russian', ru('Unstake 1 000 LUNC') === 'Вывести 1 000 LUNC' && /^LUNC в стейке/.test(ru('Staked LUNC earns rewards and can be moved at any time. Taking it back out takes 21 days.')));
+}
 report();
