@@ -384,12 +384,23 @@ document.addEventListener('click', e => {
 }
 // another wallet: the old one's deal state goes at once, and the card (and
 // its Open button's tab) is drawn for the new one before any delay (#77 review)
-document.addEventListener('frontier:wallet', () => {
-  WAITING_N = 0; HOME_TAB = '';
-  // the old wallet's waiting-buyer count leaves the card with it
-  const n = $('#xc-gram-n');
-  if (n) { n.textContent = '0'; n.hidden = true; }
+// The same wallet again (unlocked after a lock) keeps all of it: its count,
+// its Answer button. Coming back to a wallet after another one asks its
+// waiting buyers again and raises their alerts anew, since they were dropped
+// while the other wallet was open (#77 review).
+let CARD_FOR = '';
+document.addEventListener('frontier:wallet', e => {
+  const a = (e && e.detail && e.detail.addr) || addrOf();
+  if (a !== CARD_FOR) {
+    WAITING_N = 0; HOME_TAB = '';
+    // the old wallet's waiting-buyer count leaves the card with it
+    const n = $('#xc-gram-n');
+    if (n) { n.textContent = '0'; n.hidden = true; }
+    SEEN.clear();
+  }
+  CARD_FOR = a;
   if (card && !card.hidden) homeDeal();
+  setTimeout(watchTakes, 0);
 });
 if (card && !card.hidden) paintMarket(keptMarket());
 setTimeout(() => homeCard(true), 1500);

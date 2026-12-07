@@ -35,7 +35,7 @@ function page(){
     querySelectorAll: () => [] });
   const L = {};
   const doc = { getElementById: el, addEventListener: (t, f) => { (L[t] = L[t] || []).push(f); }, documentElement: { classList: { contains: () => false } }, hidden: false };
-  return { el, doc, fire: t => (L[t] || []).forEach(f => f({})) };
+  return { el, doc, fire: (t, detail) => (L[t] || []).forEach(f => f(detail ? { detail } : {})) };
 }
 // timers that run only when the test moves the clock
 function clock(){
@@ -108,12 +108,13 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const mineFor = () => ({});
        const homeMarket = () => { marketRead(); };
        const onHome = () => true;
+       const SEEN = new Set(), watchTakes = () => {};
        function openSwap(name){ opened.push(name); }
        ${gram.slice(gram.indexOf('let HOME_AT = 0, HOME_TAB'), gram.indexOf(';', gram.indexOf('let HOME_AT = 0, HOME_TAB')) + 1)}
        ${lift(gram, 'function homeDeal(')}
        ${gram.slice(gram.indexOf('function homeCard(force)'), gram.indexOf('\n', gram.indexOf('function homeCard(force)')))}
        ${gram.slice(gram.indexOf('const later = fn =>'), gram.indexOf(';', gram.indexOf('const later = fn =>')) + 1)}
-       ${gram.slice(gram.indexOf("document.addEventListener('frontier:wallet', () => {\n  WAITING_N = 0;"), gram.indexOf('});', gram.indexOf("document.addEventListener('frontier:wallet', () => {\n  WAITING_N = 0;")) + 3)}
+       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
        return { homeDeal, homeCard, later, goDeal: () => openSwap(HOME_TAB), shown: () => !$('#xc-gram-deal').hidden };`)(P.doc, S, C.setTimeout, C.clearTimeout, buys, opened, () => { market++; });
     P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
     env.homeDeal();
@@ -242,7 +243,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const notify = c => cards.push(c);
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
        ${lift(gram, 'function homeDeal(')}
-       ${gram.slice(gram.indexOf("document.addEventListener('frontier:wallet', () => {\n  WAITING_N = 0;"), gram.indexOf('});', gram.indexOf("document.addEventListener('frontier:wallet', () => {\n  WAITING_N = 0;")) + 3)}
+       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
        const SEEN = new Set();
        ${lift(gram, 'function badge(n)')}
        ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
@@ -262,6 +263,16 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     ok('an alert raised for A is not valid once B is open', cards.every(c => !c.valid()));
     w = W.watchTakes(); asks.shift()({ takes: [] }); await w;
     ok('B’s own answer (no buyer): still clear', W.n().hidden === true && W.deal() === false);
+    // Nans on #77: back on A, its waiting buyer is announced again
+    S.ADDR = A; P.fire('frontier:wallet', { addr: A });
+    const n0 = cards.length;
+    C.advance(0);                          // the wallet change asks A's buyers at once
+    asks.shift()({ takes: [take] }); await new Promise(r => setTimeout(r, 0));
+    ok('back on A: the badge shows its waiting buyer again', W.n().hidden === false && W.n().textContent === '1' && W.go() === 'Answer');
+    ok('and the New buyer alert is raised again, valid for A', cards.length === n0 + 1 && cards[cards.length - 1].valid());
+    // A locked and unlocked: the same wallet keeps its card at once
+    P.fire('frontier:wallet', { addr: A });
+    ok('unlocking the same wallet keeps the badge and the Answer button, before any read', W.n().hidden === false && W.n().textContent === '1' && W.deal() && W.go() === 'Answer');
   }
 }
 ok('the real render marks the wallet whose rows are on screen', /function render\(\)\{\s*const me = [^;]+;\s*ON_SCREEN = me;/.test(act));
