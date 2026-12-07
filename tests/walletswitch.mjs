@@ -133,6 +133,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
   }
 }
 const gov = fs.readFileSync(path.resolve('assets/js/gov.js'), 'utf8');
+const notifySrc = fs.readFileSync(path.resolve('assets/js/notify.js'), 'utf8');
 const C3 = 'terra1' + 'c'.repeat(38);
 // the Activity handler with a render that marks the wallet on screen as the real one does
 const mkAct = (P, C, S, cachedFor, chainFor) => new Function('document', 'S', 'setTimeout', 'clearTimeout', 'cachedFor', 'chainFor',
@@ -222,13 +223,22 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     ok('back to A: A’s kept vote shown at once, before the read', /You voted Yes/.test(G.body()));
   }
 
-  // GRAM: a waiting-buyer badge on screen, and a late answer for A
+  // GRAM: a waiting-buyer badge on screen, a late answer for A, and the New
+  // buyer card through the real notification queue (notify.js)
   {
     const P = page(), C = clock(), S = { ADDR: A };
     P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
-    const asks = [], cards = [];
+    P.doc.querySelector = () => null;
+    P.doc.createElement = () => ({ addEventListener(){}, set textContent(v){}, set className(v){}, set type(v){} });
+    ['nt-card', 'nt-btns'].forEach(id => { P.el(id).appendChild = () => {}; });
+    const shows = [];
+    const NT = new Function('document', '$', 'iconHTML', 'paintIcons', 'buzz', 'setInterval', 'clearInterval', 'window',
+      notifySrc.replace(/^import .*$/mg, '') .replace(/^export .*$/mg, '') + '\nreturn { notify };')(
+      P.doc, q => P.doc.getElementById(q.replace('#', '')), () => '', () => {}, () => shows.push(P.el('nt-title').textContent),
+      () => 0, () => {}, {});
+    const asks = [];
     const take = { ton_lock: 'L1', status: 'pending', created: Date.now() / 1000, lunc: '5000000', gram: '1000000000' };
-    const W = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'asks', 'cards',
+    const W = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'asks', 'notify',
       `const $ = s => document.getElementById(s.replace('#', ''));
        const addrOf = () => S.ADDR;
        const card = $('#xc-gram');
@@ -240,7 +250,6 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
        const drawTakes = () => {}; const openDeal = () => {};
        const api = () => new Promise(r => asks.push(r));
-       const notify = c => cards.push(c);
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
        ${lift(gram, 'function homeDeal(')}
        ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
@@ -249,30 +258,34 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
        ${lift(gram, 'async function watchTakes()')}
        let LAST_SWEEP = 0;
-       return { watchTakes, n: () => $('#xc-gram-n'), deal: () => !$('#xc-gram-deal').hidden, go: () => $('#xc-gram-deal-go').textContent };`)(P.doc, S, C.setTimeout, C.clearTimeout, asks, cards);
+       return { watchTakes, n: () => $('#xc-gram-n'), deal: () => !$('#xc-gram-deal').hidden, go: () => $('#xc-gram-deal-go').textContent };`)(P.doc, S, C.setTimeout, C.clearTimeout, asks, NT.notify);
+    const flush = () => new Promise(r => setTimeout(r, 0));
+    const answer = async (takes) => { C.advance(0); const r = asks.shift(); if (r) r({ takes }); await flush(); await flush(); };
+    const cardUp = () => P.el('nt-card').hidden === false;
     P.el('st-gram'); P.doc.hidden = false;
-    let w = W.watchTakes(); asks.shift()({ takes: [take] }); await w;
+    S.ADDR = A; P.fire('frontier:wallet', { addr: A }); await answer([take]);
     ok('A: one buyer waiting, the badge shows 1 and the card says Answer', W.n().hidden === false && W.n().textContent === '1' && W.deal() && W.go() === 'Answer');
-    S.ADDR = B; P.fire('frontier:wallet');
+    ok('the New buyer card is up in A, once', cardUp() && shows.length === 1);
+    S.ADDR = B; P.fire('frontier:wallet', { addr: B });
     ok('switch to B: the badge is cleared at once', W.n().hidden === true && W.deal() === false);
+    ok('and A’s New buyer card leaves the screen', !cardUp());
+    await answer([]);
+    ok('B’s own answer (no buyer): still clear, no card shown in B', W.n().hidden === true && W.deal() === false && !cardUp() && shows.length === 1);
     // a poll for A still in flight lands after the switch
-    S.ADDR = A; w = W.watchTakes(); S.ADDR = B; P.fire('frontier:wallet');
-    const before = cards.length;
-    asks.shift()({ takes: [Object.assign({}, take, { ton_lock: 'L2' })] }); await w;
-    ok('A’s late answer: no badge, no Answer on B’s card, no new alert', W.n().hidden === true && W.deal() === false && cards.length === before);
-    ok('an alert raised for A is not valid once B is open', cards.every(c => !c.valid()));
-    w = W.watchTakes(); asks.shift()({ takes: [] }); await w;
-    ok('B’s own answer (no buyer): still clear', W.n().hidden === true && W.deal() === false);
-    // Nans on #77: back on A, its waiting buyer is announced again
+    S.ADDR = A; const w = W.watchTakes(); S.ADDR = B; P.fire('frontier:wallet', { addr: B });
+    asks.shift()({ takes: [take, Object.assign({}, take, { ton_lock: 'L2' })] }); await w; await flush();
+    ok('A’s late answer: no badge, no Answer on B’s card, no card shown in B', W.n().hidden === true && W.deal() === false && !cardUp() && shows.length === 1);
+    await answer([]);
+    // back on A: its card comes up from the queue, once
     S.ADDR = A; P.fire('frontier:wallet', { addr: A });
-    const n0 = cards.length;
-    C.advance(0);                          // the wallet change asks A's buyers at once
-    asks.shift()({ takes: [take] }); await new Promise(r => setTimeout(r, 0));
-    ok('back on A: the badge shows its waiting buyer again', W.n().hidden === false && W.n().textContent === '1' && W.go() === 'Answer');
-    ok('and the New buyer alert is raised again, valid for A', cards.length === n0 + 1 && cards[cards.length - 1].valid());
+    ok('back on A: the New buyer card is up again', cardUp() && /5 LUNC for 1 GRAM/.test(P.el('nt-title').textContent));
+    await answer([take]);
+    ok('and the badge shows its waiting buyer again', W.n().hidden === false && W.n().textContent === '1' && W.go() === 'Answer');
+    ok('the card appeared exactly once on the return (A’s read adds no second one)', shows.length === 2, JSON.stringify(shows));
     // A locked and unlocked: the same wallet keeps its card at once
     P.fire('frontier:wallet', { addr: A });
     ok('unlocking the same wallet keeps the badge and the Answer button, before any read', W.n().hidden === false && W.n().textContent === '1' && W.deal() && W.go() === 'Answer');
+    ok('and no card is shown twice', shows.length === 2);
   }
 }
 ok('the real render marks the wallet whose rows are on screen', /function render\(\)\{\s*const me = [^;]+;\s*ON_SCREEN = me;/.test(act));

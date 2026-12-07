@@ -386,8 +386,8 @@ document.addEventListener('click', e => {
 // its Open button's tab) is drawn for the new one before any delay (#77 review)
 // The same wallet again (unlocked after a lock) keeps all of it: its count,
 // its Answer button. Coming back to a wallet after another one asks its
-// waiting buyers again and raises their alerts anew, since they were dropped
-// while the other wallet was open (#77 review).
+// waiting buyers again at once; its New buyer alerts waited in the
+// notification queue meanwhile and come up then, once each (#77 review).
 let CARD_FOR = '';
 document.addEventListener('frontier:wallet', e => {
   const a = (e && e.detail && e.detail.addr) || addrOf();
@@ -396,7 +396,6 @@ document.addEventListener('frontier:wallet', e => {
     // the old wallet's waiting-buyer count leaves the card with it
     const n = $('#xc-gram-n');
     if (n) { n.textContent = '0'; n.hidden = true; }
-    SEEN.clear();
   }
   CARD_FOR = a;
   if (card && !card.hidden) homeDeal();
@@ -1464,7 +1463,10 @@ function alertTake(t, me){
     label: 'New buyer \u00b7 GRAM',
     title: human(t.lunc, 6) + ' LUNC for ' + human(t.gram, 9) + ' GRAM',
     text: () => 'Answer within ' + left(windowLeft(t)) + ', or the buyer\u2019s GRAM goes back and it counts as a miss.',
-    valid: () => addrOf() === me && stillWaiting(t),
+    // the maker's card: queued while another wallet is open, shown once
+    // when the maker's wallet is back, if the buyer still waits (#77 review)
+    wallet: me,
+    valid: () => stillWaiting(t),
     actions: [{ label: 'Answer', primary: true, run: () => openDeal(t.ton_lock, true) }]
   });
 }
