@@ -230,20 +230,15 @@ async function dryRunNative(from, to, denom, human, memo, mnemonic){
 
 // The node answers sync: accepted into the mempool, or refused with a reason.
 // Acceptance is not inclusion, so the hash is polled afterwards.
-async function broadcast(raw, net = MAINNET){
-  const r = await fetch(net.lcd + '/cosmos/tx/v1beta1/txs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tx_bytes: b64(raw), mode: 'BROADCAST_MODE_SYNC' })
-  });
-  const d = await r.json();
-  const res = d.tx_response || {};
-  if (!r.ok) throw new Error(d.message || ('broadcast -> ' + r.status));
-  if (res.code) throw new Error('rejected (code ' + res.code + '): ' + (res.raw_log || ''));
-  // The hash is the sha256 of the signed bytes, so it is computed here rather
-  // than taken from the node: what the screen links to and what goes into
-  // markup is always 64 hex characters, whatever the node answered.
-  const hash = Array.from(sha.sha256(raw), x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+//
+// The hash is the sha256 of the signed bytes, so it is known before anything
+// is sent (and always 64 hex characters, whatever the node answers). When no
+// answer comes back (the connection drops, the gateway times out, the reply
+// is not JSON) the node may still have taken the transaction: that is not a
+// refusal, and it is thrown as `uncertain` with the hash, so the caller
+// watches the chain for it instead of offering to send it again (#90
+// review). A plain refusal (a 4xx, a non-zero code) is certain: nothing left.
+const mine = hash => {
   // remembered so incoming.js does not announce what this wallet sent itself;
   // its own screen does that
   try {
@@ -251,6 +246,39 @@ async function broadcast(raw, net = MAINNET){
     l.push(hash);
     localStorage.setItem('fw:mine', JSON.stringify(l.slice(-100)));
   } catch (e) {}
+};
+async function broadcast(raw, net = MAINNET){
+  const hash = Array.from(sha.sha256(raw), x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+  const unsure = why => { mine(hash); const e = new Error(why); e.uncertain = true; e.hash = hash; return e; };
+  let r, d;
+  try {
+    r = await fetch(net.lcd + '/cosmos/tx/v1beta1/txs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tx_bytes: b64(raw), mode: 'BROADCAST_MODE_SYNC' })
+    });
+  } catch (e) { throw unsure('The node did not answer, so it may have taken this transfer.'); }
+  // 408 is a timeout, not a refusal: whoever timed out may have passed it on
+  const timedOut = st => st >= 500 || st === 408;
+  try { d = await r.json(); }
+  catch (e) {
+    if (r.status >= 400 && r.status < 500 && !timedOut(r.status)) throw new Error('broadcast -> ' + r.status);
+    throw unsure('The node\'s answer was lost, so it may have taken this transfer.');
+  }
+  const res = (d && d.tx_response) || {};
+  // sdk code 19: this very transaction is already in the node's mempool (an
+  // earlier send of it got through): not a refusal, it is on its way. Checked
+  // before the HTTP status, as a gateway can wrap it in a 408 or a 502 (#90
+  // review): sending again would pay twice.
+  if (Number(res.code) === 19 && (!res.codespace || res.codespace === 'sdk')) throw unsure('The node already has this transfer and is waiting for a block.');
+  if (!r.ok) {
+    // a gateway that timed out may have passed it on; any other 4xx is a refusal
+    if (timedOut(r.status) && !res.code) throw unsure('The node did not confirm this transfer (' + r.status + '), so it may have taken it.');
+    if (res.code) throw new Error('rejected (code ' + res.code + '): ' + (res.raw_log || ''));
+    throw new Error((d && d.message) || ('broadcast -> ' + r.status));
+  }
+  if (res.code) throw new Error('rejected (code ' + res.code + '): ' + (res.raw_log || ''));
+  mine(hash);
   return hash;
 }
 
@@ -434,6 +462,8 @@ async function review(){
   const out = $('#send-out');
   const to = $('#send-to').value.trim();
   let human = $('#send-amt').value.trim();
+  // the field as reviewed: the send checks the form still says this
+  const typed = human;
   const memo = $('#send-memo').value.trim();
   const from = S.SAVED && S.SAVED.addr;
   const t = SEND_TOK, dec = decOf(t);
@@ -535,7 +565,7 @@ async function review(){
 
     ARMED = null;
     const b = $('#send-go');
-    if (b) b.addEventListener('click', () => confirmSend(b, to, human, memo, from, gasFee));
+    if (b) b.addEventListener('click', () => confirmSend(b, to, human, memo, from, gasFee, typed));
     // one button at a time: the reviewed send, or the review
     reviewBtn(!b);
     buzz('success');
@@ -551,14 +581,23 @@ async function review(){
 // here, and the review recomputes the real figure anyway.
 // First press arms, second sends. Deliberate rather than decorative: one
 // stray tap on a phone should not move money.
-async function confirmSend(btn, to, human, memo, from, maxFee){
+// human is the reviewed amount ({ raw }), typed the field's text at the review:
+// the text is what the form is compared with, the integer what is signed.
+// Comparing the field with { raw } never matched, so every second press went
+// back to the review instead of sending.
+async function confirmSend(btn, to, human, memo, from, maxFee, typed){
   const label = btn.textContent;
-  if (ARMED !== human + '|' + to) {
-    ARMED = human + '|' + to;
+  if (typed === undefined) typed = typeof human === 'string' ? human : '';
+  // each arming is its own: a timer left from an earlier one (the same amount
+  // and recipient, before the memo was edited and reviewed again) must not
+  // disarm this one and ask for a third press (#90 review)
+  if (!ARMED || ARMED.btn !== btn) {
+    const arm = { btn: btn };
+    ARMED = arm;
     btn.textContent = 'Press again to send - this cannot be undone';
     btn.classList.add('danger');
     setTimeout(() => {
-      if (ARMED === human + '|' + to) {
+      if (ARMED === arm) {
         ARMED = null;
         btn.textContent = label;
         btn.classList.remove('danger');
@@ -567,7 +606,7 @@ async function confirmSend(btn, to, human, memo, from, maxFee){
     return;
   }
   // only what the review showed, for the form as it is now
-  if ($('#send-to').value.trim() !== to || $('#send-amt').value.trim() !== human || $('#send-memo').value.trim() !== memo) {
+  if ($('#send-to').value.trim() !== to || $('#send-amt').value.trim() !== typed || $('#send-memo').value.trim() !== memo) {
     ARMED = null; $('#send-out').innerHTML = ''; reviewBtn(true); return;
   }
   ARMED = null;
@@ -584,11 +623,27 @@ async function confirmSend(btn, to, human, memo, from, maxFee){
       ? (await sendSwap(from, [cw20Step(t, to, human)], S.MNEMONIC, MAINNET, memo, maxFee)).hash
       : await sendNative(from, to, t.denom, human, memo, S.MNEMONIC, maxFee);
   } catch (e) {
-    // refused before it left: nothing moved, the form stays as it was
+    // signed and sent, but no clear answer: it may be on its way. No retry is
+    // offered (a second press could send it twice); the hash is watched like
+    // any other send, and Home says what the chain does with it (#90 review)
+    if (e && e.uncertain && /^[0-9A-F]{64}$/.test(String(e.hash))) {
+      buzz('warning');
+      const job = { hash: e.hash, tok: t, sym: t.sym, to: to, from: from,
+                    amount: formatRaw(toRaw(human, dec), dec, currentLang()),
+                    state: 'wait', note: 'not confirmed by the node', uncertain: true };
+      clearSend();
+      go('home');
+      track(job, before);
+      return;
+    }
+    // refused before it left (the fee estimate failed, the node said no):
+    // nothing moved, the form stays as it was, and the fee check is offered
+    // again so the same transfer can be tried once more (#90 review)
     out.innerHTML = '<div class="sbad">' + esc(e.message || e) + '</div>';
     btn.disabled = false;
     btn.textContent = label;
     btn.classList.remove('danger');
+    reviewBtn(true);
     buzz('error');
     return;
   }
@@ -685,9 +740,12 @@ async function track(j, before){
     j.state = 'slow';
     drawJobs();
     notify({ key: 'send:' + j.hash, kind: 'info', icon: j.tok, label: 'Send \u00b7 ' + j.sym,
-      title: 'Still on its way',
-      text: j.amount + ' ' + j.sym + ' was accepted by the network but is not in a block yet. ' +
-            'Activity will show it once it lands.',
+      title: j.uncertain ? 'Not confirmed yet' : 'Still on its way',
+      text: j.uncertain
+        ? 'The node did not confirm it took ' + j.amount + ' ' + j.sym + ', and it is not in a block yet. ' +
+          'Check Details before sending it again: if it lands, Activity will show it.'
+        : j.amount + ' ' + j.sym + ' was accepted by the network but is not in a block yet. ' +
+          'Activity will show it once it lands.',
       actions: [{ label: 'Details', run: () => showTx(j.hash) }] });
   } else {
     j.state = 'done'; j.note = String(res.height);

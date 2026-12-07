@@ -157,7 +157,137 @@ group('a send review belongs to its form and names the recipient');
   ok('editing the form invalidates a review on its way', /REV\+\+;/.test(tx));
   ok('both review panels show the recipient in full', (rv.match(/line\('To', '<code class="saddr">' \+ esc\(to\) \+ '<\/code>'\)/g) || []).length === 2);
   const cs = tx.slice(tx.indexOf('async function confirmSend('));
-  ok('sending checks the form is still what was reviewed', /\$\('#send-to'\)\.value\.trim\(\) !== to \|\| \$\('#send-amt'\)\.value\.trim\(\) !== human/.test(cs));
+  ok('sending checks the form is still what was reviewed (the text as typed)', /\$\('#send-to'\)\.value\.trim\(\) !== to \|\| \$\('#send-amt'\)\.value\.trim\(\) !== typed/.test(cs));
 }
 
+group('the second press sends (it went back to the review since the amount became { raw })');
+{
+  const body = tx.slice(tx.indexOf('async function confirmSend('), tx.indexOf('/* ---------------- after the send'));
+  const mk = (fields) => {
+    const els = {};
+    const el = id => (els[id] = els[id] || { value: '', innerHTML: '', textContent: '', disabled: false, hidden: false, classList: { add(){}, remove(){} } });
+    Object.entries(fields).forEach(([k, v]) => { el(k).value = v; });
+    const sent = [], reviewed = [], timers = [], tracked = [];
+    const run = new Function('$', 'sent', 'reviewed', 'setTimeout', 'fail', 'tracked', `
+      let ARMED = null;
+      const SEND_TOK = { sym: 'LTK', contract: 'terra1ltk', dec: 6 };
+      const S = { MNEMONIC: 'm' }, MAINNET = {};
+      const decOf = t => t.dec, balanceOf = () => 1569.211215, isCw20 = t => !!t.contract;
+      const toRaw = (h, d) => (h && typeof h === 'object') ? h.raw : String(Math.round(Number(h) * 10 ** d));
+      const cw20Step = (t, to, human) => ({ contract: t.contract, msg: { transfer: { recipient: to, amount: toRaw(human, 6) } } });
+      const sendSwap = async (from, steps) => {
+        if (fail.on) throw new Error('fee estimate failed: out of gas');
+        sent.push(steps);
+        // the node took it, and its answer never came back
+        if (fail.lost) { const e = new Error('The node did not answer, so it may have taken this transfer.'); e.uncertain = true; e.hash = 'AB'.repeat(32); throw e; }
+        return { hash: 'H' }; };
+      const sendNative = async () => { sent.push('native'); return 'H'; };
+      const reviewBtn = show => { if (show) reviewed.push(1); };
+      const buzz = () => {}, esc = String, go = () => {}, track = j => tracked.push(j);
+      // as the wallet does: the form is emptied once a send has left
+      const clearSend = () => ['#send-to', '#send-amt', '#send-memo'].forEach(id => { $(id).value = ''; });
+      const formatRaw = r => r, currentLang = () => 'en';
+      ${body}
+      return { confirmSend, disarm: () => { ARMED = null; } };`);
+    const fail = { on: false, lost: false };
+    const R = run((s) => el(s.replace('#', '')), sent, reviewed, (f, ms) => timers.push({ f, ms }), fail, tracked);
+    return { confirmSend: R.confirmSend, disarm: R.disarm, sent, reviewed, el, timers, fail, tracked };
+  };
+  const T = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '1569.211215', 'send-memo': '' });
+  const btn = { textContent: 'Send 1,569.211215 LTK', disabled: false, classList: { add(){}, remove(){} } };
+  const human = { raw: '1569211215' };
+  await T.confirmSend(btn, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', human, '', 'terra1me', 1000, '1569.211215');
+  ok('first press arms', /Press again/.test(btn.textContent) && T.sent.length === 0);
+  await T.confirmSend(btn, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', human, '', 'terra1me', 1000, '1569.211215');
+  ok('second press sends, without going back to the review', T.sent.length === 1 && T.reviewed.length === 0, JSON.stringify(T.sent) + ' reviewed=' + T.reviewed.length);
+  ok('the signed amount is the reviewed integer', T.sent[0][0].msg.transfer.amount === '1569211215');
+  const U = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '1569.211215', 'send-memo': '' });
+  const b2 = { textContent: 'Send', disabled: false, classList: { add(){}, remove(){} } };
+  await U.confirmSend(b2, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', human, '', 'terra1me', 1000, '1569.211215');
+  U.el('send-amt').value = '10';
+  await U.confirmSend(b2, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', human, '', 'terra1me', 1000, '1569.211215');
+  ok('a field changed between the presses still goes back to the review, nothing sent', U.sent.length === 0 && U.reviewed.length === 1);
+  // #90 review: a refusal before sending offers the fee check again
+  const F = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '5', 'send-memo': '' });
+  const b3 = { textContent: 'Send 5 LTK', disabled: false, classList: { add(){}, remove(){} } };
+  F.fail.on = true;
+  await F.confirmSend(b3, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  await F.confirmSend(b3, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  ok('the fee estimate fails at sending: the error is shown and the fee check is offered again',
+    F.sent.length === 0 && F.reviewed.length === 1 && /out of gas/.test(F.el('send-out').innerHTML) && b3.disabled === false, F.el('send-out').innerHTML);
+  F.fail.on = false;
+  // #90 review: each arming has its own timer
+  const M = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '5', 'send-memo': '' });
+  const first = { textContent: 'Send 5 LTK', disabled: false, classList: { add(){}, remove(){} } };
+  await M.confirmSend(first, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  // the memo is edited (the form drops the arming) and reviewed again: a new button
+  M.disarm(); M.el('send-memo').value = 'deposit 42';
+  const second = { textContent: 'Send 5 LTK', disabled: false, classList: { add(){}, remove(){} } };
+  await M.confirmSend(second, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, 'deposit 42', 'terra1me', 1000, '5');
+  M.timers[0].f();                        // the first arming's timer runs out now
+  ok('the first arming’s timer leaves the second one armed', /Press again/.test(second.textContent));
+  await M.confirmSend(second, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, 'deposit 42', 'terra1me', 1000, '5');
+  ok('so the next press sends: no third press', M.sent.length === 1);
+  M.timers[1].f();
+  ok('its own timer, once it has sent, changes nothing', M.sent.length === 1);
+  // #90 review (Dec 7): the node took the transfer and its answer was lost
+  const Lz = mk({ 'send-to': 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', 'send-amt': '5', 'send-memo': '' });
+  const bl = { textContent: 'Send 5 LTK', disabled: false, classList: { add(){}, remove(){} } };
+  Lz.fail.lost = true;
+  await Lz.confirmSend(bl, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  await Lz.confirmSend(bl, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  ok('an accepted transfer whose answer was lost is watched by its signed hash, as uncertain',
+    Lz.sent.length === 1 && Lz.tracked.length === 1 && Lz.tracked[0].hash === 'AB'.repeat(32) && Lz.tracked[0].uncertain === true, JSON.stringify(Lz.tracked));
+  ok('and no retry is offered: no fee check, no error to send again from', Lz.reviewed.length === 0 && !/sbad/.test(Lz.el('send-out').innerHTML));
+  await Lz.confirmSend(bl, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  await Lz.confirmSend(bl, 'terra1upfhju7tta6gq5ua8h5jxkeugq72xtz8d4yefh', { raw: '5000000' }, '', 'terra1me', 1000, '5');
+  ok('pressing the old button again sends nothing a second time (the form was cleared)', Lz.sent.length === 1, String(Lz.sent.length));
+  ok('the review hands the field’s text on with the amount', /confirmSend\(b, to, human, memo, from, gasFee, typed\)/.test(tx) && /const typed = human;/.test(tx));
+}
+
+group('broadcast: a lost answer is uncertain, a refusal is certain (#90 review)');
+{
+  const body = tx.slice(tx.indexOf('const mine = hash =>'), tx.indexOf('async function waitFor('));
+  const raw = Uint8Array.from([1, 2, 3]);
+  const run = async (answer) => {
+    const posted = [];
+    const fetchStub = async (url, init) => { posted.push(init.body); return answer(); };
+    const B = new Function('fetch', 'sha', 'b64', 'MAINNET', 'localStorage', body + '\nreturn broadcast;')(
+      fetchStub, { sha256: () => Uint8Array.from(Array(32).fill(0xab)) }, x => 'AQID', { lcd: 'L' },
+      { getItem: () => '[]', setItem(){} });
+    try { return { ok: await B(raw), posted }; } catch (e) { return { err: e, posted }; }
+  };
+  const json = (status, d) => () => ({ ok: status < 300, status, json: async () => d });
+  const H = 'AB'.repeat(32);
+  let r = await run(() => { throw new TypeError('Failed to fetch'); });
+  ok('the connection drops after the request: uncertain, with the hash signed before sending', r.err && r.err.uncertain === true && r.err.hash === H && r.posted.length === 1);
+  r = await run(() => ({ ok: false, status: 504, json: async () => { throw new SyntaxError('not JSON'); } }));
+  ok('a gateway timeout with an HTML page: uncertain', r.err && r.err.uncertain === true && r.err.hash === H);
+  r = await run(json(502, { message: 'bad gateway' }));
+  ok('a 5xx with no answer from the node: uncertain', r.err && r.err.uncertain === true);
+  r = await run(json(400, { message: 'tx parse error' }));
+  ok('a 4xx refusal is certain: the retry stays open', r.err && !r.err.uncertain && /tx parse error/.test(r.err.message));
+  r = await run(json(200, { tx_response: { code: 32, raw_log: 'account sequence mismatch' } }));
+  ok('a non-zero code is certain', r.err && !r.err.uncertain && /code 32/.test(r.err.message));
+  r = await run(json(200, { tx_response: { code: 19, codespace: 'sdk', raw_log: 'tx already in mempool' } }));
+  ok('sdk code 19 (already in the mempool): uncertain, followed by its hash', r.err && r.err.uncertain === true && r.err.hash === H);
+  r = await run(json(408, { message: 'request timeout' }));
+  ok('HTTP 408 with no rejection from the node: uncertain', r.err && r.err.uncertain === true && r.err.hash === H);
+  r = await run(() => ({ ok: false, status: 408, json: async () => { throw new SyntaxError('not JSON'); } }));
+  ok('HTTP 408 with an empty body: uncertain', r.err && r.err.uncertain === true);
+  r = await run(json(408, { tx_response: { code: 5, raw_log: 'insufficient funds' } }));
+  ok('a 408 that carries an explicit rejection stays a rejection', r.err && !r.err.uncertain && /code 5/.test(r.err.message));
+  r = await run(json(408, { tx_response: { code: 19, codespace: 'sdk', raw_log: 'tx already in mempool' } }));
+  ok('HTTP 408 carrying sdk code 19: uncertain, followed by its hash (no second payment)', r.err && r.err.uncertain === true && r.err.hash === H, r.err && r.err.message);
+  r = await run(json(502, { tx_response: { code: 19, codespace: 'sdk', raw_log: 'tx already in mempool' } }));
+  ok('HTTP 502 carrying sdk code 19: uncertain, followed by its hash', r.err && r.err.uncertain === true && r.err.hash === H, r.err && r.err.message);
+  r = await run(json(400, { tx_response: { code: 19, codespace: 'sdk', raw_log: 'tx already in mempool' } }));
+  ok('any status carrying sdk code 19 is followed, never offered again', r.err && r.err.uncertain === true && r.err.hash === H, r.err && r.err.message);
+  r = await run(json(502, { tx_response: { code: 19, codespace: 'wasm', raw_log: 'other' } }));
+  ok('a 502 with code 19 from another module stays a rejection', r.err && !r.err.uncertain && /code 19/.test(r.err.message));
+  r = await run(json(200, { tx_response: { code: 19, codespace: 'wasm', raw_log: 'other' } }));
+  ok('code 19 from another module is a rejection', r.err && !r.err.uncertain);
+  r = await run(json(200, { tx_response: { code: 0, txhash: 'X' } }));
+  ok('accepted: the hash of the signed bytes, not the node\'s', r.ok === H);
+}
 report();
