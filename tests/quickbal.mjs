@@ -53,7 +53,7 @@ export const cacheSet = (k, v) => { C().set(k, { v }); };
 export const cl8yList = async () => null;
 export const graph = async () => ({ tokens: [] });
 export const graphReady = () => false;
-export const knownAsset = () => null;
+export const knownAsset = k => (globalThis.__ASSETS || {})[k] || null;
 export async function mapLimit(xs, n, f){
   const out = new Array(xs.length); let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => { while (i < xs.length) { const k = i++; out[k] = await f(xs[k], k); } }));
@@ -62,7 +62,7 @@ export async function mapLimit(xs, n, f){
 export const mapPrice = async () => null;
 export const marketComplete = () => true;
 export const owLogo = () => null;
-export const owMarket = async () => null;
+export const owMarket = () => globalThis.__OW || Promise.resolve(null);
 export const poolPrice = async () => null;
 export const txCandidates = async () => globalThis.__TXC || [];
 `);
@@ -122,6 +122,7 @@ function node(){
   return { q, pend, ask,
     // i counts the requests of that kind still waiting for an answer
     bank: (amounts, i, next) => take('bank', undefined, i).res({ balances: Object.entries(amounts).map(([denom, amount]) => ({ denom, amount })), pagination: { next_key: next || null } }),
+    bankRaw: (balances, i) => take('bank', undefined, i).res({ balances, pagination: { next_key: null } }),
     cw: (c, amount, i) => take('balance', c, i).res({ data: { balance: amount } }),
     cwRaw: (c, body, i) => take('balance', c, i).res(body),
     fail: (kind, what, i) => take(kind, what, i).rej(Object.assign(new Error('timeout'), { status: 0 })),
@@ -134,6 +135,8 @@ async function wallet(opts){
   globalThis.__N = N;
   globalThis.__CACHE = new Map();
   globalThis.__TXC = (opts && opts.txc) || [];
+  globalThis.__ASSETS = {}; globalThis.__OW = null;
+  if (opts && opts.snap) __CACHE.set('snap:' + A, { v: { found: opts.snap, px: {} } });
   PAGE.clear(); TIMERS.length = 0;
   for (const c of [LTK, JUR, NEW, XYZ]) __CACHE.set('ti:' + c, { v: { sym: c.slice(6).toUpperCase(), dec: 6, note: c, logo: null } });
   for (const a of [A, B]) {
@@ -354,6 +357,78 @@ group('#91 (Pablo 6): the sweep does not take an answer without a balance for ze
   ok('the sweep asks it again in its slower pass', T.N.pend('balance', XYZ).length === 1);
   T.N.cwRaw(XYZ, { data: {} }); await settle();
   ok('still no balance: kept in sweepfail, asked again next open', (__CACHE.get('sweepfail:' + A).v || []).includes(XYZ), JSON.stringify(__CACHE.get('sweepfail:' + A)));
+}
+
+group('#91 review 2 (Paco 1): an IBC token whose decimals become known later');
+{
+  const T = await opened();
+  const IBC = 'ibc/ABC';
+  let mapLoaded; globalThis.__OW = new Promise(r => { mapLoaded = r; });   // the asset map is still loading
+  T.refreshBalances(true, []); await settle();
+  T.N.bank({ uluna: '100000000', [IBC]: '100000000' }, 1); await settle();   // the full pass's bank, before the map
+  __ASSETS['native:' + IBC] = { sym: 'XIBC', dec: 8 };                      // the map loads: 8 decimals
+  mapLoaded(null); globalThis.__OW = null; await settle();
+  T.N.cw(LTK, '1000000', 0); T.N.cw(JUR, '5000000', 0); await settle();
+  const r = T.heldTokens().find(x => x.denom === IBC);
+  ok('after the full pass: 1 XIBC (8 decimals), not 100', r && r.dec === 8 && r.v === 1 && (T.screen().match(/ibc|IBC/g) || []).length === 1, T.screen());
+}
+
+group('#91 review 2 (Paco 2): an older complete bank answer cannot add a coin');
+{
+  const T = await wallet();
+  T.openWallet(A); await settle();          // A's first read: pending
+  T.openWallet(B); await settle();
+  T.openWallet(A); await settle();          // A's newest read
+  T.N.bank({ uluna: '150000000' }, 2); await settle();
+  T.N.cw(LTK, '1000000', 0); T.N.cw(JUR, '5000000', 0); await settle();
+  ok('A’s newest complete answer: 150 LUNC, no USTC', T.has(/LUNC=150\b/) && !T.has(/USTC=/), T.screen());
+  T.N.bank({ uluna: '100000000', uusd: '7000000' }, 0); await settle();      // A's older answer
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  ok('the older answer with 7 USTC: no USTC row, LUNC still 150', !T.has(/USTC=/) && T.has(/LUNC=150\b/) && T.limit() === 130000000n, T.screen());
+}
+
+group('#91 review 2 (Paco 3): the saved list on reopening');
+const SNAP = () => [{ sym: 'LUNC', v: 100, dec: 6, denom: 'uluna', note: '' }, { sym: 'LTK', v: 1, dec: 6, contract: LTK, note: LTK }, { sym: 'JUR', v: 5, dec: 6, contract: JUR, note: JUR }];
+{
+  const T = await wallet({ snap: SNAP() });
+  T.openWallet(A); await settle();
+  ok('the saved list is drawn: 1 LTK', T.has(/LTK=1\b/), T.screen());
+  T.N.bank({ uluna: '100000000' }); await settle();
+  T.N.fail('balance', LTK); T.N.cw(JUR, '5000000'); await settle();
+  ok('LTK’s balance times out: the saved 1 LTK stays', T.has(/LTK=1\b/), T.screen());
+}
+{
+  const T = await wallet({ snap: SNAP() });
+  __CACHE.delete('ti:' + LTK);
+  T.openWallet(A); await settle();
+  T.N.bank({ uluna: '100000000' }); await settle();
+  T.N.fail('token_info', LTK); T.N.fail('marketing_info', LTK); await settle();
+  T.N.cw(LTK, '2000000'); T.N.cw(JUR, '5000000'); await settle();
+  ok('the balance answers 2 but the details time out: the saved details are used, 2 LTK', T.has(/LTK=2\b/), T.screen());
+}
+
+group('#91 review 2 (Paco 4): a first receipt is on Home as soon as staking has it');
+{
+  const T = await wallet();
+  T.openWallet(B); await settle();                       // an empty wallet; its full pass held open
+  T.refreshBalances(true, []); await settle();
+  T.N.bank({ uluna: '150000000' }, 1); await settle();   // the quick read
+  ok('staking offers 130', T.limit() === 130000000n);
+  ok('and Home shows the 150 LUNC already', T.has(/LUNC=150\b/), T.screen());
+}
+
+group('#91 review 2 (Paco 5): an unreadable amount is not a zero');
+{
+  const T = await opened();
+  T.refreshBalances(true, []); await settle();
+  T.N.bankRaw([{ denom: 'uluna' }], 0); await settle();               // amount missing
+  ok('uluna listed without an amount: 100 LUNC kept', T.has(/LUNC=100\b/) && T.luncRaw() === 100000000, T.screen());
+  T.N.bankRaw([{ denom: 'uluna', amount: 'abc' }], 0); await settle();  // not a number (the full pass)
+  T.N.cw(LTK, '1000000'); T.N.cw(JUR, '5000000'); await settle();
+  ok('a non-numeric amount: still 100, for staking too', T.has(/LUNC=100\b/) && T.limit() === 80000000n, T.screen());
+  await tick(5000);                                                    // the retry
+  T.N.bank({}, 0); await settle();                                     // a valid answer without LUNC
+  ok('a later valid reading can still set it to zero', !T.has(/LUNC=[1-9]/) && T.luncRaw() === 0, T.screen());
 }
 
 group('what is not known is not changed');
