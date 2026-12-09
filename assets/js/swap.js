@@ -11,6 +11,7 @@ import { fiatOf, heldTokens, refreshBalances, remember, sortHeld } from './token
 import { dryRunSwap, sendSwap, toRaw } from './tx.js';
 import { S } from './state.js';
 import { currentLang, formatRaw, parseAmount, rawFromNumber } from './amount.js';
+import { notify } from './notify.js';
 
 const LUNC = { sym: 'LUNC', denom: 'uluna', dec: 6, native: true };
 let FROM = LUNC, TO = null, TIMER = null, SEQ = 0;
@@ -1260,7 +1261,24 @@ $('#cf-go').addEventListener('click', async () => {
     result('sent', 'Sent to the chain', 'Waiting for it to be included in a block.', res.hash);
     armGo('Sent', false);
 
-    const done = await res.wait();
+    const from = FROM, me = addrOf();
+    let done = null, failed = null;
+    try { done = await res.wait(); } catch (e) { failed = e; }
+    // Activity gets it at once (by its hash), and a card says how it ended,
+    // as for a send or a DeFi action: neither happened for a swap
+    document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: res.hash, tx: done || undefined, addr: me } }));
+    const details = [{ label: 'Details', run: () => document.dispatchEvent(new CustomEvent('frontier:show-tx', { detail: { hash: res.hash } })) }];
+    const label = 'Swap \u00b7 ' + from.sym + ' \u2192 ' + bought.sym;
+    if (failed) {
+      notify({ key: 'swap:' + res.hash, wallet: me, kind: 'warn', label: label, title: 'Swap not done',
+        text: String(failed.message || failed).replace(/^failed on chain \(code \d+\):\s*/, '').slice(0, 160), actions: details });
+      throw failed;
+    }
+    notify(done
+      ? { key: 'swap:' + res.hash, wallet: me, kind: 'success', label: label, title: 'Swapped',
+          text: 'You received ' + fmt(want) + ' ' + bought.sym + ' \u00b7 block ' + done.height, actions: details }
+      : { key: 'swap:' + res.hash, wallet: me, kind: 'info', label: label, title: 'Still on its way',
+          text: 'Accepted by the network, not in a block yet. Activity will show it once it lands.', actions: details });
 
     // What was just bought is not in the registry, so nothing would ask for its
     // balance until the daily sweep came round.
