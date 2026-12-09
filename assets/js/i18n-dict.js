@@ -233,6 +233,14 @@ const EXTRA = {
   'Jailed': ['Заблокирован', 'Emprisonné', 'Sospeso', 'Encarcelado', 'Hapiste'],
   'Claim rewards': ['Забрать награды', 'Réclamer les récompenses', 'Riscuoti le ricompense', 'Reclamar recompensas', 'Ödülleri talep et'],
   'Restake rewards': ['Рестейк наград', 'Restaker les récompenses', 'Rimetti in stake le ricompense', 'Re-stakear recompensas', 'Ödülleri yeniden stake et'],
+  // the staking review's lines (stake.js reviewLines), used only inside the
+  // review (data-i18n-scope="stake"): a wallet name or a memo that reads the
+  // same stays as it was entered (#93 review)
+  'stake|Stake {n} LUNC': ['Застейкать {n} LUNC', 'Staker {n} LUNC', 'Metti in stake {n} LUNC', 'Hacer staking de {n} LUNC', '{n} LUNC stake et'],
+  'stake|Unstake {n} LUNC': ['Вывести {n} LUNC', 'Retirer {n} LUNC', 'Ritira {n} LUNC', 'Retirar {n} LUNC', '{n} LUNC stake\u2019ini çöz'],
+  'stake|Move {n} LUNC': ['Перенести {n} LUNC', 'Déplacer {n} LUNC', 'Sposta {n} LUNC', 'Mover {n} LUNC', '{n} LUNC taşı'],
+  'stake|{n}% of rewards': ['{n}% от наград', '{n} % des récompenses', '{n}% delle ricompense', '{n}% de las recompensas', 'ödüllerin %{n}\u2019i'],
+  'stake|Commission': ['Комиссия', 'Commission', 'Commissione', 'Comisión', 'Komisyon'],
   'Move stake': ['Перенести стейк', 'Déplacer le stake', 'Sposta lo stake', 'Mover staking', 'Stake\u2019i taşı'],
   'Unstake LUNC': ['Вывести LUNC', 'Retirer des LUNC', 'Ritira LUNC', 'Retirar LUNC', 'LUNC stake\u2019ini çöz'],
   'Stake with which validator?': ['У какого валидатора стейкать?', 'Staker chez quel validateur ?', 'Con quale validatore?', '¿Con qué validador?', 'Hangi validatörde stake edilsin?'],
@@ -251,23 +259,23 @@ const EXTRA = {
   'Paid to': ['Кому', 'Payé à', 'Pagato a', 'Pagado a', 'Ödenen'],
   'Action': ['Действие', 'Action', 'Azione', 'Acción', 'İşlem'],
   'Staked there': ['Застейкано там', 'Staké là', 'In stake lì', 'En staking allí', 'Orada stake edilen'],
-  'Unstaking takes {n} days. Moving stake to another validator is instant.': ['Вывод занимает {n} дней. Перенос к другому валидатору мгновенный.', 'Le retrait prend {n} jours. Déplacer le stake vers un autre validateur est instantané.', 'Ritirare richiede {n} giorni. Spostare lo stake su un altro validatore è immediato.', 'Retirar tarda {n} días. Mover el staking a otro validador es instantáneo.', 'Stake çözme {n} gün sürer. Başka validatöre taşımak anında olur.'],
+  'Unstaking takes {n} days. Moving stake to another validator is instant.': ['Вывод занимает {n} {n|день|дня|дней}. Перенос к другому валидатору мгновенный.', 'Le retrait prend {n} jours. Déplacer le stake vers un autre validateur est instantané.', 'Ritirare richiede {n} giorni. Spostare lo stake su un altro validatore è immediato.', 'Retirar tarda {n} días. Mover el staking a otro validador es instantáneo.', 'Stake çözme {n} gün sürer. Başka validatöre taşımak anında olur.'],
   'Tap a validator to stake more, move or unstake. Moving is instant; unstaking takes {n} days, and the LUNC earns nothing meanwhile.': [
-    'Нажмите на валидатора, чтобы добавить, перенести или вывести стейк. Перенос мгновенный; вывод занимает {n} дней, и всё это время LUNC ничего не приносит.',
+    'Нажмите на валидатора, чтобы добавить, перенести или вывести стейк. Перенос мгновенный; вывод занимает {n} {n|день|дня|дней}, и всё это время LUNC ничего не приносит.',
     'Touchez un validateur pour staker plus, déplacer ou retirer. Le déplacement est instantané ; le retrait prend {n} jours, sans récompenses pendant ce temps.',
     'Tocca un validatore per aggiungere, spostare o ritirare lo stake. Spostare è immediato; ritirare richiede {n} giorni, senza ricompense nel frattempo.',
     'Toca un validador para añadir, mover o retirar staking. Mover es instantáneo; retirar tarda {n} días y mientras tanto los LUNC no generan nada.',
     'Daha fazla stake etmek, taşımak veya çözmek için bir validatöre dokunun. Taşıma anında olur; çözme {n} gün sürer ve bu sürede LUNC kazanç sağlamaz.'],
   'Staked LUNC earns rewards and can be moved at any time. Taking it back out takes {n} days.': [
-    'LUNC в стейке приносят награды, их можно перенести в любой момент. Вывод занимает {n} дней.',
+    'LUNC в стейке приносят награды, их можно перенести в любой момент. Вывод занимает {n} {n|день|дня|дней}.',
     'Les LUNC stakés rapportent des récompenses et peuvent être déplacés à tout moment. Les retirer prend {n} jours.',
     'I LUNC in stake generano ricompense e si possono spostare in qualsiasi momento. Ritirarli richiede {n} giorni.',
     'Los LUNC en staking generan recompensas y se pueden mover en cualquier momento. Retirarlos tarda {n} días.',
     'Stake edilen LUNC ödül kazandırır ve istediğiniz zaman taşınabilir. Geri çekmek {n} gün sürer.'],
   '{x}% of votes': ['{x}% голосов', '{x} % des votes', '{x}% dei voti', '{x}% de los votos', 'oyların %{x}'],
   'Available {x}': ['Доступно {x}', 'Disponible {x}', 'Disponibile {x}', 'Disponible {x}', 'Kullanılabilir {x}'],
-  '{n} days each': ['по {n} дней', '{n} jours chacun', '{n} giorni ciascuno', '{n} días cada uno', 'her biri {n} gün'],
-  'from {v} \u00b7 {a} of {b} days': ['от {v} \u00b7 {a} из {b} дней', 'de {v} \u00b7 {a} sur {b} jours', 'da {v} \u00b7 {a} di {b} giorni', 'de {v} \u00b7 {a} de {b} días', '{v} \u00b7 {b} günün {a}. günü'],
+  '{n} days each': ['по {n} {n|дню|дня|дней}', '{n} jours chacun', '{n} giorni ciascuno', '{n} días cada uno', 'her biri {n} gün'],
+  'from {v} \u00b7 {a} of {b} days': ['от {v} \u00b7 {a} из {b} {b|дня|дней|дней}', 'de {v} \u00b7 {a} sur {b} jours', 'da {v} \u00b7 {a} di {b} giorni', 'de {v} \u00b7 {a} de {b} días', '{v} \u00b7 {b} günün {a}. günü'],
   // settings sync (sync.js)
   'Sync favorites': ['Синхронизация избранного', 'Synchroniser les favoris', 'Sincronizza i preferiti', 'Sincronizar favoritos', 'Favorileri eşitle'],
   'Encrypted, between your devices': ['Зашифровано, между вашими устройствами', 'Chiffré, entre vos appareils', 'Cifrato, tra i tuoi dispositivi', 'Cifrado, entre tus dispositivos', 'Şifreli, cihazlarınız arasında'],

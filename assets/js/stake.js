@@ -545,6 +545,11 @@ function msgsOf(f){
   return [{ kind: f.kind, validator: f.validator, amount: f.amount }];
 }
 
+// a percentage with one decimal, written the interface language's way
+// ("2,5" in French, Russian, Italian, Spanish, Turkish)
+const pct = x => { try { return new Intl.NumberFormat(currentLang() || 'en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(x); } catch (e) { return x.toFixed(1); } };
+// the review lines whose value is a name or an address: shown as written
+const VERBATIM = new Set(['Validator', 'Address', 'To address']);
 function reviewLines(f){
   // every digit of what is signed, in the interface language (#85)
   const a = formatRaw(String(f.amount), 6, currentLang()) + ' LUNC';
@@ -557,7 +562,7 @@ function reviewLines(f){
     return l;
   }
   if (f.kind === 'delegate') return [['Action', 'Stake ' + a], ['Validator', nameOf(f.validator)], ['Address', f.validator],
-    ['Commission', ((DATA.byAddr[f.validator] || {}).rate * 100 || 0).toFixed(1) + '% of rewards']];
+    ['Commission', pct((DATA.byAddr[f.validator] || {}).rate * 100 || 0) + '% of rewards']];
   if (f.kind === 'undelegate') return [['Action', 'Unstake ' + a], ['Validator', nameOf(f.validator)], ['Address', f.validator],
     ['Back on', new Date(Date.now() + UNBOND_DAYS * 86400000).toLocaleDateString((document.documentElement.lang && document.documentElement.lang !== 'en' ? document.documentElement.lang : 'en-GB'), { day: 'numeric', month: 'short', year: 'numeric' })]];
   return [['Action', 'Move ' + a], ['From', nameOf(f.from)], ['To', nameOf(f.to)], ['To address', f.to]];
@@ -590,9 +595,12 @@ async function review(){
   const f = FLOW;
   const lines = reviewLines(f);
   const warn = warningOf(f);
-  view('<div class="p2p-lines">' + lines.map(l => '<div class="p2p-line"><span>' + esc(l[0]) + '</span><b>' + esc(l[1]) + '</b></div>').join('') + '</div>' +
+  // the review's own words are translated in its scope only; validator names
+  // and addresses never are (#93 review)
+  const named = l => VERBATIM.has(l[0]) || (f.kind === 'redelegate' && (l[0] === 'From' || l[0] === 'To'));
+  view('<div class="p2p-lines" data-i18n-scope="stake">' + lines.map(l => '<div class="p2p-line"><span>' + esc(l[0]) + '</span><b' + (named(l) ? ' data-no-i18n' : '') + '>' + esc(l[1]) + '</b></div>').join('') + '</div>' +
     '<div class="tiny" id="stk-fee" style="text-align:left">Checking with the chain\u2026</div>' +
-    (warn ? '<div class="warn" style="margin:10px 0"><svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg><p>' + esc(warn) + '</p></div>' : '') +
+    (warn ? '<div class="warn note" style="margin:10px 0"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg><p>' + esc(warn) + '</p></div>' : '') +
     '<div id="stk-out"></div>' +
     '<button class="btn solid" id="stk-go" type="button" disabled>Confirm</button>');
   try {
@@ -622,15 +630,15 @@ async function confirm(btn, f){
     f.armed = true;
     const label = btn.textContent;
     btn.textContent = 'Press again to sign';
-    btn.classList.add('danger');
+    btn.classList.add('armed');
     setTimeout(() => {
-      if (FLOW === f && f.armed && !f.sent) { f.armed = false; btn.textContent = label; btn.classList.remove('danger'); }
+      if (FLOW === f && f.armed && !f.sent) { f.armed = false; btn.textContent = label; btn.classList.remove('armed'); }
     }, 8000);
     return;
   }
   f.sent = true;
   btn.disabled = true;
-  btn.classList.remove('danger');
+  btn.classList.remove('armed');
   btn.textContent = 'Signing and sending\u2026';
   const out = $('#stk-out');
   try {
