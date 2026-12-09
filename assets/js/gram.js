@@ -409,7 +409,7 @@ document.addEventListener('frontier:wallet', e => {
   // wallet last confirmed is drawn instead (nothing, if nothing). With the
   // GRAM screen open, the new wallet reads its own right away (#77 review).
   if (a !== CARD_FOR && a) {
-    TAKES = knownTakes(a); drawTakes(TAKES, {});
+    drawKnown(a);
     if ($('#st-gram').classList.contains('on')) load();
   }
   CARD_FOR = a;
@@ -427,8 +427,18 @@ function say(id, text, bad){
   el.classList.toggle('bad', !!bad);
 }
 
+// The Sell rows from what this wallet last confirmed, by the Sell screen's
+// read or the background poll, whichever was newer: shown the moment Sell
+// opens, before its own read answers, so a buyer the poll already removed
+// is never shown again meanwhile (#77 review)
+const TAKES_STATS = new Map();
+function drawKnown(me){
+  TAKES = me ? knownTakes(me) : [];
+  drawTakes(TAKES, (me && TAKES_STATS.get(me)) || {});
+}
 async function load(){
   const me = addrOf();
+  drawKnown(me);
   if (LOADING && LOAD_FOR === me) return;
   LOADING = true; LOAD_FOR = me;
   const gen = ++LOAD_GEN;
@@ -468,7 +478,7 @@ async function load(){
     // buyer, and a complete empty list here is not undone by a later partial
     // poll. Home and the notifications follow it (#77 review)
     const list = me && addrOf() === me ? takeTakes(me, ask, takes) : null;
-    if (list) showWaiting(me, list).forEach(t => alertTake(t, me));
+    if (list) { if (takes.stats) TAKES_STATS.set(me, takes.stats); showWaiting(me, list).forEach(t => alertTake(t, me)); }
     TAKES = me ? knownTakes(me) : [];
     drawTakes(TAKES, (takes && takes.stats) || {});
     dutyPaint();
@@ -1598,6 +1608,7 @@ async function watchTakes(){
   if (addrOf() !== me) return;
   const list = takeTakes(me, ask, d);
   if (!list) return;
+  if (d.stats) TAKES_STATS.set(me, d.stats);
   const fresh = showWaiting(me, list);
   if ($('#st-gram').classList.contains('on')) { TAKES = list; drawTakes(TAKES, d.stats || {}); }
   else {

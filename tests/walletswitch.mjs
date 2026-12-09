@@ -110,7 +110,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const onHome = () => true;
        const SEEN = new Set(), watchTakes = () => {};
        const badge = () => {}, waitingIn = () => [], knownTakes = () => [];
-       let TAKES = []; const drawTakes = () => {}, load = () => {};
+       let TAKES = []; const drawTakes = () => {}, load = () => {}; const drawKnown = () => {};
        function openSwap(name){ opened.push(name); }
        ${gram.slice(gram.indexOf('let HOME_AT = 0, HOME_TAB'), gram.indexOf(';', gram.indexOf('let HOME_AT = 0, HOME_TAB')) + 1)}
        ${lift(gram, 'function homeDeal(')}
@@ -250,7 +250,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const buysOf = () => ({}); const ownDeals = () => []; const mineFor = () => ({});
        const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
        const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
-       const drawTakes = () => {}; const openDeal = () => {};
+       const drawTakes = () => {}; const openDeal = () => {}; const drawKnown = () => {}; const load = () => {};
        const api = () => new Promise(r => asks.push(r));
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
        ${lift(gram, 'function homeDeal(')}
@@ -318,7 +318,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const buysOf = () => ({}); const ownDeals = () => []; const mineFor = () => ({});
        const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
        const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
-       const drawTakes = () => {}; const openDeal = () => {};
+       const drawTakes = () => {}; const openDeal = () => {}; const drawKnown = () => {}; const load = () => {};
        const api = () => new Promise(r => asks.push(r));
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
        ${lift(gram, 'function homeDeal(')}
@@ -409,6 +409,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
          ${lift(gram, 'function badge(n)')}
          ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
          ${lift(gram, 'async function openDeal(')}
+         ${gram.slice(gram.indexOf('const TAKES_STATS = new Map();'), gram.indexOf('async function load()'))}
          ${lift(gram, 'async function load()')}
          ${lift(gram, 'async function watchTakes()')}
          let LAST_SWEEP = 0;
@@ -490,6 +491,23 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
       E.asks.shift()({ takes: [] }); await lb; await E.flush();
       ok('and B\u2019s answer leaves it empty', E.R.rows.length === 0);
     }
+    // 5. B's buyer removed by B's own poll on Home, then Sell opened with its read pending
+    {
+      const E = mk();
+      const tB = Object.assign({}, take, { ton_lock: 'LB' });
+      E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); E.C.advance(0); E.asks.shift()({ takes: [tB] }); await E.flush();
+      ok('B on Home: one waiting buyer', E.W.n().textContent === '1' && E.W.n().hidden === false);
+      E.S.ADDR = A; E.P.fire('frontier:wallet', { addr: A }); E.C.advance(0); E.asks.shift()({ takes: [] }); await E.flush();
+      E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); E.C.advance(0); E.asks.shift()({ takes: [] }); await E.flush();
+      ok('back on B, still on Home: B\u2019s poll returns a complete empty list, the badge clears', E.W.n().hidden === true);
+      E.R.hist = [];
+      E.P.el('st-gram').classList.add('on');
+      const lb = E.W.load(); await E.flush();
+      ok('Sell opens with its request pending', E.asks.length === 1);
+      ok('and is empty at once: the removed buyer is not shown while it loads', E.R.rows.length === 0 && E.R.hist.length > 0 && !E.R.hist.some(r => r.includes('LB')), JSON.stringify(E.R.hist));
+      E.asks.shift()({ takes: [] }); await lb; await E.flush();
+      ok('and stays empty when the request answers', E.R.rows.length === 0 && !E.R.hist.some(r => r.includes('LB')));
+    }
     // 2. back to A after an empty B, A's first read returns {}
     {
       const E = mk();
@@ -531,7 +549,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const buysOf = () => ({}); const ownDeals = () => []; const mineFor = () => ({});
        const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
        const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
-       const drawTakes = () => {}; const openDeal = () => {};
+       const drawTakes = () => {}; const openDeal = () => {}; const drawKnown = () => {}; const load = () => {};
        const api = () => new Promise(r => asks.push(r));
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
        ${lift(gram, 'function homeDeal(')}
