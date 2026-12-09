@@ -150,4 +150,29 @@ group('#93 review: each vote confirmation holds on its own');
   }
 }
 
+group('#93 review: the memo cleared after going over the limit');
+{
+  const h = /memoBox\.addEventListener\('input', \(\) => \{([\s\S]*?)\n  \}\);/.exec(gov)[1];
+  const btn = { textContent: 'Press again to sign', disabled: false, cls: new Set(['armed']) };
+  btn.classList = { add: x => btn.cls.add(x), remove: x => btn.cls.delete(x) };
+  const f = { opt: 'yes', ready: true, sent: false, memo: '', armed: true, arm: { btn, label: 'Vote Yes' } };
+  const counter = { textContent: '', classList: { toggle(){} } };
+  const timers = [], reviews = [];
+  const disarm = new Function('f', (/function disarm\(f\)\{([\s\S]*?)\n\}/.exec(gov) || [])[1]);
+  const run = v => new Function('memoBox', '$', 'FLOW', 'MEMO_MAX', 'setTimeout', 'clearTimeout', 'review', 'disarm', h)(
+    { value: v }, s => s === '#gov-memo-n' ? counter : s === '#gov-go' ? btn : null, f, 256,
+    (fn, ms) => timers.push(fn), () => {}, o => { reviews.push(o); f.ready = true; btn.disabled = false; }, disarm);
+  run('x'.repeat(257));
+  ok('257 bytes after arming an empty-memo vote: disabled, not armed', btn.disabled === true && !btn.cls.has('armed') && timers.length === 0);
+  run('');
+  ok('cleared again: the vote is estimated again', timers.length === 1);
+  timers.shift()();
+  ok('and the button is usable without picking the option again', reviews.join() === 'yes' && btn.disabled === false && f.ready === true);
+}
+
+group('#93 review: the wallet name keeps its style in the picker');
+ok('the muted monospace rule is for the address line only', /\.wl-mid > span\{font-size:11\.5px;color:var\(--muted\);font-family:ui-monospace,monospace\}/.test(css) && !/\.wl-mid span\{/.test(css));
+ok('the name is a span inside <b>, which keeps 14 px and the text colour', /\.wl-mid b\{font-size:14px;color:var\(--text\)/.test(css) &&
+  /'<span class="wl-mid"><b><span data-no-i18n>' \+ esc\(w\.name\)/.test(read('assets/js/wallets.js')));
+
 report();

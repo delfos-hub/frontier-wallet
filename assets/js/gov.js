@@ -883,7 +883,10 @@ function open(id){
     if (b && FLOW && FLOW.ready && !FLOW.sent) b.disabled = n > MEMO_MAX;
     // a comment changed after the fee was shown: estimate again with it
     clearTimeout(memoBox._t);
-    if (FLOW && FLOW.opt && !FLOW.sent && FLOW.memo !== memoBox.value.trim()) {
+    // Also when the comment is back to the one reviewed but the vote is not
+    // ready (it went over the limit and was cleared): estimated again, so the
+    // button comes back without picking the option again (#93 review)
+    if (FLOW && FLOW.opt && !FLOW.sent && (FLOW.memo !== memoBox.value.trim() || !FLOW.ready)) {
       // the fee shown was for the old comment: no signing until it is
       // estimated again, and the button stops asking for the second press
       FLOW.ready = false; disarm(FLOW);
