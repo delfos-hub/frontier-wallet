@@ -38,7 +38,7 @@ const KIND_OF_CODE = {
   '10907': 'pool',                           // Garuda pools
   '10920': 'stake',                          // Garuda token staking
   '10715': 'dynamic',                        // Terraport dynamic staking
-  '11230': 'juris',                          // Juris staking
+  '11230': 'juris', '11764': 'juris',        // Juris staking, and its staking_v2 (Dec 2026)
   '11408': 'orders'                          // Garuda order book
 };
 const PLATFORM = { farm: 'Garuda', pool: 'Garuda', stake: 'Garuda', grdx: 'Garuda', orders: 'Garuda',
@@ -88,6 +88,33 @@ function kept(k){ try { return JSON.parse(localStorage.getItem('fw:earn:' + k) |
    staking went missing from the list: one 429 during the background sweep
    and the reader saw "no locks". */
 class Silent extends Error {}
+
+/* Juris staking_v2 lists positions only for everyone at once, by id, 100 a
+   page (start_after: the last id). This address's open positions are found
+   by walking it from the lowest id it had last time (ids do not change and
+   new ones are higher), and the walk stops once all of them are found. A
+   page that does not answer throws, so the position is asked again rather
+   than shown as gone. */
+async function jurisPositions(c, addr, want){
+  if (!want) return [];
+  const key = 'fw:juris-from:' + addr;
+  let from = null;
+  try { from = localStorage.getItem(key); } catch (e) {}
+  const out = [];
+  for (let n = 0, after = from; n < 60; n++) {
+    const page = await q(c, { positions: after ? { start_after: String(after), limit: 100 } : { limit: 100 } });
+    if (page === null) throw new Silent('positions refused');
+    const list = Array.isArray(page) ? page : [];
+    list.forEach(p => { if (p && p.owner === addr) out.push(p); });
+    if (out.length >= want || list.length < 100) break;
+    after = list[list.length - 1].id;
+  }
+  if (out.length) {
+    const low = out.reduce((m, p) => Math.min(m, Number(p.id)), Infinity);
+    try { if (low > 1) localStorage.setItem(key, String(low - 1)); } catch (e) {}
+  }
+  return out;
+}
 async function q(c, msg){
   const a = await ask(c, msg);
   if (a.ok) return a.data;
@@ -380,7 +407,7 @@ const READ = {
   },
   async juris(c, addr){
     const u = await q(c, { user_info: { address: addr } });
-    const j = P.jurisStake(u);
+    const j = P.jurisStake(u, u && !Array.isArray(u.tiered) ? await jurisPositions(c, addr, Number(u.open_positions) || 0) : null);
     await meta(JURIS);
     if (!j.locks.length && j.bonded === '0') return null;
     const holds = [], notes = [], stats = [];

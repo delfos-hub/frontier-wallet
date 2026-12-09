@@ -10,7 +10,7 @@
    everything that would sign is switched off (body.is-watch), and the header
    says "Read only". Importing that address's phrase later turns it into a
    full wallet in place. */
-import { $, go, tap } from './shell.js';
+import { $, buzz, go, tap } from './shell.js';
 import { S } from './state.js';
 import { activeId, removeWallet, renameWallet, setActive, short, wallets } from './storage.js';
 import { dots } from './onboarding.js';
@@ -69,7 +69,9 @@ function draw(){
     return '<div class="wl-row' + (w.id === act ? ' on' : '') + '" data-id="' + esc(w.id) + '">' +
       '<span class="wl-ava" style="' + avaVars(w.addr) + '"></span>' +
       '<span class="wl-mid"><b><span data-no-i18n>' + esc(w.name) + '</span>' + (w.watch ? '<i class="wl-tag">Watch</i>' : '') + '</b>' +
-        '<span>' + esc(short(w.addr)) + '</span></span>' +
+        '<span class="wl-addr">' + esc(short(w.addr)) +
+          '<button type="button" class="wl-copy" data-copy="' + esc(w.addr) + '" aria-label="Copy address" title="Copy address">' +
+          '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></span></span>' +
       '<span class="wl-r">' + (t !== null ? '<b>' + usd(t) + '</b>' : '') +
         (w.id === act ? '<svg class="wl-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg>' : '') + '</span>' +
       '<button type="button" class="wl-more" data-more="' + esc(w.id) + '" aria-label="Wallet options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>' +
@@ -89,6 +91,19 @@ async function pick(id){
 }
 
 $('#wl-list').addEventListener('click', async function (e) {
+  // the address, copied without opening the wallet
+  const cp = e.target.closest('[data-copy]');
+  if (cp) {
+    e.stopPropagation();
+    try {
+      if (!navigator.clipboard || !window.isSecureContext) throw new Error('no clipboard');
+      await navigator.clipboard.writeText(cp.dataset.copy);
+      buzz('success');
+      cp.classList.add('ok');
+      setTimeout(() => cp.classList.remove('ok'), 1200);
+    } catch (err) { cp.classList.add('bad'); setTimeout(() => cp.classList.remove('bad'), 1600); }
+    return;
+  }
   const more = e.target.closest('[data-more]');
   if (more) {
     tap();

@@ -175,4 +175,12 @@ ok('the muted monospace rule is for the address line only', /\.wl-mid > span\{fo
 ok('the name is a span inside <b>, which keeps 14 px and the text colour', /\.wl-mid b\{font-size:14px;color:var\(--text\)/.test(css) &&
   /'<span class="wl-mid"><b><span data-no-i18n>' \+ esc\(w\.name\)/.test(read('assets/js/wallets.js')));
 
+group('the wallet list: each address can be copied');
+{
+  const wl = read('assets/js/wallets.js');
+  ok('a copy button beside each address, carrying the full address', /class="wl-copy" data-copy="' \+ esc\(w\.addr\) \+ '"/.test(wl));
+  ok('it copies without opening the wallet', /const cp = e\.target\.closest\('\[data-copy\]'\);[\s\S]{0,80}e\.stopPropagation\(\);[\s\S]{0,200}navigator\.clipboard\.writeText\(cp\.dataset\.copy\)[\s\S]{0,300}return;/.test(wl));
+  ok('and is styled', /\.wl-copy\{/.test(css));
+}
+
 report();

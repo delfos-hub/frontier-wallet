@@ -98,6 +98,35 @@ group('Juris staking');
   ok('tier', j.locks[0].tier === 'gold');
 }
 
+group('Juris staking_v2 (Dec 2026): user_info has counts only, the locks come from positions');
+{
+  // user_info as the migrated contract answered it on 9 Dec 2026
+  const u = { bonded: '0', units: ['0', '0', '0', '0', '80500537402422'], open_positions: 2, voting_power: '96600644' };
+  const mine = [{ id: '158', owner: 'me', amount: '21854512466771', tier: 'gold', release: 1824087289 },
+                { id: '1646', owner: 'me', amount: '58646024935651', tier: 'gold', release: 1852999388 }];
+  const j = P.jurisStake(u, mine);
+  ok('the two locks, from the positions list', j.locks.length === 2 && j.locks[0].raw === '21854512466771' && j.locks[1].release === 1852999388);
+  ok('voting power still read', j.power === '96600644');
+  ok('without positions: nothing invented', P.jurisStake(u).locks.length === 0);
+
+  // the walk over the positions list (defi.js), against a list of 1,700 positions
+  const defi = fs.readFileSync(path.join(SRC, 'defi.js'), 'utf8');
+  const body = defi.slice(defi.indexOf('async function jurisPositions('), defi.indexOf('\n}\n', defi.indexOf('async function jurisPositions(')) + 3);
+  const all = Array.from({ length: 1700 }, (_, i) => ({ id: String(i + 1), owner: i + 1 === 158 || i + 1 === 1646 ? 'me' : 'other' + i, amount: '1', tier: 'gold', release: 1 }));
+  const asked = [], store = {};
+  const q = async (c, msg) => { const m = msg.positions; asked.push(m.start_after || '0');
+    const from = m.start_after ? all.findIndex(p => p.id === m.start_after) + 1 : 0; return all.slice(from, from + m.limit); };
+  const walk = new Function('q', 'localStorage', 'Silent', body + '\nreturn jurisPositions;')(q,
+    { getItem: k => k in store ? store[k] : null, setItem: (k, v) => { store[k] = v; } }, class extends Error {});
+  const first = await walk('c', 'me', 2);
+  ok('finds both positions of this address', first.map(p => p.id).join() === '158,1646', first.map(p => p.id).join());
+  ok('and stops once both are found', asked.length === 17, String(asked.length));
+  asked.length = 0;
+  const again = await walk('c', 'me', 2);
+  ok('next time it starts at the lowest id it had', again.length === 2 && asked[0] === '157' && asked.length === 15, asked.slice(0, 2).join() + ' / ' + asked.length);
+  ok('none open: nothing asked', (await walk('c', 'me', 0)).length === 0);
+}
+
 group('GRDX staking');
 {
   const g = P.grdxStake({ token_address: 'terra16hzl' }, null);
