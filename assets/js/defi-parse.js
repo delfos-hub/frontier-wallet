@@ -126,6 +126,13 @@ function dynamicStake(cfg, user){
 
 /* Juris staking: tokens locked by tier until a release time.
    user_info { bonded, tiered: [{ id, amount, release, tier }], released: [...], voting_power } */
+// Juris staking_v2 user_rewards: [{ denom: { native_token: { denom } }, amount }]
+// as read on 9 Dec 2026 (uluna, two ibc denoms, uusd); zeros dropped
+function jurisRewards(list){
+  return (Array.isArray(list) ? list : []).map(r => ({ key: assetKey(r && r.denom), raw: raw(r && r.amount) }))
+    .filter(r => r.key && r.raw !== '0');
+}
+
 // Since the staking_v2 migration (code 11764, Dec 2026) user_info carries
 // only counts (bonded, units per tier, open_positions, voting_power); the
 // locks themselves come from the contract's positions list, passed here as
@@ -179,4 +186,4 @@ function orders(d){
   }).filter(o => o.give.key && o.give.raw !== '0');
 }
 
-export { amounts, assetKey, dynamicStake, farm, grdxStake, jurisStake, orders, pool, tokenStake };
+export { amounts, assetKey, dynamicStake, farm, grdxStake, jurisRewards, jurisStake, orders, pool, tokenStake };

@@ -109,22 +109,54 @@ group('Juris staking_v2 (Dec 2026): user_info has counts only, the locks come fr
   ok('voting power still read', j.power === '96600644');
   ok('without positions: nothing invented', P.jurisStake(u).locks.length === 0);
 
-  // the walk over the positions list (defi.js), against a list of 1,700 positions
+  // positions_by_owner, read page by page (defi.js)
   const defi = fs.readFileSync(path.join(SRC, 'defi.js'), 'utf8');
-  const body = defi.slice(defi.indexOf('async function jurisPositions('), defi.indexOf('\n}\n', defi.indexOf('async function jurisPositions(')) + 3);
-  const all = Array.from({ length: 1700 }, (_, i) => ({ id: String(i + 1), owner: i + 1 === 158 || i + 1 === 1646 ? 'me' : 'other' + i, amount: '1', tier: 'gold', release: 1 }));
-  const asked = [], store = {};
-  const q = async (c, msg) => { const m = msg.positions; asked.push(m.start_after || '0');
-    const from = m.start_after ? all.findIndex(p => p.id === m.start_after) + 1 : 0; return all.slice(from, from + m.limit); };
-  const walk = new Function('q', 'localStorage', 'Silent', body + '\nreturn jurisPositions;')(q,
-    { getItem: k => k in store ? store[k] : null, setItem: (k, v) => { store[k] = v; } }, class extends Error {});
-  const first = await walk('c', 'me', 2);
-  ok('finds both positions of this address', first.map(p => p.id).join() === '158,1646', first.map(p => p.id).join());
-  ok('and stops once both are found', asked.length === 17, String(asked.length));
-  asked.length = 0;
-  const again = await walk('c', 'me', 2);
-  ok('next time it starts at the lowest id it had', again.length === 2 && asked[0] === '157' && asked.length === 15, asked.slice(0, 2).join() + ' / ' + asked.length);
-  ok('none open: nothing asked', (await walk('c', 'me', 0)).length === 0);
+  const body = defi.slice(defi.indexOf('const JURIS_PAGE ='), defi.indexOf('\n}\n', defi.indexOf('async function jurisPositions(')) + 3);
+  class Silent extends Error {}
+  const mk = (all, failAt) => {
+    const asked = [];
+    const q = async (c, msg) => { const m = msg.positions_by_owner; asked.push(m.start_after || '-');
+      if (failAt !== undefined && asked.length === failAt) throw new Silent('busy');
+      const mine = all.filter(p => p.owner === m.owner);
+      const from = m.start_after ? mine.findIndex(p => p.id === m.start_after) + 1 : 0;
+      return mine.slice(from, from + m.limit); };
+    return { asked, walk: new Function('q', 'Silent', body + '\nreturn jurisPositions;')(q, Silent) };
+  };
+  const two = [{ id: '1', owner: 'me', amount: '7', tier: 'gold', release: 1 }, { id: '6001', owner: 'me', amount: '7', tier: 'gold', release: 1 },
+               { id: '2', owner: 'other', amount: '5', tier: 'gold', release: 1 }];
+  {
+    const W = mk(two);
+    const got = await W.walk('c', 'me', 2);
+    const j = P.jurisStake({ bonded: '0', open_positions: 2, voting_power: '0' }, got);
+    ok('positions far apart (ids 1 and 6001): both read, 14 units', j.locks.length === 2 && j.locks.reduce((a, l) => a + Number(l.raw), 0) === 14 && W.asked.length === 1);
+  }
+  {
+    const many = Array.from({ length: 45 }, (_, i) => ({ id: String(100 + i), owner: 'me', amount: '1', tier: 'gold', release: 1 }));
+    const W = mk(many);
+    const got = await W.walk('c', 'me', 45);
+    ok('more than a page: read page by page, start_after the last id', got.length === 45 && W.asked.join() === '-,129', W.asked.join());
+  }
+  {
+    let threw = null;
+    try { await mk(two).walk('c', 'me', 3); } catch (e) { threw = e; }
+    ok('fewer positions than open_positions: not used (throws, the last complete result stays)', threw instanceof Silent);
+  }
+  {
+    const many = Array.from({ length: 45 }, (_, i) => ({ id: String(100 + i), owner: 'me', amount: '1', tier: 'gold', release: 1 }));
+    let threw = null;
+    try { await mk(many, 2).walk('c', 'me', 45); } catch (e) { threw = e; }
+    ok('a page that fails: throws, the last complete result stays', threw instanceof Silent);
+  }
+  ok('a read that throws Silent keeps what was known (readJob returns FAILED)', /if \(!\(e instanceof Silent\)\)[\s\S]{0,200}return FAILED;/.test(defi));
+  ok('none open: nothing asked', (await mk(two).walk('c', 'me', 0)).length === 0);
+
+  // rewards and the actions
+  const rw = P.jurisRewards([{ denom: { native_token: { denom: 'uluna' } }, amount: '621186571' },
+    { denom: { native_token: { denom: 'ibc/0BB9' } }, amount: '6993' }, { denom: { native_token: { denom: 'uusd' } }, amount: '1149879' },
+    { denom: { native_token: { denom: 'ibc/F521' } }, amount: '0' }]);
+  ok('v2 rewards from user_rewards: three coins, the zero dropped', rw.length === 3 && rw[0].key === 'native:uluna' && rw[0].raw === '621186571' && rw[2].key === 'native:uusd');
+  ok('v2 positions show their rewards but no Claim (withdraw_rewards is not a v2 message)', /if \(p\.src === 'juris' && !d\.v2\) \{\s*out\.push\(\{ id: 'claim'[^\n]*withdraw_rewards/.test(defi) && /data: \{ released: j\.released, v2: v2 \}/.test(defi));
+  ok('and Claim all only takes positions that have a claim action', /const a = actionsOf\(p\)\.filter\(a => a\.id === 'claim'\)\[0\];\s*return a \?/.test(defi));
 }
 
 group('GRDX staking');

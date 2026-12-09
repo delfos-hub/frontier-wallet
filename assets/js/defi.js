@@ -89,30 +89,26 @@ function kept(k){ try { return JSON.parse(localStorage.getItem('fw:earn:' + k) |
    and the reader saw "no locks". */
 class Silent extends Error {}
 
-/* Juris staking_v2 lists positions only for everyone at once, by id, 100 a
-   page (start_after: the last id). This address's open positions are found
-   by walking it from the lowest id it had last time (ids do not change and
-   new ones are higher), and the walk stops once all of them are found. A
-   page that does not answer throws, so the position is asked again rather
-   than shown as gone. */
+/* Juris staking_v2 (code 11764): this address's positions come from
+   positions_by_owner { owner, limit, start_after }, a page at a time. The
+   result is used only when it holds exactly as many positions as user_info
+   counts (open_positions); otherwise, or when a page does not answer, the
+   read throws, so the last complete result stays on screen and the position
+   is asked again (#94 review). */
+const JURIS_PAGE = 30;
 async function jurisPositions(c, addr, want){
   if (!want) return [];
-  const key = 'fw:juris-from:' + addr;
-  let from = null;
-  try { from = localStorage.getItem(key); } catch (e) {}
-  const out = [];
-  for (let n = 0, after = from; n < 60; n++) {
-    const page = await q(c, { positions: after ? { start_after: String(after), limit: 100 } : { limit: 100 } });
+  const out = [], seen = new Set();
+  for (let n = 0, after = null; n < 20; n++) {
+    const page = await q(c, { positions_by_owner: after ? { owner: addr, start_after: after, limit: JURIS_PAGE } : { owner: addr, limit: JURIS_PAGE } });
     if (page === null) throw new Silent('positions refused');
     const list = Array.isArray(page) ? page : [];
-    list.forEach(p => { if (p && p.owner === addr) out.push(p); });
-    if (out.length >= want || list.length < 100) break;
-    after = list[list.length - 1].id;
+    let fresh = 0;
+    list.forEach(p => { if (p && p.owner === addr && !seen.has(String(p.id))) { seen.add(String(p.id)); out.push(p); fresh++; } });
+    if (out.length >= want || list.length < JURIS_PAGE || !fresh) break;
+    after = String(list[list.length - 1].id);
   }
-  if (out.length) {
-    const low = out.reduce((m, p) => Math.min(m, Number(p.id)), Infinity);
-    try { if (low > 1) localStorage.setItem(key, String(low - 1)); } catch (e) {}
-  }
+  if (out.length !== want) throw new Silent('Juris: ' + out.length + ' of ' + want + ' positions read');
   return out;
 }
 async function q(c, msg){
@@ -407,9 +403,13 @@ const READ = {
   },
   async juris(c, addr){
     const u = await q(c, { user_info: { address: addr } });
-    const j = P.jurisStake(u, u && !Array.isArray(u.tiered) ? await jurisPositions(c, addr, Number(u.open_positions) || 0) : null);
+    const v2 = !!u && !Array.isArray(u.tiered);
+    const j = P.jurisStake(u, v2 ? await jurisPositions(c, addr, Number(u.open_positions) || 0) : null);
     await meta(JURIS);
-    if (!j.locks.length && j.bonded === '0') return null;
+    // v2 pays rewards in several coins: user_rewards { address } -> [{ denom, amount }]
+    const rewards = v2 ? P.jurisRewards(await q(c, { user_rewards: { address: addr } })) : [];
+    await Promise.all(rewards.map(r => meta(r.key)));
+    if (!j.locks.length && j.bonded === '0' && !rewards.length) return null;
     const holds = [], notes = [], stats = [];
     let total = 0;
     j.locks.forEach(l => { total += Number(l.raw); });
@@ -418,8 +418,8 @@ const READ = {
     j.locks.forEach(l => notes.push(cap(l.tier) + ' lock \u00b7 ' + fmtRaw(JURIS, l.raw) + ' until ' + day(l.release)));
     j.locks.forEach(l => stats.push({ label: cap(l.tier) + ' lock #' + l.id + ', until ' + day(l.release), key: JURIS, raw: l.raw }));
     if (j.power !== '0') stats.push({ label: 'Voting power', text: fmt(Number(j.power)) });
-    return { kind: 'lock', label: 'Tier staking', holds: holds, rewards: [], notes: notes, stats: stats,
-             data: { released: j.released } };
+    return { kind: 'lock', label: 'Tier staking', holds: holds, rewards: rewards, notes: notes, stats: stats,
+             data: { released: j.released, v2: v2 } };
   },
   async orders(c, addr){
     const d = await q(c, { user_orders: { address: addr } });
@@ -780,7 +780,9 @@ function actionsOf(p){
         steps: f => [{ contract: c, msg: { unstake: { asset: assetObj(x.key), amount: part(x.raw, f) } } }] });
     });
   }
-  if (p.src === 'juris') {
+  // v1 only: v2 has no withdraw_rewards, and its claim message is not
+  // verified yet, so v2 shows its rewards without a Claim button (#94 review)
+  if (p.src === 'juris' && !d.v2) {
     out.push({ id: 'claim', label: 'Claim rewards', steps: () => [{ contract: c, msg: { withdraw_rewards: {} } }] });
     if (Number(d.released) > 0) out.push({ id: 'released', label: 'Withdraw released',
       steps: () => [{ contract: c, msg: { withdraw_released: {} } }] });
