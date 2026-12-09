@@ -14,7 +14,14 @@
                 card that no longer applies (the deal was answered, the
                 window closed) is dropped instead of shown late
        actions  [{ label, primary, run }]         (a Later/OK is always added)
+       wallet   optional address: the card belongs to that wallet. With
+                another wallet open it waits in the queue (and leaves the
+                screen if it was up); it comes up once that wallet is back
      chime(kind)   'alert' two tones up, 'done' three
+     dismiss(keys, wallet)   cards that no longer apply (the server says so),
+                one key or a list: all leave the queue first, then the screen
+                if one is up, so a stale card never comes up in between.
+                With wallet, only that wallet's cards are taken away
 
    Cards wait while the wallet is locked (nothing is shown over the PIN
    screen) and while a sheet is open (a confirmation is never covered); they
@@ -49,9 +56,18 @@ const QUEUE = [], SHOWN = new Set();
 let CURRENT = null;
 let READY = false;          // the wallet is open (past the PIN screen)
 let WAIT = null;
+let OPEN_ADDR = '';         // the wallet open now, for cards that belong to one
+
+const mineNow = c => !c.wallet || !OPEN_ADDR || c.wallet === OPEN_ADDR;
 
 // openWallet (tokens.js) announces an open wallet; boot.js announces a lock
-document.addEventListener('frontier:wallet', function () { READY = true; pump(); });
+document.addEventListener('frontier:wallet', function (e) {
+  READY = true;
+  OPEN_ADDR = (e && e.detail && e.detail.addr) || OPEN_ADDR;
+  // a card of another wallet leaves the screen and waits for its wallet
+  if (CURRENT && !mineNow(CURRENT)) { QUEUE.unshift(CURRENT); CURRENT = null; $('#nt-card').hidden = true; }
+  pump();
+});
 document.addEventListener('frontier:locked', function () {
   READY = false;
   if (CURRENT) { QUEUE.unshift(CURRENT); CURRENT = null; $('#nt-card').hidden = true; }
@@ -68,10 +84,10 @@ function notify(n){
 }
 
 function pump(){
-  if (CURRENT || !QUEUE.length) return;
+  if (CURRENT || !QUEUE.some(mineNow)) return;
   if (!canShow()) {
     if (!WAIT) WAIT = setInterval(function () {
-      if (!QUEUE.length) { clearInterval(WAIT); WAIT = null; return; }
+      if (!QUEUE.some(mineNow)) { clearInterval(WAIT); WAIT = null; return; }
       if (canShow()) { clearInterval(WAIT); WAIT = null; pump(); }
     }, 700);
     return;
@@ -81,8 +97,11 @@ function pump(){
 
 function next(){
   let n = null;
-  while (QUEUE.length) {
-    const c = QUEUE.shift();
+  for (let i = 0; i < QUEUE.length;) {
+    const c = QUEUE[i];
+    // another wallet's card stays where it is until that wallet is open
+    if (!mineNow(c)) { i++; continue; }
+    QUEUE.splice(i, 1);
     let ok = true;
     if (typeof c.valid === 'function') { try { ok = !!c.valid(); } catch (e) { ok = false; } }
     if (ok) { n = c; break; }
@@ -125,6 +144,18 @@ function done(){
   pump();
 }
 
+// Cards that no longer apply, removed in one go: every one leaves the queue
+// before the one on screen closes, so closing it cannot bring up (with a
+// chime) another card that is just as stale (#77 review). Their keys stay
+// shown, so the same take does not come back later.
+function dismiss(keys, wallet){
+  const set = new Set([].concat(keys));
+  if (!set.size) return;
+  const its = c => c && set.has(c.key) && (!wallet || c.wallet === wallet);
+  for (let i = QUEUE.length - 1; i >= 0; i--) if (its(QUEUE[i])) QUEUE.splice(i, 1);
+  if (its(CURRENT)) done();
+}
+
 // a small red count on any element (an action button, a card)
 function badge(el, n){
   if (!el) return;
@@ -134,4 +165,4 @@ function badge(el, n){
   b.hidden = !n;
 }
 
-export { notify, chime, badge };
+export { notify, chime, badge, dismiss };

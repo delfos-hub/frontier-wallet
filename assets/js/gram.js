@@ -21,7 +21,7 @@ import { decryptSeed } from './storage.js';
 import { dryRunSwap, sendSwap, signArbitrary, toRaw } from './tx.js';
 import { rawOf as tonRaw, readLock, takeRefOf } from './gram-ton.js';
 import { buildLock, claimMessage, refundMessage } from './gram-tonlock.js';
-import { chime, notify } from './notify.js';
+import { chime, dismiss, notify } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
 
 const NET = GRAM_NET;
@@ -176,6 +176,10 @@ function keepSigned(id, payload){
 }
 let BAL = null;            // maker's uluna on NET.chain
 let LOADING = false;
+// the wallet the running Sell read is for, and its number: a read for
+// another wallet never blocks the open one's, and only the newest read for
+// the open wallet draws the GRAM screen (#77 review)
+let LOAD_FOR = '', LOAD_GEN = 0;
 let TAKES = [];            // my takes as last loaded
 const tonKey = () => gk('ton');
 
@@ -366,17 +370,52 @@ function homeCard(force){ if (!card || card.hidden) return; homeDeal(); homeMark
 setInterval(() => homeCard(false), 30000);
 document.addEventListener('frontier:tx', () => setTimeout(() => homeCard(true), 4000));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) homeCard(false); });
+// Work a screen starts when it comes on waits for the move onto it to finish
+// (0.24 s on a desktop, 0.42 s on a phone): run in the same frame as the
+// switch, a repaint of a long list held the first frame of the move back.
+const later = fn => setTimeout(fn, document.documentElement.classList.contains('dk') ? 280 : 460);
 // coming back to home reads the market if the last read is over 2 minutes old
 document.addEventListener('click', e => {
-  if (e.target.closest('[data-go="home"], #tabs .tab[data-tab="home"]')) setTimeout(() => homeCard(false), 50);
+  if (e.target.closest('[data-go="home"], #tabs .tab[data-tab="home"]')) later(() => homeCard(false));
 });
 // home shown (after unlock, a tab, a back button, a wallet switch): the
 // market is read then, not 30 s later on the next tick
 {
   const st = card && card.closest('.step');
-  if (st && window.MutationObserver) new MutationObserver(() => { if (onHome()) homeCard(false); })
+  // the deal part is local and drawn at once; only the market read waits for the move
+  if (st && window.MutationObserver) new MutationObserver(() => { if (onHome() && card && !card.hidden) { homeDeal(); later(() => homeCard(false)); } })
     .observe(st, { attributes: true, attributeFilter: ['class'] });
 }
+// another wallet: the old one's deal state goes at once, and the card (and
+// its Open button's tab) is drawn for the new one before any delay (#77 review)
+// The same wallet again (unlocked after a lock) keeps all of it: its count,
+// its Answer button. Coming back to a wallet after another one asks its
+// waiting buyers again at once; its New buyer alerts waited in the
+// notification queue meanwhile and come up then, once each (#77 review).
+let CARD_FOR = '';
+document.addEventListener('frontier:wallet', e => {
+  const a = (e && e.detail && e.detail.addr) || addrOf();
+  if (a !== CARD_FOR) {
+    WAITING_N = 0; HOME_TAB = '';
+    // the old wallet's waiting-buyer count leaves the card with it
+    const n = $('#xc-gram-n');
+    if (n) { n.textContent = '0'; n.hidden = true; }
+  }
+  // this wallet's last confirmed buyers, at once: the badge, Answer and its
+  // queued notification come back together, whatever its first read says
+  if (a !== CARD_FOR && a) badge(waitingIn(knownTakes(a)).length);
+  // The old wallet's buyers leave the Sell tab at once, open or not, so it
+  // never shows them again before the new wallet's read answers: what the new
+  // wallet last confirmed is drawn instead (nothing, if nothing). With the
+  // GRAM screen open, the new wallet reads its own right away (#77 review).
+  if (a !== CARD_FOR && a) {
+    drawKnown(a);
+    if ($('#st-gram').classList.contains('on')) load();
+  }
+  CARD_FOR = a;
+  if (card && !card.hidden) homeDeal();
+  setTimeout(watchTakes, 0);
+});
 if (card && !card.hidden) paintMarket(keptMarket());
 setTimeout(() => homeCard(true), 1500);
 
@@ -388,16 +427,31 @@ function say(id, text, bad){
   el.classList.toggle('bad', !!bad);
 }
 
+// The Sell rows from what this wallet last confirmed, by the Sell screen's
+// read or the background poll, whichever was newer: shown the moment Sell
+// opens, before its own read answers, so a buyer the poll already removed
+// is never shown again meanwhile (#77 review)
+const TAKES_STATS = new Map();
+function drawKnown(me){
+  TAKES = me ? knownTakes(me) : [];
+  drawTakes(TAKES, (me && TAKES_STATS.get(me)) || {});
+}
 async function load(){
-  if (LOADING) return;
-  LOADING = true;
   const me = addrOf();
+  drawKnown(me);
+  if (LOADING && LOAD_FOR === me) return;
+  LOADING = true; LOAD_FOR = me;
+  const gen = ++LOAD_GEN;
+  // still the newest read, for the wallet still open
+  const live = () => gen === LOAD_GEN && addrOf() === me;
   $('#gx-me').textContent = me ? me.slice(0, 12) + '\u2026' + me.slice(-6) : '';
   const t = $('#gx-ton');
   if (t && !t.value) { try { t.value = localStorage.getItem(tonKey()) || ''; } catch (e) {} }
   showTon();
   say('#gx-status', 'Loading');
   loadMarket();
+  // the Sell screen's takes read counts in the same order as the poll's
+  const ask = ++TAKES_ASK;
   try {
     const [book, takes, bal] = await Promise.all([
       api('/offers'),
@@ -405,6 +459,10 @@ async function load(){
       me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2)
          : Promise.resolve({})
     ]);
+    // another wallet is open now, or a newer read started: what this one
+    // learned about its own wallet's buyers is kept for that wallet, and
+    // nothing of it is drawn on the screen of the wallet open now
+    if (!live()) { if (me) takeTakes(me, ask, takes); return; }
     setPolicy(book.policy);
     if (POLICY_ERR) say('#gx-status', POLICY_ERR, true);
     else if (POLICY && POLICY.paused) say('#gx-status', PAUSED_MSG, true);
@@ -416,17 +474,22 @@ async function load(){
     BOOK = (book.offers || []).filter(o => o.maker !== me);
     drawBook();
     drawBuys();
-    TAKES = takes.takes || [];
-    drawTakes(TAKES, takes.stats || {});
+    // the same confirmed state as the poll: a partial page keeps a confirmed
+    // buyer, and a complete empty list here is not undone by a later partial
+    // poll. Home and the notifications follow it (#77 review)
+    const list = me && addrOf() === me ? takeTakes(me, ask, takes) : null;
+    if (list) { if (takes.stats) TAKES_STATS.set(me, takes.stats); showWaiting(me, list).forEach(t => alertTake(t, me)); }
+    TAKES = me ? knownTakes(me) : [];
+    drawTakes(TAKES, (takes && takes.stats) || {});
     dutyPaint();
     tgStatus();
     say('#gx-status', '');
     preview();
   } catch (e) {
     report_('gram', e);
-    say('#gx-status', 'Could not load: ' + (e && e.message || e), true);
+    if (live()) say('#gx-status', 'Could not load: ' + (e && e.message || e), true);
   } finally {
-    LOADING = false;
+    if (gen === LOAD_GEN) LOADING = false;
   }
 }
 $('#gx-refresh').addEventListener('click', load);
@@ -1422,6 +1485,62 @@ async function answerTake(t, b){
    answered or its window closed meanwhile. The home card keeps a count.
    With the wallet closed, the Telegram bot tells the maker (offers Worker). */
 const SEEN = new Set();
+// the takes a card was raised for, and the wallet each belongs to
+const ALERTED = new Map();
+// takes reads in the order they were asked, per wallet: an answer to an
+// older read for a wallet that lands after a newer one for the same wallet
+// was taken changes nothing. Another wallet's reads do not count (#77 review).
+let TAKES_ASK = 0;
+const TAKES_TAKEN = new Map();
+// per wallet, each buyer's last confirmed state: what a partial page leaves
+// out, or a take listed without a status, keeps it (#77 review)
+const TAKES_KNOWN = new Map();
+// An answer to a takes read (the Sell screen's or the poll's), asked as
+// `ask`, for wallet me. Returns the list it confirms, merged with what was
+// confirmed before, or null when it changes nothing: an older read than one
+// already taken for this wallet, or an answer without a list. A take without
+// a readable status keeps its last confirmed state, and a partial list (a
+// next page) keeps every take it leaves out; only a complete list can say a
+// buyer is gone. Home's badge and Answer button, the Sell tab and the
+// notification queue all read this one list (#77 review).
+function takeTakes(me, ask, d){
+  if (!d || !Array.isArray(d.takes)) return null;
+  if (ask < (TAKES_TAKEN.get(me) || 0)) return null;
+  TAKES_TAKEN.set(me, ask);
+  const prev = TAKES_KNOWN.get(me) || new Map();
+  const partial = !!(d.next || d.more || d.cursor || d.truncated);
+  const list = [];
+  for (const t of d.takes) {
+    if (!t || typeof t.ton_lock !== 'string') continue;
+    if (typeof t.status === 'string') list.push(t);
+    else if (prev.has(t.ton_lock)) list.push(prev.get(t.ton_lock));
+  }
+  if (partial) for (const [ton, t] of prev) if (!list.some(x => x.ton_lock === ton)) list.push(t);
+  TAKES_KNOWN.set(me, new Map(list.map(t => [t.ton_lock, t])));
+  return list;
+}
+// the confirmed list a wallet has now (its last accepted answer)
+const knownTakes = me => Array.from((TAKES_KNOWN.get(me) || new Map()).values());
+const waitingIn = list => list.filter(t => t.status === 'pending' && stillWaiting(t));
+// Home's badge and Answer button and the notification queue, from one list.
+// The server says a buyer no longer waits (listed with another status, its
+// window closed, or left out of a complete list): those cards all go at
+// once, from the screen and the queue, together with the badge and the
+// button. Another wallet's cards are kept. Returns the buyers to announce.
+function showWaiting(me, list){
+  const waiting = waitingIn(list);
+  badge(waiting.length);
+  const fresh = waiting.filter(t => !SEEN.has(t.ton_lock));
+  waiting.forEach(t => SEEN.add(t.ton_lock));
+  const gone = [];
+  for (const [ton, who] of ALERTED) {
+    if (who !== me || waiting.some(t => t.ton_lock === ton)) continue;
+    ALERTED.delete(ton);
+    gone.push('gram:take:' + ton);
+  }
+  dismiss(gone, me);
+  return fresh;
+}
 function badge(n){
   const el = $('#xc-gram-n');
   if (!el) return;
@@ -1432,12 +1551,17 @@ function badge(n){
 function windowLeft(t){ return t.created + (POLICY ? POLICY.answer_window_sec : 900) - now(); }
 const stillWaiting = t => windowLeft(t) > 0 && !mineFor(t.ton_lock).id;
 
-function alertTake(t){
+// the card is the maker's: dropped once another wallet is open
+function alertTake(t, me){
+  ALERTED.set(t.ton_lock, me);
   notify({
     key: 'gram:take:' + t.ton_lock, kind: 'info', theme: 'gram', live: true, icon: 'GRAM',
     label: 'New buyer \u00b7 GRAM',
     title: human(t.lunc, 6) + ' LUNC for ' + human(t.gram, 9) + ' GRAM',
     text: () => 'Answer within ' + left(windowLeft(t)) + ', or the buyer\u2019s GRAM goes back and it counts as a miss.',
+    // the maker's card: queued while another wallet is open, shown once
+    // when the maker's wallet is back, if the buyer still waits (#77 review)
+    wallet: me,
     valid: () => stillWaiting(t),
     actions: [{ label: 'Answer', primary: true, run: () => openDeal(t.ton_lock, true) }]
   });
@@ -1467,18 +1591,26 @@ async function watchTakes(){
   // is claimed with the relayer down (audit E2); without one it stays quiet
   if (document.hidden && !ownDeals([]).length) return;
   let d;
+  const ask = ++TAKES_ASK;
   try { d = await api('/takes?maker=' + encodeURIComponent(me)); }
   catch (e) {
     // the Worker unreachable: this device's own locks are still followed (audit D1)
+    if (addrOf() !== me) return;
     if (now() - LAST_SWEEP >= 60) { LAST_SWEEP = now(); resolveIds().then(() => checkFinished(ownDeals([]))); }
     return;
   }
+  // an answer for a wallet that is no longer open is not drawn anywhere: not
+  // on the card, the badge, the Sell tab or as a notification (#77 review)
+  if (addrOf() !== me) return;
+  // an answer without a list says nothing about the buyers: all kept
+  if (!d || !Array.isArray(d.takes)) return;
   if (!POLICY) { try { setPolicy((await api('/offers')).policy); } catch (e) {} }
-  const waiting = (d.takes || []).filter(t => t.status === 'pending' && stillWaiting(t));
-  badge(waiting.length);
-  const fresh = waiting.filter(t => !SEEN.has(t.ton_lock));
-  waiting.forEach(t => SEEN.add(t.ton_lock));
-  if ($('#st-gram').classList.contains('on')) { TAKES = d.takes || []; drawTakes(TAKES, d.stats || {}); }
+  if (addrOf() !== me) return;
+  const list = takeTakes(me, ask, d);
+  if (!list) return;
+  if (d.stats) TAKES_STATS.set(me, d.stats);
+  const fresh = showWaiting(me, list);
+  if ($('#st-gram').classList.contains('on')) { TAKES = list; drawTakes(TAKES, d.stats || {}); }
   else {
     // off the GRAM screen, answered deals are still seen through: a GRAM
     // left to release is claimed from here (audit round 3, A)
@@ -1489,7 +1621,7 @@ async function watchTakes(){
       resolveIds().then(() => { const own = ownDeals(takes); if (own.length) checkFinished(own); });
     }
   }
-  fresh.forEach(alertTake);
+  fresh.forEach(t => alertTake(t, me));
 }
 let LAST_SWEEP = 0;
 
