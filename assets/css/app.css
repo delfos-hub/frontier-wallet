@@ -2162,7 +2162,9 @@ body.has-scene .step.leave-out{animation:leave-out .4s cubic-bezier(.22,1,.36,1)
   /* buttons brighten; the main one glows */
   .btn{transition:filter .2s,box-shadow .2s,transform .2s}
   .btn:not(:disabled):hover{filter:brightness(1.12)}
-  .btn.solid:not(:disabled):hover{box-shadow:0 10px 30px -10px rgba(124,92,255,.8)}
+  /* not over an armed button: its ring stays under the pointer, also with
+     reduced motion, where no animation covers this rule (#93 review) */
+  .btn.solid:not(:disabled):not(.armed):hover{box-shadow:0 10px 30px -10px rgba(124,92,255,.8)}
   .btn:not(:disabled):active{transform:scale(.98)}
 }
 @media (prefers-reduced-motion:reduce){

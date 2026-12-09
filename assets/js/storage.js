@@ -269,7 +269,7 @@ function useActive(){
   if (ua && w) {
     // the name, then the address as a chip that copies it
     ua.textContent = '';
-    const n = document.createElement('span'); n.textContent = w.name;
+    const n = document.createElement('span'); n.setAttribute('data-no-i18n', ''); n.textContent = w.name;
     const a = document.createElement('button');
     a.type = 'button'; a.className = 'ul-addr'; a.title = 'Copy address'; a.textContent = short(w.addr);
     a.addEventListener('click', () => { try { navigator.clipboard.writeText(w.addr); a.classList.add('ok'); setTimeout(() => a.classList.remove('ok'), 1200); } catch (e) {} });

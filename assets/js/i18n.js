@@ -8,7 +8,14 @@
    A key with {name} in it is a pattern for text built around numbers
    ("{a} of {b} voted"); the values are kept, and translated when they are
    keys themselves. Placeholders of text fields are translated the same way.
-   Text that must never change (phrases, hashes, inputs, code) is skipped.
+   Text that must never change (phrases, hashes, inputs, code, wallet names,
+   memos: anything marked data-no-i18n) is skipped.
+   A key written "scope|text" is used only inside an element marked
+   data-i18n-scope="scope" (the staking review): its words ("Commission",
+   "{n}% of rewards") are not translated wherever else they happen to appear,
+   such as a wallet named Commission or a memo (#93 review).
+   A translation can pick a word by number: "{n} {n|день|дня|дней}" (Russian:
+   one, few, many; elsewhere: one, other).
 
    The first choice follows Telegram's language when Frontier has it; after
    that the user's pick is kept on this device (fw:lang). */
@@ -30,26 +37,50 @@ function pick(){
   return DICT[l] ? l : 'en';
 }
 
-// patterns of the current language: [regex, translation]
+// patterns of the current language: [regex, translation, fixed length, scope]
 let PATS = [];
+const scopeOf = k => { const i = k.indexOf('|'); return i > 0 && /^[\w-]+$/.test(k.slice(0, i)) ? k.slice(0, i) : ''; };
 function buildPats(){
   PATS = [];
   if (LANG === 'en') return;
   for (const k in DICT[LANG]) {
     if (k.indexOf('{') < 0 || k.charAt(0) === '@') continue;
-    const src = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\{(\w+)\\\}/g, '(?<$1>.+?)');
-    try { PATS.push([new RegExp('^' + src + '$'), DICT[LANG][k], k.replace(/\{\w+\}/g, '').length]); } catch (e) {}
+    const sc = scopeOf(k), text = sc ? k.slice(sc.length + 1) : k;
+    const src = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\{(\w+)\\\}/g, '(?<$1>.+?)');
+    try { PATS.push([new RegExp('^' + src + '$'), DICT[LANG][k], text.replace(/\{\w+\}/g, '').length, sc]); } catch (e) {}
   }
   // the pattern with the most fixed text first: "Staked {x}" also matches the
   // whole staking note, and used to win over the note's own sentence
   PATS.sort((a, b) => b[2] - a[2]);
 }
-function lookup(key){
+// the form of a word for a number: Russian one / few / many, else one / other
+function plural(v, forms){
+  const m = /\d[\d\s\u00a0\u202f]*/.exec(String(v));
+  const n = m ? Number(m[0].replace(/\D/g, '')) : NaN;
+  if (LANG === 'ru' && forms.length >= 3) {
+    const a = n % 10, b = n % 100;
+    return a === 1 && b !== 11 ? forms[0] : a >= 2 && a <= 4 && (b < 12 || b > 14) ? forms[1] : forms[2];
+  }
+  return n === 1 ? forms[0] : forms[forms.length - 1];
+}
+function fill(tr, m, d){
+  return tr.replace(/\{(\w+)(?:\|([^}]*))?\}/g, (x, n, forms) => {
+    const v = m.groups[n];
+    return forms ? plural(v, forms.split('|')) : (d[v] || v);
+  });
+}
+// scope: the data-i18n-scope the text sits in; its own keys come first, and
+// a scoped key is never used outside its scope
+function lookup(key, scope){
   const d = DICT[LANG];
-  if (d[key]) return d[key];
-  for (const p of PATS) {
-    const m = p[0].exec(key);
-    if (m) return p[1].replace(/\{(\w+)\}/g, (x, n) => { const v = m.groups[n]; return d[v] || v; });
+  if (scope && d[scope + '|' + key]) return d[scope + '|' + key];
+  if (d[key] && !scopeOf(key)) return d[key];
+  for (const pass of scope ? [scope, ''] : ['']) {
+    for (const p of PATS) {
+      if (p[3] !== pass) continue;
+      const m = p[0].exec(key);
+      if (m) return fill(p[1], m, d);
+    }
   }
   return null;
 }
@@ -71,7 +102,8 @@ function doText(n){
   }
   const key = src.trim();
   if (!key) return;
-  const tr = LANG !== 'en' && lookup(key);
+  const sc = p.closest('[data-i18n-scope]');
+  const tr = LANG !== 'en' && lookup(key, sc ? sc.getAttribute('data-i18n-scope') : '');
   if (tr) {
     const out = src.replace(key, tr);
     ORIG.set(n, src); WROTE.set(n, out);

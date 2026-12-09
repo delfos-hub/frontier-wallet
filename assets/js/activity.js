@@ -504,9 +504,10 @@ function feeOf(t){
 
 // every value here is text from the chain - a memo, a symbol, a log - and is
 // escaped; a memo is whatever the sender typed, markup included
-function row(k, v, cls){
+// verbatim: a value someone typed (a memo), never translated (#93 review)
+function row(k, v, cls, verbatim){
   return '<div class="tx-line' + (cls ? ' ' + cls : '') + '">' +
-         '<span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>';
+         '<span>' + esc(k) + '</span><b' + (verbatim ? ' data-no-i18n' : '') + '>' + esc(v) + '</b></div>';
 }
 const kindClass = k => String(k || '').replace(/[^a-z]/g, '');
 
@@ -559,7 +560,7 @@ function openTx(hash){
   if (feeOf(t)) html += row('Network fee', feeOf(t) + (payer && payer !== me ? ' \u00b7 paid by ' + short(payer) : ''));
   if (!failed) for (const c of taxPaid(t, me)) html += row('Burn tax', coins([c]));
   if (t.gas_used) html += row('Gas', t.gas_used + ' of ' + (t.gas_wanted || '?'));
-  if (memo) html += row('Memo', memo);
+  if (memo) html += row('Memo', memo, '', true);
   html += '<div class="tx-hash" id="tx-hash">' + esc(hash) + '</div>';
 
   $('#tx-body').innerHTML = html;

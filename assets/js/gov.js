@@ -884,8 +884,9 @@ function open(id){
     // a comment changed after the fee was shown: estimate again with it
     clearTimeout(memoBox._t);
     if (FLOW && FLOW.opt && !FLOW.sent && FLOW.memo !== memoBox.value.trim()) {
-      // the fee shown was for the old comment: no signing until it is estimated again
-      FLOW.ready = false; FLOW.armed = false;
+      // the fee shown was for the old comment: no signing until it is
+      // estimated again, and the button stops asking for the second press
+      FLOW.ready = false; disarm(FLOW);
       if (b) b.disabled = true;
       if (n <= MEMO_MAX) {
         const f = FLOW;
@@ -1266,7 +1267,7 @@ function votingOpen(p, now){
 async function review(opt){
   const f = FLOW;
   if (!flowValid(f)) { FLOW = null; if (SEL) open(SEL); return; }
-  f.opt = opt; f.armed = false; f.sent = false; f.ready = false;
+  f.opt = opt; f.armed = false; f.arm = null; f.sent = false; f.ready = false;
   // each review is numbered: one that answers after a newer one started (the
   // comment changed meanwhile) is dropped, so its fee and its button never land
   const seq = f.seq = (f.seq || 0) + 1;
@@ -1302,28 +1303,40 @@ async function review(opt){
   }
 }
 
+// Each press that arms a vote is its own confirmation: its button, the label
+// it had, its own timer. When it stops holding (its timer, a changed
+// comment, another option, a check that fails), the prompt and the ring go
+// with it, and a later confirmation is never undone by an earlier one's timer
+// (#93 review).
+function disarm(f){
+  const a = f && f.arm;
+  if (f) f.armed = false;
+  if (!a) return;
+  f.arm = null;
+  a.btn.textContent = a.label;
+  a.btn.classList.remove('armed');
+}
 async function confirm(btn, f, opt){
   if (f.sent || f.opt !== opt) return;
   // reviewed for another wallet, or the proposal closed since: nothing is
   // signed, and the pane is drawn again for what is true now
   if (!flowValid(f)) {
-    f.armed = false;
+    disarm(f);
     btn.disabled = true;
     $('#gov-out').innerHTML = '<div class="sbad">' + (f.addr !== addrOf() ? 'The wallet changed. Review the vote again for this one.' : 'Voting on this proposal has ended.') + '</div>';
     FLOW = null;
     setTimeout(() => { if (!FLOW && SEL) open(SEL); }, 1500);
     return;
   }
-  if (!f.armed) {
+  if (!f.armed || !f.arm || f.arm.btn !== btn) {
+    const arm = f.arm = { btn, label: btn.textContent };
     f.armed = true;
-    const label = btn.textContent;
     btn.textContent = 'Press again to sign';
     btn.classList.add('armed');
-    setTimeout(() => {
-      if (FLOW === f && f.armed && !f.sent) { f.armed = false; btn.textContent = label; btn.classList.remove('armed'); }
-    }, 8000);
+    setTimeout(() => { if (FLOW === f && f.arm === arm && !f.sent) disarm(f); }, 8000);
     return;
   }
+  f.arm = null;
   f.sent = true;
   btn.disabled = true;
   btn.classList.remove('armed');

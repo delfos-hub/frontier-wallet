@@ -54,7 +54,8 @@ function header(){
   const w = S.SAVED;
   document.body.classList.toggle('is-watch', !!(w && w.watch));
   const n = $('#wl-name');
-  if (n && w) n.textContent = w.name || 'Wallet';
+  // a wallet's name is shown as its owner typed it, in every language (#93)
+  if (n && w) { n.toggleAttribute('data-no-i18n', !!w.name); n.textContent = w.name || 'Wallet'; }
   const a = document.querySelector('.wtop .wava');
   if (a && w) a.setAttribute('style', avaVars(w.addr));
 }
@@ -67,7 +68,7 @@ function draw(){
     const t = lastTotal(w.addr);
     return '<div class="wl-row' + (w.id === act ? ' on' : '') + '" data-id="' + esc(w.id) + '">' +
       '<span class="wl-ava" style="' + avaVars(w.addr) + '"></span>' +
-      '<span class="wl-mid"><b>' + esc(w.name) + (w.watch ? '<i class="wl-tag">Watch</i>' : '') + '</b>' +
+      '<span class="wl-mid"><b><span data-no-i18n>' + esc(w.name) + '</span>' + (w.watch ? '<i class="wl-tag">Watch</i>' : '') + '</b>' +
         '<span>' + esc(short(w.addr)) + '</span></span>' +
       '<span class="wl-r">' + (t !== null ? '<b>' + usd(t) + '</b>' : '') +
         (w.id === act ? '<svg class="wl-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg>' : '') + '</span>' +
@@ -151,7 +152,7 @@ function switchLink(){
   row.innerHTML = others.map(w =>
     '<button type="button" class="ul-chip" data-pick="' + esc(w.id) + '">' +
       '<span class="wl-ava" style="' + avaVars(w.addr) + '"></span>' +
-      '<span>' + esc(w.name) + (w.watch ? ' <i class="wl-tag">Watch</i>' : '') + '</span><small>' + esc(w.addr.slice(-6)) + '</small></button>').join('') +
+      '<span><span data-no-i18n>' + esc(w.name) + '</span>' + (w.watch ? ' <i class="wl-tag">Watch</i>' : '') + '</span><small>' + esc(w.addr.slice(-6)) + '</small></button>').join('') +
     '<button type="button" class="ul-chip ul-add" data-add="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add wallet</span></button>';
 }
 on('#unlock-ws-row', 'click', e => {
