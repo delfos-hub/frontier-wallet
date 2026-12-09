@@ -1,5 +1,6 @@
-/* A swap made in the wallet: a card says how it ended, and Activity has it at
-   once, before the node's search lists it (assets/js/swap.js, activity.js).
+/* A transaction made in the wallet: a card says how it ended, and Activity has
+   it at once, under the wallet that signed it, before the node's search lists
+   it (assets/js/swap.js, activity.js, tx.js, defi.js, incoming.js).
 
        node tests/swaptx.mjs
 */
@@ -8,42 +9,68 @@ import path from 'path';
 import { ok, group, report } from './harness.mjs';
 
 const SRC = path.resolve('assets/js');
-const swap = fs.readFileSync(path.join(SRC, 'swap.js'), 'utf8');
-const act = fs.readFileSync(path.join(SRC, 'activity.js'), 'utf8');
+const read = f => fs.readFileSync(path.join(SRC, f), 'utf8');
+const swap = read('swap.js'), act = read('activity.js'), tx = read('tx.js'), defi = read('defi.js'), inc = read('incoming.js');
+const fnOf = (s, head) => { const i = s.indexOf(head); let d = 0; for (let j = s.indexOf('{', i); j < s.length; j++) { if (s[j] === '{') d++; else if (s[j] === '}' && --d === 0) return s.slice(i, j + 1); } };
 
 group('the swap tells the rest of the wallet');
-ok('after waiting, it sends frontier:tx with the hash, the confirmed tx and the wallet',
-  /document\.dispatchEvent\(new CustomEvent\('frontier:tx', \{ detail: \{ hash: res\.hash, tx: done \|\| undefined, addr: me \} \}\)\);/.test(swap));
-ok('a card for each ending: swapped, still on its way, not done', /title: 'Swapped'/.test(swap) && /title: 'Still on its way'/.test(swap) && /title: 'Swap not done'/.test(swap));
-ok('the cards belong to the wallet that swapped, with a Details button', (swap.match(/wallet: me, kind:/g) || []).length === 3 && /frontier:show-tx/.test(swap));
-ok('the event comes before the balances are read again', swap.indexOf("new CustomEvent('frontier:tx'") < swap.indexOf('remember(addrOf(), [bought.contract'));
+{
+  const h = swap.slice(swap.indexOf("$('#cf-go').addEventListener"));
+  ok('the signing wallet and the asset given are taken before anything is awaited',
+    h.indexOf('const me = addrOf(), from = FROM;') > 0 && h.indexOf('const me = addrOf(), from = FROM;') < h.search(/\bawait [a-zA-Z(]/));
+  ok('it signs as that wallet and remembers the bought token for it', /sendSwap\(me, PLAN\.steps/.test(h) && /remember\(me, \[bought\.contract/.test(h) && !/addrOf\(\)/.test(h.slice(h.indexOf('const me = addrOf()') + 30, h.indexOf('export'))));
+  ok('after waiting, frontier:tx carries the hash, the confirmed tx and that wallet',
+    /new CustomEvent\('frontier:tx', \{ detail: \{ hash: res\.hash, tx: done \|\| undefined, addr: me \} \}\)/.test(h));
+  ok('a card for each ending, owned by that wallet', /title: 'Swapped'/.test(h) && /title: 'Still on its way'/.test(h) && /title: 'Swap not done'/.test(h) && (h.match(/wallet: me, kind:/g) || []).length === 3);
+}
 
-group('Activity lays in what this wallet just sent');
+group('every sender names the wallet that signed');
+ok('a send: the job’s own from', /new CustomEvent\('frontier:tx', \{ detail: \{ hash: j\.hash, addr: j\.from \} \}\)/.test(tx));
+ok('a DeFi action and Claim all: the signer taken before signing', (defi.match(/const signer = me\(\);/g) || []).length === 2 &&
+  (defi.match(/new CustomEvent\('frontier:tx', \{ detail: \{ hash: sent\.hash, addr: signer \} \}\)/g) || []).length === 2);
+ok('something received: the address that was polled', /new CustomEvent\('frontier:tx', \{ detail: \{ hash: fresh\[0\]\.t\.txhash, addr: addr \} \}\)/.test(inc));
+
+group('Activity: laid in at once, under its own wallet only');
 {
   const block = act.slice(act.indexOf('const OWN = {};'), act.indexOf('\n}\n', act.indexOf('function addOwn(')) + 3);
-  const E = new Function('TXS', 'render', `let ALL = [], LOADED_FOR = 'A';
+  const listener = act.slice(act.indexOf("document.addEventListener('frontier:tx', e => {"), act.indexOf('\n});', act.indexOf("document.addEventListener('frontier:tx', e => {")) + 4);
+  const E = new Function('TXS', 'render', 'keep', 'document', 'S', 'getJSON', 'LCD', `let ALL = [], LOADED_FOR = 'A', LOADED = '';
     ${block}
-    return { addOwn, mergeOwn, set: (l, w) => { ALL = l; LOADED_FOR = w; }, all: () => ALL.map(t => t.txhash).join() };`);
-  let drawn = 0;
-  const T = E({}, () => { drawn++; });
+    ${fnOf(act, 'function finishRead(me, prev)')}
+    ${listener}
+    return { addOwn, mergeOwn, finishRead, set: (l, w) => { ALL = l; LOADED_FOR = w; }, all: () => ALL.map(t => t.txhash).join() };`);
+  let drawn = 0, kept = null, handler = null;
+  const doc = { addEventListener: (n, f) => { if (n === 'frontier:tx') handler = f; }, getElementById: () => null };
+  const T = E({}, () => { drawn++; }, () => { kept = 'saved'; }, doc, { ADDR: 'B' }, async () => ({}), 'L');
   const t = (h, ts) => ({ txhash: h, timestamp: ts, height: '1' });
+
   T.set([t('OLD', '2026-12-09T10:00:00Z')], 'A');
   T.addOwn('A', t('SWAP', '2026-12-09T14:39:47Z'));
-  ok('the swap is on the list at once, newest first, and drawn', T.all() === 'SWAP,OLD' && drawn === 1);
-  T.set([t('OLD', '2026-12-09T10:00:00Z')], 'A');            // the list read again, the search does not have it yet
-  T.mergeOwn('A');
-  ok('a fresh read that does not have it yet keeps it', T.all() === 'SWAP,OLD');
-  T.set([t('SWAP', '2026-12-09T14:39:47Z'), t('OLD', '2026-12-09T10:00:00Z')], 'A');   // the search has it now
-  T.mergeOwn('A');
+  ok('the swap is on A’s list at once, newest first', T.all() === 'SWAP,OLD' && drawn === 1);
+  T.set([t('OLD', '2026-12-09T10:00:00Z')], 'A'); T.mergeOwn('A');
+  ok('a fresh read without it yet keeps it', T.all() === 'SWAP,OLD');
+  T.set([t('SWAP', '2026-12-09T14:39:47Z'), t('OLD', '2026-12-09T10:00:00Z')], 'A'); T.mergeOwn('A');
   ok('once the search has it, it is not doubled', T.all() === 'SWAP,OLD');
+
+  // A signed, B is open when the chain answers
   T.set([t('B1', '2026-12-09T09:00:00Z')], 'B');
-  T.mergeOwn('B');
-  ok('another wallet’s list does not get it', T.all() === 'B1');
-  T.addOwn('A', { txhash: 'X' });
-  ok('a transaction without a time is not laid in', T.all() === 'B1');
+  handler({ detail: { hash: 'X'.repeat(64), tx: t('ASWAP', '2026-12-09T15:00:00Z'), addr: 'A' } });
+  ok('A’s transaction confirmed while B is open: not on B’s list', T.all() === 'B1');
+  handler({ detail: { tx: t('NOADDR', '2026-12-09T15:01:00Z') } });
+  ok('an event that names no wallet lays nothing in (B is open)', T.all() === 'B1');
+  T.set([t('OLD', '2026-12-09T10:00:00Z')], 'A'); T.mergeOwn('A');
+  ok('back on A: A’s transaction is there', T.all().split(',').includes('ASWAP') && !T.all().includes('NOADDR'));
+
+  // the searches do not answer: two kept, one confirmed here
+  const prev = [t('K1', '2026-12-08T10:00:00Z'), t('K2', '2026-12-07T10:00:00Z')];
+  const F = E({}, () => {}, () => { kept = 'saved'; }, doc, { ADDR: 'C' }, async () => ({}), 'L');
+  F.set([], 'C');
+  F.addOwn('C', t('NEW', '2026-12-09T15:39:47Z'));
+  kept = null;
+  F.set([t('NEW', '2026-12-09T15:39:47Z')], 'C');   // what the read gathered: only the local one
+  F.finishRead('C', prev);
+  ok('the searches down: the kept history and the new one are all shown, once each', F.all() === 'NEW,K1,K2', F.all());
+  ok('and saved', kept === 'saved');
 }
-ok('frontier:tx: the given tx, or the one read by its hash, goes in at once',
-  /if \(d\.tx && d\.tx\.txhash\) addOwn\(me, d\.tx\);/.test(act) && /getJSON\(LCD \+ '\/cosmos\/tx\/v1beta1\/txs\/' \+ d\.hash, 10000, 3\)\.then\(r => addOwn\(me, r && r\.tx_response\)\)/.test(act));
-ok('every read of the list lays them in again', (act.match(/mergeOwn\(me\);/g) || []).length >= 2);
 
 report();

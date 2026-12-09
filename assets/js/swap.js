@@ -1237,6 +1237,9 @@ $('#cf-go').addEventListener('click', async () => {
   BUSY = true;
   const b = $('#cf-go');
   const bought = TO, want = QUOTE.got, left = QUOTE.residue, mid = QUOTE.mid;
+  // the wallet that signs and what it gives, taken before anything is awaited:
+  // another wallet may be open by the time the chain answers (#96 review)
+  const me = addrOf(), from = FROM;
   try {
     b.disabled = true;
     b.textContent = 'Signing';
@@ -1254,14 +1257,13 @@ $('#cf-go').addEventListener('click', async () => {
         throw new Error('the price moved past your tolerance; check the swap again');
       }
     }
-    const res = await sendSwap(addrOf(), PLAN.steps, S.MNEMONIC, undefined, '', PLAN.est.gasFee);
+    const res = await sendSwap(me, PLAN.steps, S.MNEMONIC, undefined, '', PLAN.est.gasFee);
     closeConfirm();
 
     // Waiting is a state, not an absence of one.
     result('sent', 'Sent to the chain', 'Waiting for it to be included in a block.', res.hash);
     armGo('Sent', false);
 
-    const from = FROM, me = addrOf();
     let done = null, failed = null;
     try { done = await res.wait(); } catch (e) { failed = e; }
     // Activity gets it at once (by its hash), and a card says how it ended,
@@ -1282,7 +1284,7 @@ $('#cf-go').addEventListener('click', async () => {
 
     // What was just bought is not in the registry, so nothing would ask for its
     // balance until the daily sweep came round.
-    remember(addrOf(), [bought.contract, mid && mid.contract]);
+    remember(me, [bought.contract, mid && mid.contract]);
     // the node can answer with state from a block earlier than the one that
     // included this, so ask twice rather than show a stale number
     refreshBalances(true);

@@ -1274,10 +1274,22 @@ async function read(me){
     render();
   });
   if (LOADED_FOR !== me) return;
+  finishRead(me, prev);
+}
+// The end of a read. Nothing came back from the searches (the node is down):
+// keep what we had, with this wallet's own new transactions laid in, and save
+// that (#96 review). Judged before those are merged: they alone are not an
+// answer from the node.
+function finishRead(me, prev){
+  const own = new Set(ownFor(me).map(x => x.t.txhash));
+  if (!ALL.some(t => !own.has(t.txhash)) && prev.length) {
+    ALL = prev.slice();
+    mergeOwn(me);
+    render();
+    if (ALL.length > prev.length) keep(me);
+    return;
+  }
   mergeOwn(me);
-  // nothing came back (the node is down): keep showing what we had, and read
-  // again next time instead of saving an empty list over it
-  if (!ALL.length && prev.length) { ALL = prev; render(); return; }
   LOADED = me;
   render();
   keep(me);
@@ -1395,8 +1407,11 @@ document.addEventListener('frontier:refresh', () => { LOADED = ''; });
 // The transaction itself (given, or read by its hash) goes in at once.
 document.addEventListener('frontier:tx', e => {
   const d = (e && e.detail) || {};
-  const me = d.addr || S.ADDR || (S.SAVED && S.SAVED.addr) || '';
-  if (d.tx && d.tx.txhash) addOwn(me, d.tx);
+  // laid in only under the wallet named by the sender: without one, the list
+  // just reads again (the wallet open now may not be the one that signed)
+  const me = d.addr || '';
+  if (!me) {}
+  else if (d.tx && d.tx.txhash) addOwn(me, d.tx);
   else if (/^[0-9A-F]{64}$/i.test(String(d.hash || ''))) {
     getJSON(LCD + '/cosmos/tx/v1beta1/txs/' + d.hash, 10000, 3).then(r => addOwn(me, r && r.tx_response)).catch(() => {});
   }

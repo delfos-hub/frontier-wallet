@@ -877,7 +877,8 @@ async function confirm(){
   let sent;
   try { await confirmCode(p.contract, p.src); }
   catch (e) { ACT.sending = ''; ACT.armed = false; ACT.plan = null; ACT.err = String(e.message || e); buzz('error'); drawPanel(); return; }
-  try { sent = await sendSwap(me(), ACT.steps, S.MNEMONIC, undefined, '', ACT.plan && ACT.plan.gasFee); }
+  const signer = me();   // the wallet that signs, kept for the event below
+  try { sent = await sendSwap(signer, ACT.steps, S.MNEMONIC, undefined, '', ACT.plan && ACT.plan.gasFee); }
   catch (e) { ACT.sending = ''; ACT.armed = false; ACT.plan = null; ACT.err = String(e.message || e); buzz('error'); drawPanel(); return; }
   buzz('success');
   ACT.sending = 'Waiting for the block\u2026'; drawPanel();
@@ -892,7 +893,7 @@ async function confirm(){
       text: 'Done in block ' + res.height + '. Balances and the position are being read again.' });
   }
   ACT = null;
-  document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash } }));
+  document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash, addr: signer } }));
   refreshBalances(true);
   // the position has changed; read it again and redraw this page from it
   const kind = p.src;
@@ -1009,9 +1010,10 @@ async function confirmAll(){
   const use = A.use || [];
   A.sending = 'Signing and sending…'; drawClaimAll();
   let sent;
+  const signer = me();   // the wallet that signs, before anything is awaited
   try {
     for (const it of use) await confirmCode(it.p.contract, it.p.src);
-    sent = await sendSwap(me(), A.steps, S.MNEMONIC, undefined, '', A.plan && A.plan.gasFee);
+    sent = await sendSwap(signer, A.steps, S.MNEMONIC, undefined, '', A.plan && A.plan.gasFee);
   } catch (e) { A.sending = ''; A.armed = false; A.plan = null; A.err = String(e.message || e); buzz('error'); drawClaimAll(); return; }
   buzz('success');
   A.sending = 'Waiting for the block…'; drawClaimAll();
@@ -1026,7 +1028,7 @@ async function confirmAll(){
       text: 'Done in block ' + res.height + '. Balances and positions are being read again.' });
   }
   if (ALL === A) ALL = null;
-  document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash } }));
+  document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash, addr: signer } }));
   refreshBalances(true);
   await Promise.all(use.map(async function (it) {
     const again = await readJob({ kind: it.p.src, contract: it.p.contract }, me());
