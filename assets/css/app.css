@@ -2280,7 +2280,7 @@ html.dk .tabs .dk-foot b{display:block;color:#9DF1FF;font-weight:600;letter-spac
 /* screens: centred in what the rail leaves */
 html.dk #st-home{max-width:min(1400px,calc(100vw - var(--rail) - 80px))!important;margin:0 auto!important;
   padding-left:0!important;padding-right:0!important}
-html.dk :is(#st-gov,#st-stake,#st-activity,#st-settings,#st-earn,#st-epos,#st-token,#st-gram){
+html.dk :is(#st-gov,#st-stake,#st-activity,#st-settings,#st-earn,#st-epos,#st-token,#st-gram,#st-tron){
   max-width:min(1000px,calc(100vw - var(--rail) - 80px))!important;margin:0 auto!important}
 html.dk :is(#st-swap,#st-send,#st-receive){max-width:620px!important;margin:0 auto!important}
 /* welcome, setup, recovery phrase, PIN, lock: the phone's own width, centred */
@@ -3607,3 +3607,12 @@ html.dk .to-top{right:34px;bottom:30px}
 @keyframes to-top-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.to-top{animation:none}.bar .bar-title{transition:none}}
 .gov-v.none.unknown{color:#FFB547;border-color:rgba(255,181,71,.35)}
+
+/* USDT <-> LUNC on Tron (tron-swap.js): the live card where the network has
+   a Tron entry, the preview elsewhere; the page reuses the GRAM screen's parts */
+.xt-live,.xt-preview{display:flex;flex-direction:column;gap:14px}
+.xt-live[hidden],.xt-preview[hidden]{display:none}
+.xt-live .xg-buy[disabled]{opacity:.55;cursor:default;transform:none;box-shadow:none}
+.tr-next{border-style:dashed}
+.tr-next .gx-l span{white-space:normal}
+.tr-addr-bad{color:#FF8A8A}

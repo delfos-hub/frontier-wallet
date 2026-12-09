@@ -51,7 +51,22 @@ const NETS = {
       max_open_takes_per_taker: 3     // buys one address may have waiting for an answer
     },
     tonExplorer: 'https://testnet.tonviewer.com/',
-    terraExplorer: 'https://finder.terraclassic.community/rebel-2/tx/'
+    terraExplorer: 'https://finder.terraclassic.community/rebel-2/tx/',
+    // USDT on Tron for LUNC (tron-swap.js), Tron's Nile testnet. The same
+    // offers Worker (/tron/...) and the same Terra HTLC; the relayer claims
+    // both sides. Pinned as the TON rules are (audit round 3, B3): the
+    // Worker's /tron/policy must name exactly these, or nothing is answered.
+    // A network without a `tron` entry shows the Tron card as coming soon.
+    tron: {
+      api: 'https://nile.trongrid.io',
+      htlc: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1',        // contracts/htlc-tron HtlcTron, deployed on Nile 23 Nov 2026
+      usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf',        // the test USDT-TRC20 the e2e runs use
+      fee_to: 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp',      // the testnet treasury
+      relayer: 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp',     // the testnet relayer's Tron address
+      fee_bps: 30,                                        // the Delfos fee: 0.3%
+      min_fee: '1000000',                                 // at least 1 USDT
+      explorer: 'https://nile.tronscan.org/#/transaction/'
+    }
   }
 };
 
