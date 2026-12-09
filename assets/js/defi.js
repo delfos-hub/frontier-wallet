@@ -851,6 +851,9 @@ function drawPanel(){
   box.innerHTML = html;
 }
 
+// the tokens a position holds, pays out or waits for
+const keysOf = p => p ? p.holds.concat(p.rewards || [], p.wants || []).map(x => x && x.key).filter(Boolean) : [];
+
 async function check(){
   if (!S.MNEMONIC) { ACT.err = 'Unlock the wallet first.'; drawPanel(); return; }
   ACT.checking = true; ACT.err = ''; drawPanel();
@@ -894,7 +897,8 @@ async function confirm(){
   }
   ACT = null;
   document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash, addr: signer } }));
-  refreshBalances(true);
+  // every token the position holds or pays out: their balances first
+  refreshBalances(true, keysOf(p));
   // the position has changed; read it again and redraw this page from it
   const kind = p.src;
   const again = await readJob({ kind: kind, contract: p.contract }, me());
@@ -1030,7 +1034,7 @@ async function confirmAll(){
   }
   if (ALL === A) ALL = null;
   document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash, addr: signer } }));
-  refreshBalances(true);
+  refreshBalances(true, [].concat(...use.map(it => keysOf(it.p))));
   await Promise.all(use.map(async function (it) {
     const again = await readJob({ kind: it.p.src, contract: it.p.contract }, me());
     if (again && again !== FAILED) { await Promise.all(again.holds.concat(again.rewards).map(x => meta(x.key))); FOUND[it.p.contract] = again; }
