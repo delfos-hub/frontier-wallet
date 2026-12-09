@@ -176,6 +176,10 @@ function keepSigned(id, payload){
 }
 let BAL = null;            // maker's uluna on NET.chain
 let LOADING = false;
+// the wallet the running Sell read is for, and its number: a read for
+// another wallet never blocks the open one's, and only the newest read for
+// the open wallet draws the GRAM screen (#77 review)
+let LOAD_FOR = '', LOAD_GEN = 0;
 let TAKES = [];            // my takes as last loaded
 const tonKey = () => gk('ton');
 
@@ -400,6 +404,12 @@ document.addEventListener('frontier:wallet', e => {
   // this wallet's last confirmed buyers, at once: the badge, Answer and its
   // queued notification come back together, whatever its first read says
   if (a !== CARD_FOR && a) badge(waitingIn(knownTakes(a)).length);
+  // the GRAM screen open: the old wallet's buyers leave it at once, and the
+  // new wallet reads its own right away (#77 review)
+  if (a !== CARD_FOR && a && $('#st-gram').classList.contains('on')) {
+    TAKES = knownTakes(a); drawTakes(TAKES, {});
+    load();
+  }
   CARD_FOR = a;
   if (card && !card.hidden) homeDeal();
   setTimeout(watchTakes, 0);
@@ -416,9 +426,12 @@ function say(id, text, bad){
 }
 
 async function load(){
-  if (LOADING) return;
-  LOADING = true;
   const me = addrOf();
+  if (LOADING && LOAD_FOR === me) return;
+  LOADING = true; LOAD_FOR = me;
+  const gen = ++LOAD_GEN;
+  // still the newest read, for the wallet still open
+  const live = () => gen === LOAD_GEN && addrOf() === me;
   $('#gx-me').textContent = me ? me.slice(0, 12) + '\u2026' + me.slice(-6) : '';
   const t = $('#gx-ton');
   if (t && !t.value) { try { t.value = localStorage.getItem(tonKey()) || ''; } catch (e) {} }
@@ -434,6 +447,10 @@ async function load(){
       me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2)
          : Promise.resolve({})
     ]);
+    // another wallet is open now, or a newer read started: what this one
+    // learned about its own wallet's buyers is kept for that wallet, and
+    // nothing of it is drawn on the screen of the wallet open now
+    if (!live()) { if (me) takeTakes(me, ask, takes); return; }
     setPolicy(book.policy);
     if (POLICY_ERR) say('#gx-status', POLICY_ERR, true);
     else if (POLICY && POLICY.paused) say('#gx-status', PAUSED_MSG, true);
@@ -458,9 +475,9 @@ async function load(){
     preview();
   } catch (e) {
     report_('gram', e);
-    say('#gx-status', 'Could not load: ' + (e && e.message || e), true);
+    if (live()) say('#gx-status', 'Could not load: ' + (e && e.message || e), true);
   } finally {
-    LOADING = false;
+    if (gen === LOAD_GEN) LOADING = false;
   }
 }
 $('#gx-refresh').addEventListener('click', load);

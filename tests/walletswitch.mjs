@@ -115,7 +115,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        ${lift(gram, 'function homeDeal(')}
        ${gram.slice(gram.indexOf('function homeCard(force)'), gram.indexOf('\n', gram.indexOf('function homeCard(force)')))}
        ${gram.slice(gram.indexOf('const later = fn =>'), gram.indexOf(';', gram.indexOf('const later = fn =>')) + 1)}
-       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
+       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
        return { homeDeal, homeCard, later, goDeal: () => openSwap(HOME_TAB), shown: () => !$('#xc-gram-deal').hidden };`)(P.doc, S, C.setTimeout, C.clearTimeout, buys, opened, () => { market++; });
     P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
     env.homeDeal();
@@ -253,7 +253,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const api = () => new Promise(r => asks.push(r));
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
        ${lift(gram, 'function homeDeal(')}
-       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
+       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
        ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
        ${lift(gram, 'function badge(n)')}
        ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
@@ -321,7 +321,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const api = () => new Promise(r => asks.push(r));
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
        ${lift(gram, 'function homeDeal(')}
-       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
+       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
        ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
        ${lift(gram, 'function badge(n)')}
        ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
@@ -366,7 +366,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     const mk = () => {
       const P = page(), C = clock(), S = { ADDR: A };
       P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
-      const R = { rows: [], said: [], answered: 0 };
+      const R = { rows: [], said: [], answered: 0, hist: [] };
       P.doc.querySelector = sel => { const m = /data-ton="([^"]+)"/.exec(sel); return m && R.rows.includes(m[1])
         ? { scrollIntoView(){}, classList: { remove(){}, add(){} }, offsetWidth: 0, querySelector: () => ({}) } : null; };
       P.doc.createElement = () => ({ addEventListener(){}, set textContent(v){}, set className(v){}, set type(v){} });
@@ -387,6 +387,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
          const buysOf = () => ({}); const ownDeals = () => []; const mineFor = () => ({});
          const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
          let POLICY_ERR = '', BAL = 0n, MY_LIVE = 0n, BOOK = [];
+         let LOAD_FOR = '', LOAD_GEN = 0;
          const PAUSED_MSG = '';
          const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
          const NET = { lcd: '' }; const getJSON = () => Promise.resolve({});
@@ -395,14 +396,14 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
          const localStorage = { getItem: () => null };
          function say(id, t){ R.said.push(t || ''); }
          // the Sell tab draws a row for each buyer still waiting
-         const drawTakes = l => { R.rows = l.filter(t => t.status === 'pending').map(t => t.ton_lock); };
+         const drawTakes = l => { R.rows = l.filter(t => t.status === 'pending').map(t => t.ton_lock); R.hist.push(R.rows.slice()); };
          const go = () => { $('#st-gram').classList.add('on'); }; const tab = () => {};
          const answerTake = () => { R.answered++; };
          const CSS = { escape: x => x };
          const api = p => p === '/offers' ? Promise.resolve({ policy: {}, offers: [] }) : new Promise(r => asks.push(r));
          let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
          ${lift(gram, 'function homeDeal(')}
-         ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
+         ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
          ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
          ${lift(gram, 'function badge(n)')}
          ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
@@ -441,6 +442,31 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
       ok('Sell reads a complete empty list: the row, the badge, Answer and the card go together', E.R.rows.length === 0 && home(E, 0) && !E.cardUp());
       await E.raw({ takes: [], next: 'p2' });
       ok('a partial poll afterwards cannot restore the row, the badge or the card', E.R.rows.length === 0 && home(E, 0) && !E.cardUp() && E.shows.length === 1);
+    }
+    // 3. A's Sell read still pending when B is opened: both answer orders
+    for (const order of ['A first', 'B first']) {
+      const E = mk();
+      const tA = Object.assign({}, take, { ton_lock: 'LA' }), tB = Object.assign({}, take, { ton_lock: 'LB' });
+      E.P.fire('frontier:wallet', { addr: A }); E.C.advance(0); E.asks.shift()({ takes: [tA] }); await E.flush();
+      E.P.el('st-gram').classList.add('on');
+      const la = E.W.load(); await E.flush();
+      ok(order + ': A\u2019s Sell read is pending', E.asks.length === 1);
+      E.R.hist = [];
+      E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); await E.flush();
+      const lb = E.W.load(); await E.flush();     // the user opens Sell on B
+      ok(order + ': B issues its own Sell read at once', E.asks.length === 2, String(E.asks.length));
+      const [askA, askB] = E.asks.splice(0, 2);
+      const onlyB = () => E.R.hist.every(r => r.every(x => x === 'LB'));
+      if (order === 'A first') {
+        askA({ takes: [] }); await la; await E.flush();
+        ok('A first: A\u2019s late empty list does not bring A\u2019s buyer onto B\u2019s Sell', onlyB() && !E.R.rows.includes('LA'), JSON.stringify(E.R.hist));
+        askB({ takes: [tB] }); await lb; await E.flush();
+      } else {
+        askB({ takes: [tB] }); await lb; await E.flush();
+        askA({ takes: [tA] }); await la; await E.flush();
+      }
+      ok(order + ': B\u2019s Sell shows B\u2019s buyer and only ever B\u2019s', E.R.rows.join() === 'LB' && onlyB(), JSON.stringify(E.R.hist));
+      ok(order + ': B\u2019s Home shows its own buyer, nothing of A', E.W.n().textContent === '1');
     }
     // 2. back to A after an empty B, A's first read returns {}
     {
@@ -487,7 +513,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const api = () => new Promise(r => asks.push(r));
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
        ${lift(gram, 'function homeDeal(')}
-       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('});', gram.indexOf("let CARD_FOR = '';")) + 3)}
+       ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
        ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
        ${lift(gram, 'function badge(n)')}
        ${gram.slice(gram.indexOf('function windowLeft(t)'), gram.indexOf('// the Sell tab with this deal in view'))}
