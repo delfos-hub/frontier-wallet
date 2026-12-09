@@ -4,19 +4,25 @@ import { $, go } from './shell.js';
 
 // keep=true means this contract is on the address's list, so it earns a row
 // even at zero. Only an unknown contract has to prove itself with a balance.
+// Without `known`, the balance is read here, under its own number taken as it
+// is asked, and the answer goes into the wallet's ledger (#91 reviews). A
+// token whose details do not answer keeps the details it had: a row is not
+// lost because token_info timed out while its balance was read.
 async function tokenRow(c, addr, known, keep){
+  const k = 'cw20:' + c;
   try {
     // The symbol, the decimals and the logo were fixed when this contract was
     // deployed. Only the balance is worth asking about again.
     let fixed = cacheGet('ti:' + c);
+    const seq = known === undefined ? ++ASK : null;
     const [info, bal, mkt] = await Promise.all([
-      fixed ? null : smart(c, { token_info: {} }),
+      fixed ? null : smart(c, { token_info: {} }).catch(() => null),
       known === undefined
-        ? smart(c, { balance: { address: addr } })
+        ? smart(c, { balance: { address: addr } }).catch(() => null)
         : Promise.resolve({ data: { balance: known } }),
       fixed ? null : smart(c, { marketing_info: {} }).catch(() => null)
     ]);
-    if (!fixed) {
+    if (!fixed && info && info.data && typeof info.data.decimals === 'number') {
       const t = info.data;
       fixed = {
         sym: t.symbol,
@@ -28,6 +34,15 @@ async function tokenRow(c, addr, known, keep){
         logo: (await chainLogo(c, mkt).catch(() => null)) || owLogo(c) || null
       };
       cacheSet('ti:' + c, fixed);
+    }
+    if (!fixed) {
+      // token_info did not answer: the details this token had before, from
+      // the last record (even an expired one) or the row this wallet knows
+      const old = cacheGetStale('ti:' + c);
+      const m = metaOf(addr, k);
+      if (old && old.dec != null) fixed = old;
+      else if (m && m.dec != null) fixed = { sym: m.sym, dec: m.dec, note: m.note, logo: m.logo || null };
+      else return null;
     }
     /* Laid over the record when it is read, not when it is written.
        The issuer's list outranks the contract's own string - CL8Y ships as
@@ -44,34 +59,39 @@ async function tokenRow(c, addr, known, keep){
     if (own && own.logo) fixed = Object.assign({}, fixed, { logo: own.logo });
     else if (pub && pub.logo && !fixed.logo) fixed = Object.assign({}, fixed, { logo: pub.logo });
     DEC['cw20:' + c] = d.decimals;
-    // An answer without a valid balance is not a zero (#91 review): the row
-    // keeps the amount already on screen and is marked unread, or is left
-    // out when there is none.
-    const raw = cwAmount(bal);
-    let v = raw === null ? null : amt(raw, d.decimals), unread = false;
-    if (v === null) {
-      const was = LAST_ADDR === addr && LAST.found.find(r => r.contract === c);
-      if (!was || !keep) return null;
-      v = was.v; unread = true;
-    }
-    if (!(v > 0) && !keep) return null;
     // No pricing here. A balance is the one read that has to happen; a price is
     // many, and making the row wait on them is what left the screen empty.
     // dec travels with the row. It was used to compute v and then thrown away,
     // and every reader downstream had to assume six.
-    return { sym: d.symbol, v: v, dec: d.decimals, note: d.name,
-             logo: fixed.logo, pool: null, contract: c,
-             // fixed price only for the exact contract in KNOWN_CW20
-             usd: own && own.usd != null ? own.usd : undefined,
-             unread: unread || undefined };
+    const row = { sym: d.symbol, v: 0, dec: d.decimals, note: d.name,
+                  logo: fixed.logo, pool: null, contract: c,
+                  // fixed price only for the exact contract in KNOWN_CW20
+                  usd: own && own.usd != null ? own.usd : undefined };
+    // An answer without a valid balance is not a zero: the row keeps the
+    // amount this wallet last read, marked unread, or is left out when there
+    // is none. A valid answer, a zero included, is a reading.
+    const raw = cwAmount(bal);
+    if (raw !== null) {
+      row.v = amt(raw, d.decimals);
+      if (seq !== null) take(addr, k, row.v, seq);
+      setMeta(addr, k, row);
+    } else {
+      const e = entryOf(addr, k);
+      if (!e || !keep) return null;
+      row.v = e.v; row.unread = true;
+      setMeta(addr, k, row);
+    }
+    if (!(row.v > 0) && !keep) return null;
+    return row;
   } catch (e) { return null; }   // a dead contract must not take the screen down
 }
 
 // Prices whatever rows are on screen and redraws once. Called after each
 // render, so an early list gets its numbers as soon as the market is readable.
-// what the send screen is allowed to offer as "max"
-let LUNC_RAW = 0;
-const luncRaw = () => LUNC_RAW;
+// What staking, the fee check and the send screen's "max" spend from: the
+// open wallet's newest accepted LUNC reading, the same one Home shows. Another
+// wallet's LUNC is never used; nothing read yet for this one is 0 (#91 review).
+const luncRaw = () => { const e = entryOf(LAST_ADDR, 'native:uluna'); return e ? e.raw : 0; };
 
 /* ---------------- the address's own token list ----------------
    This is the wallet's memory of what you hold, and it is only ever added to.
@@ -499,7 +519,7 @@ function renderTokens(list, found, px, hint){
   if (found && found.__addr && found.__addr !== LAST_ADDR) return;
   // an older pass of the same wallet (A, B, back to A while A still read)
   if (found && found.__gen && found.__gen !== RUN_GEN) return;
-  overlayFresh(found);
+  found = ledgerView(found, LAST_ADDR);
   LAST = { found: found, px: px, hint: hint };
 
   const rows = found.map(t => {
@@ -707,9 +727,11 @@ async function loadBalances(addr, force){
     const owReady = owMarket().catch(() => null);
   // one local file, and it names assets neither the feed nor the chain will
   const listReady = cl8yList().catch(() => null);
-    const started = Date.now(), order = ++ASK;
-    // every page: a coin on a later page is not a zero
+    // its own number as it asks; every page: a coin on a later page is not a zero
+    const bseq = ++ASK;
     const bank = await bankAll(addr);
+    takeBank(addr, bseq, bank.balances);
+    redraw(addr);
     const px = Object.assign({}, cacheGetStale('px') || {});
     prices().then(function (fresh) {
       if (!fresh || (!fresh.LUNC && !fresh.USTC)) return;
@@ -724,13 +746,6 @@ async function loadBalances(addr, force){
     const found = [];
     found.__addr = addr;
     found.__gen = gen;
-    found.__started = started;
-    found.__order = order;
-    // what this pass has read: every coin (the bank answer is complete) and,
-    // below, each token contract it asked
-    found.__bank = true;
-    found.__read = new Set();
-    if (LAST_ADDR === addr) { fullRead(addr, order, true, []); fullLunc(addr, order, bank.balances); }
 
     // every native denom the address actually holds, ibc ones resolved to
     // whatever they were before they crossed the bridge
@@ -809,11 +824,8 @@ async function loadBalances(addr, force){
     // node does not start refusing.
     const seeded = await mapLimit(firstRound, 10, c => tokenRow(c, addr, undefined, true));
     for (const r of seeded) if (r) found.push(r);
-    // a token whose read failed (no row) is not one this pass knows about
-    // nor one whose answer had no balance (it keeps the amount it had)
-    const readOk = (r, i) => r && !r.unread;
-    seeded.forEach((r, i) => { if (readOk(r, i)) found.__read.add('cw20:' + firstRound[i]); });
-    if (LAST_ADDR === addr) fullRead(addr, order, false, firstRound.filter((c, i) => readOk(seeded[i], i)));
+    // the rows as the bank named them, so the ledger can draw them later
+    for (const r of found) if (!r.contract && r.denom) setMeta(addr, 'native:' + r.denom, r);
     reusePools(found);
     remember(addr, seeded.filter(Boolean).map(r => r.contract));
     // From here the list is complete as far as this address knows, so the
@@ -856,21 +868,28 @@ async function loadBalances(addr, force){
     async function probe(cands){
       for (let i = 0; i < cands.length; i += 40) {
         const chunk = cands.slice(i, i + 40).filter(c => !have(c));
-        const bals = await mapLimit(chunk, 8, async c => {
-          try { const r = await smart(c, { balance: { address: addr } }); return (r.data && r.data.balance) || '0'; }
-          // "not a token" is an answer, and it is zero; only silence is a failure
+        // each under its own number; a zero is recorded like any reading, so an
+        // older answer cannot bring back what the sweep found empty (#91)
+        const seqs = chunk.map(() => 0);
+        const bals = await mapLimit(chunk, 8, async (c, k) => {
+          seqs[chunk.indexOf(c)] = ++ASK;
+          try { return cwAmount(await smart(c, { balance: { address: addr } })); }
+          // "not a token" is an answer, and it is zero; only silence, or an
+          // answer without a balance, is a failure, asked again next open
           catch (e) { return e && e.refused ? '0' : null; }
         });
         const hits = [];
         chunk.forEach((c, k) => {
           if (bals[k] === null) failed.push(c);
-          else if (Number(bals[k]) > 0) hits.push({ c: c, bal: bals[k] });
+          else if (Number(bals[k]) > 0) hits.push({ c: c, bal: bals[k], seq: seqs[k] });
+          else take(addr, 'cw20:' + c, 0, seqs[k]);
         });
         asked += chunk.length;
         scanProgress(asked, total);
         if (!hits.length) continue;
         SWEEPING = true;
         const rows = await mapLimit(hits, 6, h => tokenRow(h.c, addr, h.bal));
+        rows.forEach((r, i) => { if (r) take(addr, 'cw20:' + r.contract, r.v, hits[i].seq); });
         reusePools(rows);
         for (const r of rows) if (r && !have(r.contract)) found.push(r);
         // kept at once, so a sweep cut short still remembers what it found
@@ -900,13 +919,24 @@ async function loadBalances(addr, force){
     if (failed.length) {
       const again = failed.splice(0);
       await nap(1500);
+      const seqs = again.map(() => 0);
       const bals = await mapLimit(again, 3, async c => {
-        try { const r = await smart(c, { balance: { address: addr } }); return (r.data && r.data.balance) || '0'; }
-        catch (e) { if (!(e && e.refused)) failed.push(c); return '0'; }
+        seqs[again.indexOf(c)] = ++ASK;
+        try {
+          const raw = cwAmount(await smart(c, { balance: { address: addr } }));
+          if (raw === null) failed.push(c);          // no balance in the answer: asked again next open
+          return raw;
+        }
+        catch (e) { if (!(e && e.refused)) { failed.push(c); return null; } return '0'; }
       });
       const hits = [];
-      again.forEach((c, k) => { if (Number(bals[k]) > 0) hits.push({ c: c, bal: bals[k] }); });
+      again.forEach((c, k) => {
+        if (bals[k] === null) return;
+        if (Number(bals[k]) > 0) hits.push({ c: c, bal: bals[k], seq: seqs[k] });
+        else take(addr, 'cw20:' + c, 0, seqs[k]);
+      });
       const rows = await mapLimit(hits, 6, h => tokenRow(h.c, addr, h.bal));
+      rows.forEach((r, i) => { if (r) take(addr, 'cw20:' + r.contract, r.v, hits[i].seq); });
       for (const r of rows) if (r && !have(r.contract)) found.push(r);
       remember(addr, hits.map(h => h.c));
     }
@@ -968,41 +998,87 @@ async function loadBalances(addr, force){
    named - and laid over the list at once. No pools and no sweep: the full
    pass after it fills in the rest. A token the transaction paid out that the
    wallet never held gets its row here and is remembered for every pass. */
-// Per wallet, the newest accepted read of each asset. Every read, quick or
-// full, takes a number from one counter when it is asked (ASK), and an answer
-// is taken only if no read asked after it has already been taken: a slower
-// earlier answer never replaces a later one, whichever kind each is (#91
-// review). The full pass records what it read (fullBank for every coin when
-// its bank answer was complete, fullCw for each token it asked), so a quick
-// answer asked before it is refused too, for the screen, the delegation
-// maximum and the fee check alike. A confirmed zero is recorded the same
-// way, with or without a row on screen.
-let FRESH = { addr: '', v: {}, rows: {}, fullBank: 0, fullCw: {} };
+/* The ledger: per wallet, the newest accepted reading of every asset.
+   Every balance read takes a number from one counter at the moment it is
+   asked: the bank (all its pages), each token's balance{} in a full pass,
+   each one in a quick read, each one in the discovery sweep. An answer is
+   taken only if no read of that asset asked after it has been taken already,
+   whatever kind each read is and whichever pass it belongs to; a confirmed
+   zero is a reading like any other, with or without a row on screen. Home's
+   numbers, the rows it adds or drops, the LUNC that staking and the fee check
+   spend all come from here, so they cannot disagree, and a late answer cannot
+   undo a newer one, not even after A, B and back to A (#91 reviews).
+   A read that failed, or answered without a usable amount, takes nothing:
+   what was known stays. */
+const LEDGER = new Map();
 let ASK = 0;
-const FRESH_MS = 5 * 60 * 1000;
-const freshFor = addr => { if (FRESH.addr !== addr) FRESH = { addr: addr, v: {}, rows: {}, fullBank: 0, fullCw: {} }; return FRESH; };
-const newerFull = (F, k, seq) => /^native:/.test(k) ? F.fullBank > seq : (F.fullCw[k.slice(5)] || 0) > seq;
-// would a quick read asked as `seq` still be taken for k?
-const mayTake = (F, k, seq) => !(F.v[k] && F.v[k].seq > seq) && !newerFull(F, k, seq);
-const takeFresh = (F, k, val, at, seq) => { if (!mayTake(F, k, seq)) return false; F.v[k] = { v: val, at: at, seq: seq }; return true; };
-function overlayFresh(found){
-  if (!found || FRESH.addr !== LAST_ADDR) return;
-  const now = Date.now(), after = e => found.__order && found.__order > e.seq;
-  for (const r of found) {
-    const e = FRESH.v[keyOfRow(r)];
-    if (e && now - e.at < FRESH_MS && !after(e)) r.v = e.v;
+const ledgerOf = addr => { let L = LEDGER.get(addr); if (!L) LEDGER.set(addr, L = { v: {}, meta: {} }); return L; };
+const entryOf = (addr, k) => { const L = addr && LEDGER.get(addr); return L ? L.v[k] || null : null; };
+const metaOf = (addr, k) => { const L = addr && LEDGER.get(addr); return L ? L.meta[k] || null : null; };
+// take the reading `val` of asset k, asked as number `seq`; true if it is now
+// the newest. raw is the chain amount (kept for LUNC, which is spent in it).
+function take(addr, k, val, seq, raw){
+  const L = ledgerOf(addr), e = L.v[k];
+  if (e && e.seq > seq) return false;
+  L.v[k] = { v: val, seq: seq, raw: raw === undefined ? 0 : raw };
+  return true;
+}
+// what a row is called and how it looks, kept so the ledger can draw it
+const META = ['sym', 'dec', 'note', 'denom', 'contract', 'logo', 'usd'];
+function setMeta(addr, k, row){
+  const m = {};
+  META.forEach(f => { if (row[f] !== undefined && row[f] !== null) m[f] = row[f]; });
+  ledgerOf(addr).meta[k] = Object.assign(ledgerOf(addr).meta[k] || {}, m);
+}
+// A complete bank answer, asked as `seq`: every coin in it, and a zero for
+// every coin this wallet had that it leaves out.
+function takeBank(addr, seq, balances){
+  const L = ledgerOf(addr), got = {};
+  for (const b of balances) if (b && /^[a-zA-Z][a-zA-Z0-9/:._-]{2,127}$/.test(String(b.denom)) && /^\d+$/.test(String(b.amount))) got[b.denom] = String(b.amount);
+  for (const d in got) {
+    const row = nativeRow(d, got[d]), k = 'native:' + d;
+    take(addr, k, row.v, seq, Number(got[d]));
+    if (!L.meta[k]) setMeta(addr, k, row);
   }
-  // a token a transaction paid out for the first time keeps its row until a
-  // pass that started after it has read that very token (and so knows)
-  for (const k of Object.keys(FRESH.rows)) {
-    const e = FRESH.rows[k], val = FRESH.v[k];
-    const read = /^native:/.test(k) ? found.__bank : !!(found.__read && found.__read.has(k));
-    if (after(e) && read) { delete FRESH.rows[k]; continue; }
-    if (found.some(r => keyOfRow(r) === k)) continue;
-    const row = Object.assign({}, e.row);
-    if (val) row.v = val.v;
-    if (row.v > 0) found.push(row);
+  for (const k of Object.keys(L.v)) if (/^native:/.test(k) && !(k.slice(7) in got)) take(addr, k, 0, seq, 0);
+  if (!('uluna' in got)) take(addr, 'native:uluna', 0, seq, 0);
+  return got;
+}
+// The list as Home draws it: every row at the ledger's amount, a coin the
+// ledger knows to be gone left out (the bank leaves it out too), and any
+// asset the ledger holds above zero that this pass has no row for added (a
+// first reward, a token whose read failed this time). The rows added are kept
+// as objects, so their prices survive from one drawing to the next.
+const SHOWN_ROWS = new Map();
+function ledgerView(found, addr){
+  const L = addr && LEDGER.get(addr);
+  const shown = SHOWN_ROWS.get(addr) || new Map();
+  if (addr) SHOWN_ROWS.set(addr, shown);
+  const view = found.filter(r => {
+    const k = keyOfRow(r), e = L && L.v[k];
+    if (e) r.v = e.v;
+    // gone: a coin at zero, or a row the ledger added that is now at zero
+    return !(e && !(e.v > 0) && (!r.contract || shown.get(k) === r));
+  });
+  ['__addr', '__gen'].forEach(p => { view[p] = found[p]; });
+  if (!L) return view;
+  for (const k in L.v) {
+    const e = L.v[k], m = L.meta[k];
+    if (!(e.v > 0) || !m || view.some(r => keyOfRow(r) === k)) continue;
+    let r = shown.get(k);
+    if (!r) { r = Object.assign({ note: '', pool: null }, m); shown.set(k, r); }
+    r.v = e.v;
+    view.push(r);
   }
+  return view;
+}
+// Home again from the ledger, over whatever list is on screen for this wallet
+function redraw(addr){
+  const list = $('#tok-list');
+  if (!list || addr !== LAST_ADDR || !LAST.found.length) return;
+  const view = LAST.found.slice();
+  view.__addr = addr; view.__gen = RUN_GEN;
+  renderTokens(list, view, LAST.px, LAST.hint);
 }
 // Every page of the bank's answer. A coin missing from one page may be on the
 // next, so an answer is complete only when the last page has been read; a
@@ -1024,21 +1100,6 @@ async function bankAll(addr, ms, tries){
 }
 // a CW20 balance{} answer: its amount, or null when it gives none (not zero)
 const cwAmount = r => { const b = r && r.data && r.data.balance; return typeof b === 'string' && /^\d+$/.test(b) ? b : null; };
-// what the full pass read, recorded for the quick reads asked before it
-function fullRead(addr, order, bank, contracts){
-  const F = freshFor(addr);
-  if (bank) F.fullBank = Math.max(F.fullBank, order);
-  for (const c of contracts || []) F.fullCw[c] = Math.max(F.fullCw[c] || 0, order);
-}
-// LUNC for staking and fees from a complete full bank answer, a confirmed
-// zero included, unless a quick read asked after it was already taken
-function fullLunc(addr, order, balances){
-  if (LAST_ADDR !== addr) return;
-  const q = FRESH.addr === addr && FRESH.v['native:uluna'];
-  if (q && q.seq > order) return;
-  const lu = balances.find(b => b && b.denom === 'uluna');
-  LUNC_RAW = lu && /^\d+$/.test(String(lu.amount)) ? Number(lu.amount) : 0;
-}
 // a native row named as the full loader names it, without asking the node
 // anything (an unknown ibc hash keeps the name the loader cached, or "IBC")
 function nativeRow(denom, amount){
@@ -1048,69 +1109,46 @@ function nativeRow(denom, amount){
     const mapped = knownAsset('native:' + denom);
     if (mapped && mapped.sym) return { sym: mapped.sym, v: amt(amount, mapped.dec), note: 'IBC', denom: denom, dec: mapped.dec, logo: mapped.logo };
     const seen = cacheGetStale('ibc:' + denom);
-    return { sym: seen && seen.sym ? clean(seen.sym, 16) : 'IBC', v: amt(amount, 6), note: seen && seen.sym ? clean(seen.note, 60) : denom.slice(4, 12) + '\u2026', denom: denom, dec: 6 };
+    return { sym: seen && seen.sym ? clean(seen.sym, 16) : 'IBC', v: amt(amount, 6), note: seen && seen.sym ? clean(seen.note, 60) : denom.slice(4, 12) + '…', denom: denom, dec: 6 };
   }
   return { sym: denom.toUpperCase(), v: amt(amount, 6), note: '', denom: denom, dec: 6 };
 }
+/* Right after a transaction: the bank first, drawn the moment it answers,
+   then balance{} of each token on screen and each the transaction named,
+   each under its own number. No pools and no sweep. A token the transaction
+   paid out that the wallet never held gets its row and is remembered. */
 async function quickBalances(addr, keys){
   if (!addr || addr !== LAST_ADDR) return;
-  const seq = ++ASK, at = Date.now();
-  const on = LAST.found.slice();
   const named = keys || [];
+  const bseq = ++ASK;
   const bank = await bankAll(addr, 8000, 2).catch(() => null);
-  const cs = on.filter(r => r.contract).map(r => r.contract)
+  if (bank) {
+    const got = takeBank(addr, bseq, bank.balances);
+    // a coin the transaction named: its zero too, so an older positive
+    // answer cannot bring it back
+    for (const k of named.filter(k => /^native:/.test(k))) if (!(k.slice(7) in got)) take(addr, k, 0, bseq, 0);
+    redraw(addr);
+  }
+  if (addr !== LAST_ADDR) return;
+  const cs = LAST.found.filter(r => r.contract).map(r => r.contract)
     .concat(named.filter(k => /^cw20:/.test(k)).map(k => k.slice(5)))
     .filter((c, i, a) => a.indexOf(c) === i);
-  const bals = await mapLimit(cs, 8, c => smart(c, { balance: { address: addr } }, 2)
-    .then(cwAmount).catch(() => null));
+  const added = [];
+  await mapLimit(cs, 8, async c => {
+    const k = 'cw20:' + c, seq = ++ASK;
+    const raw = await smart(c, { balance: { address: addr } }, 2).then(cwAmount).catch(() => null);
+    if (raw === null) return;                       // no answer is not a zero
+    const m = metaOf(addr, k);
+    if (m && m.dec != null) { take(addr, k, amt(raw, m.dec), seq); return; }
+    if (!(Number(raw) > 0)) { take(addr, k, 0, seq); return; }
+    // a token this wallet never showed: its details, then its reading
+    const r = await tokenRow(c, addr, raw).catch(() => null);
+    if (r && take(addr, k, r.v, seq)) added.push(c);
+  });
   if (addr !== LAST_ADDR) return;
-  const F = freshFor(addr);
-  if (bank) {
-    const got = {};
-    for (const b of bank.balances) if (b && /^[a-zA-Z][a-zA-Z0-9/:._-]{2,127}$/.test(String(b.denom)) && /^\d+$/.test(String(b.amount))) got[b.denom] = b.amount;
-    // the LUNC that staking and the fee check spend from: the same answer
-    // as the number on screen, a confirmed zero included
-    if (takeFresh(F, 'native:uluna', amt(got.uluna || '0', 6), at, seq)) LUNC_RAW = Number(got.uluna || 0);
-    for (const r of on) if (!r.contract && r.denom && r.denom !== 'uluna') takeFresh(F, 'native:' + r.denom, amt(got[r.denom] || '0', r.dec != null ? r.dec : 6), at, seq);
-    // a coin the transaction named and the wallet did not show yet; its
-    // zero is recorded too, so an older positive answer cannot bring it back
-    for (const k of named.filter(k => /^native:/.test(k))) {
-      const d = k.slice(7);
-      if (on.some(r => !r.contract && r.denom === d)) continue;
-      if (!(Number(got[d]) > 0)) { takeFresh(F, k, 0, at, seq); continue; }
-      const row = nativeRow(d, got[d]);
-      if (takeFresh(F, k, row.v, at, seq) && !F.rows[k]) F.rows[k] = { row: row, at: at, seq: seq };
-    }
-  }
-  const fresh = [];
-  for (let i = 0; i < cs.length; i++) {
-    if (bals[i] === null) continue;            // no answer is not a zero
-    const k = 'cw20:' + cs[i];
-    const row = on.find(r => r.contract === cs[i]) || (F.rows[k] && F.rows[k].row);
-    if (row) { takeFresh(F, k, amt(bals[i], row.dec != null ? row.dec : 6), at, seq); continue; }
-    // a token not on screen: its zero is recorded, a positive one gets a row
-    if (!(Number(bals[i]) > 0)) { takeFresh(F, k, 0, at, seq); continue; }
-    if (mayTake(F, k, seq)) fresh.push(i);
-  }
-  for (const i of fresh) {
-    const r = await tokenRow(cs[i], addr, bals[i]).catch(() => null);
-    if (!r || addr !== LAST_ADDR) continue;
-    const k = 'cw20:' + cs[i];
-    if (takeFresh(F, k, r.v, at, seq) && !F.rows[k]) F.rows[k] = { row: r, at: at, seq: seq };
-  }
-  if (addr !== LAST_ADDR) return;
-  const added = Object.keys(F.rows).filter(k => /^cw20:/.test(k)).map(k => k.slice(5));
   if (added.length) remember(addr, added);
-  const list = $('#tok-list');
-  if (list && LAST.found.length) {
-    // drawn over whatever list is on screen for this wallet, even while a
-    // newer full pass is still reading (it draws its own when it is done)
-    const view = LAST.found.slice();
-    ['__addr', '__started', '__order', '__read', '__bank'].forEach(p => { view[p] = LAST.found[p]; });
-    view.__addr = addr; view.__gen = RUN_GEN;
-    renderTokens(list, view, LAST.px, LAST.hint);
-    if (fresh.length) priceRows(list, LAST.found, LAST.px).catch(() => null);
-  }
+  redraw(addr);
+  if (added.length) priceRows($('#tok-list'), LAST.found, LAST.px).catch(() => null);
 }
 
 async function refreshBalances(force, keys){
