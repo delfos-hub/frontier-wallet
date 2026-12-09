@@ -73,4 +73,31 @@ group('Activity: laid in at once, under its own wallet only');
   ok('and saved', kept === 'saved');
 }
 
+group('the cards belong to the wallet that signed');
+ok('every DeFi card (an action, Claim all; done or not) carries the signer', (defi.match(/notify\(\{ key: 'earn:' \+ sent\.hash, wallet: signer,/g) || []).length === 4);
+ok('and the signer is taken before anything is awaited, in both', /let sent;\s*const signer = me\(\);[^\n]*\n\s*try \{ await confirmCode/.test(defi) && /let sent;\s*const signer = me\(\);[^\n]*\n\s*try \{\s*for \(const it of use\) await confirmCode/.test(defi));
+{
+  // the notification queue keeps a card with a wallet for that wallet only
+  const nt = read('notify.js');
+  ok('a card with a wallet waits for that wallet (notify.js)', /wallet/.test(nt) && /OPEN_ADDR/.test(nt));
+}
+
+group('the swap card states what the receipt shows');
+{
+  const recv = new Function(fnOf(swap, 'function receivedIn(res, me, t)') + '\nreturn receivedIn;')();
+  const ME = 'terra1me', USTC = { sym: 'USTC', denom: 'uusd' }, LTK = { sym: 'LTK', contract: 'terra1ltk' };
+  const ev = (type, kv) => ({ type, attributes: Object.entries(kv).map(([key, value]) => ({ key, value })) });
+  // quoted 100 USTC, filled 99.5 (inside the slippage tolerance)
+  const native = { events: [ev('coin_received', { receiver: ME, amount: '99500000uusd' }), ev('transfer', { recipient: ME, sender: 'pair', amount: '99500000uusd' }),
+                            ev('coin_received', { receiver: 'pair', amount: '1000000uluna' })] };
+  ok('a coin: 99.5 USTC from the receipt, not the quoted 100', recv(native, ME, USTC) === '99500000');
+  const cw = { logs: [{ events: [ev('wasm', { _contract_address: 'terra1ltk', action: 'transfer', from: 'pair', to: ME, amount: '995000' })] }] };
+  ok('a CW20: its transfer to this address', recv(cw, ME, LTK) === '995000');
+  ok('another address’s receipt: nothing', recv(native, 'terra1other', USTC) === null);
+  ok('a receipt without it: no amount (the card names the token only)', recv({ events: [] }, ME, USTC) === null);
+  const h = swap.slice(swap.indexOf("$('#cf-go').addEventListener"));
+  ok('the card and the result use that amount, never the quote', /const got = done \? receivedIn\(done, me, bought\) : null;/.test(h) &&
+    /\(gotTxt \? 'You received ' \+ gotTxt : 'You received ' \+ bought\.sym\)/.test(h) && /'You received ' \+ \(gotTxt \|\| bought\.sym\)/.test(h) && !/fmt\(want\)/.test(h));
+}
+
 report();

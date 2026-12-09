@@ -58,6 +58,46 @@ function armGo(text, on){
 // How an asset is named everywhere below: the same key the market map uses, so
 // a row from the wallet and an asset from the map are the same thing.
 const keyOf = t => !t ? '' : (t.contract ? 'cw20:' + t.contract : 'native:' + t.denom);
+/* What the receipt shows this address received of one asset, in raw units:
+   a coin from the coin_received events (transfer when a node has none), a
+   CW20 from its contract's transfer / send to this address. null when the
+   receipt shows nothing, so a card never states an amount it cannot back
+   (#96 review: the quote said 100 USTC, the swap filled 99.5). */
+function receivedIn(res, me, t){
+  if (!res || !me || !t) return null;
+  const evs = [].concat(res.events || [], ...((res.logs || []).map(l => l.events || [])));
+  const attrs = e => { const o = {}; (e.attributes || []).forEach(a => { (o[a.key] = o[a.key] || []).push(String(a.value)); }); return o; };
+  let total = 0n, seen = false;
+  if (t.contract) {
+    const done = new Set();
+    for (const e of evs) {
+      if (e.type !== 'wasm') continue;
+      const a = attrs(e), n = (a._contract_address || []).length;
+      for (let i = 0; i < n; i++) {
+        if (a._contract_address[i] !== t.contract || !/^(transfer|send)$/.test((a.action || [])[i] || '')) continue;
+        if (((a.to || a.recipient || [])[i]) !== me || !/^\d+$/.test((a.amount || [])[i] || '')) continue;
+        const id = i + ':' + a.amount[i] + ':' + JSON.stringify(e.attributes);
+        if (done.has(id)) continue;
+        done.add(id); total += BigInt(a.amount[i]); seen = true;
+      }
+    }
+  } else {
+    const kind = evs.some(e => e.type === 'coin_received') ? 'coin_received' : 'transfer';
+    const where = res.events && res.events.length ? res.events : evs;   // the flat list, or the logs: not both
+    for (const e of where) {
+      if (e.type !== kind) continue;
+      const a = attrs(e), to = a.receiver || a.recipient || [], amt = a.amount || [];
+      to.forEach((r, i) => {
+        if (r !== me) return;
+        for (const part of String(amt[i] || '').split(',')) {
+          const m = /^(\d+)(.+)$/.exec(part.trim());
+          if (m && m[2] === t.denom) { total += BigInt(m[1]); seen = true; }
+        }
+      });
+    }
+  }
+  return seen && total > 0n ? String(total) : null;
+}
 
 // A wallet row if there is one - it carries the balance and the icon the list
 // already resolved - otherwise a row built from the map, holding nothing. The
@@ -1276,9 +1316,12 @@ $('#cf-go').addEventListener('click', async () => {
         text: String(failed.message || failed).replace(/^failed on chain \(code \d+\):\s*/, '').slice(0, 160), actions: details });
       throw failed;
     }
+    // the amount the receipt shows, not the quote; none when it shows none
+    const got = done ? receivedIn(done, me, bought) : null;
+    const gotTxt = got !== null ? fmt(amt(got, decOf(bought))) + ' ' + bought.sym : null;
     notify(done
       ? { key: 'swap:' + res.hash, wallet: me, kind: 'success', label: label, title: 'Swapped',
-          text: 'You received ' + fmt(want) + ' ' + bought.sym + ' \u00b7 block ' + done.height, actions: details }
+          text: (gotTxt ? 'You received ' + gotTxt : 'You received ' + bought.sym) + ' \u00b7 block ' + done.height, actions: details }
       : { key: 'swap:' + res.hash, wallet: me, kind: 'info', label: label, title: 'Still on its way',
           text: 'Accepted by the network, not in a block yet. Activity will show it once it lands.', actions: details });
 
@@ -1294,7 +1337,7 @@ $('#cf-go').addEventListener('click', async () => {
     result(done ? 'done' : 'sent',
            done ? 'Swapped' : 'Sent, not seen yet',
            done
-             ? 'You received ' + fmt(want) + ' ' + bought.sym +
+             ? 'You received ' + (gotTxt || bought.sym) +
                (left ? ', and ' + fmt(left) + ' ' + mid.sym + ' stayed behind as expected.' : '.')
              : 'The chain has not shown it yet. Activity will have it once it lands.',
            res.hash);
