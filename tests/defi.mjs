@@ -155,7 +155,18 @@ group('Juris staking_v2 (Dec 2026): user_info has counts only, the locks come fr
     { denom: { native_token: { denom: 'ibc/0BB9' } }, amount: '6993' }, { denom: { native_token: { denom: 'uusd' } }, amount: '1149879' },
     { denom: { native_token: { denom: 'ibc/F521' } }, amount: '0' }]);
   ok('v2 rewards from user_rewards: three coins, the zero dropped', rw.length === 3 && rw[0].key === 'native:uluna' && rw[0].raw === '621186571' && rw[2].key === 'native:uusd');
-  ok('v2 positions show their rewards but no Claim (withdraw_rewards is not a v2 message)', /if \(p\.src === 'juris' && !d\.v2\) \{\s*out\.push\(\{ id: 'claim'[^\n]*withdraw_rewards/.test(defi) && /data: \{ released: j\.released, v2: v2 \}/.test(defi));
+  ok('the reader marks every read: v2 true or false', /data: \{ released: j\.released, v2: v2 \}/.test(defi) && /const v2 = !!u && !Array\.isArray\(u\.tiered\);/.test(defi));
+  // the actions, as the position page builds them
+  const actionsOf = new Function('fmt', 'human', 'META', 'part', 'scaleRaw', 'amt', 'assetObj',
+    defi.slice(defi.indexOf('function actionsOf(p){'), defi.indexOf('\n}\n', defi.indexOf('function actionsOf(p){')) + 3) + '\nreturn actionsOf;')(
+    String, () => 0, {}, x => x, x => x, () => 0, x => x);
+  const juris = data => ({ src: 'juris', contract: 'terra1rta0', holds: [], rewards: [{ key: 'native:uluna', raw: '621186571' }], data });
+  const claims = p => actionsOf(p).filter(a => a.id === 'claim').map(a => JSON.stringify(a.steps()[0].msg));
+  ok('a Juris position saved by an earlier version (no v2 field): no Claim', claims(juris({ released: '0' })).length === 0);
+  ok('the refresh fails, the saved record stays: still no Claim', claims(juris({ released: '0' })).length === 0);
+  ok('a read that confirms v1: Claim with withdraw_rewards is back', claims(juris({ released: '0', v2: false })).join() === '{"withdraw_rewards":{}}');
+  ok('a v2 read: no Claim', claims(juris({ released: '0', v2: true })).length === 0);
+  ok('Withdraw released also only for a confirmed v1', actionsOf(juris({ released: '5' })).every(a => a.id !== 'released') && actionsOf(juris({ released: '5', v2: false })).some(a => a.id === 'released'));
   ok('and Claim all only takes positions that have a claim action', /const a = actionsOf\(p\)\.filter\(a => a\.id === 'claim'\)\[0\];\s*return a \?/.test(defi));
 }
 

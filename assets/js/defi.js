@@ -780,9 +780,11 @@ function actionsOf(p){
         steps: f => [{ contract: c, msg: { unstake: { asset: assetObj(x.key), amount: part(x.raw, f) } } }] });
     });
   }
-  // v1 only: v2 has no withdraw_rewards, and its claim message is not
-  // verified yet, so v2 shows its rewards without a Claim button (#94 review)
-  if (p.src === 'juris' && !d.v2) {
+  // v1 only, and only once a read has confirmed v1 (v2: false): v2 has no
+  // withdraw_rewards and its claim message is not verified yet, and a
+  // position saved by an earlier version carries no v2 field at all, so it
+  // shows no Claim until it is read again (#94 review)
+  if (p.src === 'juris' && d.v2 === false) {
     out.push({ id: 'claim', label: 'Claim rewards', steps: () => [{ contract: c, msg: { withdraw_rewards: {} } }] });
     if (Number(d.released) > 0) out.push({ id: 'released', label: 'Withdraw released',
       steps: () => [{ contract: c, msg: { withdraw_released: {} } }] });
