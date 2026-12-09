@@ -110,6 +110,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const onHome = () => true;
        const SEEN = new Set(), watchTakes = () => {};
        const badge = () => {}, waitingIn = () => [], knownTakes = () => [];
+       let TAKES = []; const drawTakes = () => {}, load = () => {};
        function openSwap(name){ opened.push(name); }
        ${gram.slice(gram.indexOf('let HOME_AT = 0, HOME_TAB'), gram.indexOf(';', gram.indexOf('let HOME_AT = 0, HOME_TAB')) + 1)}
        ${lift(gram, 'function homeDeal(')}
@@ -467,6 +468,27 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
       }
       ok(order + ': B\u2019s Sell shows B\u2019s buyer and only ever B\u2019s', E.R.rows.join() === 'LB' && onlyB(), JSON.stringify(E.R.hist));
       ok(order + ': B\u2019s Home shows its own buyer, nothing of A', E.W.n().textContent === '1');
+    }
+    // 4. Sell opened on A, back to Home, switch to B, then Sell again with B's read pending
+    {
+      const E = mk();
+      const tA = Object.assign({}, take, { ton_lock: 'LA' });
+      E.P.fire('frontier:wallet', { addr: A }); E.C.advance(0); E.asks.shift()({ takes: [tA] }); await E.flush();
+      E.P.el('st-gram').classList.add('on');
+      const la = E.W.load(); await E.flush(); E.asks.shift()({ takes: [tA] }); await la; await E.flush();
+      ok('A\u2019s Sell shows A\u2019s buyer', E.R.rows.join() === 'LA');
+      E.P.el('st-gram').classList.remove('on');                       // back to Home
+      E.R.hist = [];
+      E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B });
+      E.C.advance(0); E.asks.shift()({ takes: [] }); await E.flush();  // B's background poll: no buyers
+      ok('B\u2019s poll confirms an empty list', E.W.n().hidden === true);
+      ok('the Sell rows already hold nothing of A, before Sell is shown', E.R.rows.length === 0, E.R.rows.join());
+      E.P.el('st-gram').classList.add('on');                          // Sell again
+      const lb = E.W.load(); await E.flush();
+      ok('B\u2019s Sell request is pending', E.asks.length === 1);
+      ok('while it is pending, Sell shows none of A\u2019s buyers', E.R.rows.length === 0 && !E.R.hist.some(r => r.includes('LA')), JSON.stringify(E.R.hist));
+      E.asks.shift()({ takes: [] }); await lb; await E.flush();
+      ok('and B\u2019s answer leaves it empty', E.R.rows.length === 0);
     }
     // 2. back to A after an empty B, A's first read returns {}
     {

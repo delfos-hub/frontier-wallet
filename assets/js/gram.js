@@ -404,11 +404,13 @@ document.addEventListener('frontier:wallet', e => {
   // this wallet's last confirmed buyers, at once: the badge, Answer and its
   // queued notification come back together, whatever its first read says
   if (a !== CARD_FOR && a) badge(waitingIn(knownTakes(a)).length);
-  // the GRAM screen open: the old wallet's buyers leave it at once, and the
-  // new wallet reads its own right away (#77 review)
-  if (a !== CARD_FOR && a && $('#st-gram').classList.contains('on')) {
+  // The old wallet's buyers leave the Sell tab at once, open or not, so it
+  // never shows them again before the new wallet's read answers: what the new
+  // wallet last confirmed is drawn instead (nothing, if nothing). With the
+  // GRAM screen open, the new wallet reads its own right away (#77 review).
+  if (a !== CARD_FOR && a) {
     TAKES = knownTakes(a); drawTakes(TAKES, {});
-    load();
+    if ($('#st-gram').classList.contains('on')) load();
   }
   CARD_FOR = a;
   if (card && !card.hidden) homeDeal();
