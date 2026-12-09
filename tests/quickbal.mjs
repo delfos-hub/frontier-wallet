@@ -580,6 +580,25 @@ group('#91 review 6 (Paco): a first reward whose details time out survives a res
   ok('identified and on A’s list: no longer kept for a check', (__CACHE.get('reg:' + A).v || []).includes(NEW) && !(__CACHE.get('follow:' + A).v || []).some(x => x.c === NEW));
 }
 
+group('#91 review 7 (Paco): a reward identified while other reads are pending survives a restart');
+{
+  const T = await opened();
+  T.refreshBalances(true, ['cw20:' + NEW]); await settle();
+  T.N.bank({ uluna: '100000000' }, 0); await settle();         // quick: asks LTK, JUR, NEW
+  T.N.cw(NEW, '3000000'); await settle();                      // NEW identified (its details are known)
+  ok('LTK and JUR still pending', T.N.pend('balance', LTK).length > 0 && T.N.pend('balance', JUR).length > 0);
+  const inReg = (__CACHE.get('reg:' + A).v || []).includes(NEW);
+  const inFollow = (__CACHE.get('follow:' + A) ? __CACHE.get('follow:' + A).v : []).some(x => x.c === NEW);
+  ok('at that moment NEW is on A’s list (or still followed)', inReg || inFollow, JSON.stringify({ inReg, inFollow }));
+  const R = await wallet({ keepCache: true });                  // restart now, the other reads never answer
+  R.openWallet(A); await settle();
+  R.N.bank({ uluna: '100000000' }); await settle();
+  for (const c of [LTK, JUR]) while (R.N.pend('balance', c).length) { R.N.cw(c, '1000000'); await settle(); }
+  ok('reopening A asks NEW', R.N.pend('balance', NEW).length === 1);
+  R.N.cw(NEW, '3000000'); await settle();
+  ok('and shows 3 NEW', R.has(/NEW=3\b/), R.screen());
+}
+
 group('what is not known is not changed');
 {
   const T = await opened();

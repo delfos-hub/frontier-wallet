@@ -1229,7 +1229,9 @@ async function quickBalances(addr, keys){
     if (!(Number(raw) > 0)) { take(addr, k, '0', seq); return; }
     // a token this wallet never showed: its details, then its reading
     const r = await tokenRow(c, addr, raw).catch(() => null);
-    if (r && take(addr, k, raw, seq)) { added.push(c); unfollow(addr, c); }
+    // identified: on the wallet's list first, then out of follow-up, so a
+    // restart in between finds it in one or the other (#91 review)
+    if (r && take(addr, k, raw, seq)) { added.push(c); remember(addr, [c]); unfollow(addr, c); }
   });
   // kept for this wallet even when another one is open by now, so its next
   // full pass (and the next start) reads the new token (#91 review)
