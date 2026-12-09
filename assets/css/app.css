@@ -3616,3 +3616,18 @@ html.dk .to-top{right:34px;bottom:30px}
 .tr-next{border-style:dashed}
 .tr-next .gx-l span{white-space:normal}
 .tr-addr-bad{color:#FF8A8A}
+/* the card's own line: an offer live (calm, green), a buyer waiting (gold, pulsing) */
+.xt-mine{padding:12px 14px;border-radius:14px;background:rgba(52,211,153,.08);border:1px solid rgba(52,211,153,.35)}
+.xt-mine .xg-deal-t span{color:#9FE8C8}
+.xt-mine .xg-open{background:#34D399}
+.xt-dot{flex:none;width:10px;height:10px;border-radius:50%;background:#34D399;box-shadow:0 0 0 0 rgba(52,211,153,.6);animation:xt-pulse 2s ease-out infinite}
+.xt-mine.hot{background:rgba(232,200,64,.10);border-color:rgba(232,200,64,.5)}
+.xt-mine.hot .xg-deal-t span{color:#E8C840}
+.xt-mine.hot .xg-open{background:#E8C840}
+.xt-mine.hot .xt-dot{background:#E8C840;animation-duration:1s}
+@keyframes xt-pulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}70%{box-shadow:0 0 0 10px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
+.gx-item.tr-own{border-color:rgba(52,211,153,.45)}
+.gx-tag.tr-yours{background:rgba(52,211,153,.15);color:#9FE8C8}
+@media (prefers-reduced-motion:reduce){.xt-dot{animation:none}}
+.tr-offer.flash{animation:gxFlash 1.8s ease-out 1}
+@media (prefers-reduced-motion:reduce){.tr-offer.flash{animation:none}}

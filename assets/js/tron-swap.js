@@ -122,6 +122,7 @@ function wire(){
   try { tab(localStorage.getItem('fw:tron:tab') || 'sell'); } catch (e) { tab('sell'); }
   if (live) live.addEventListener('click', e => {
     const b = e.target.closest('[data-ttab]');
+    if (e.target.closest('#xc-tron-deal')) { openTron('sell'); return; }
     if (b || e.target.closest('#xc-tron-open')) openTron(b ? b.dataset.ttab : (WAITING_N ? 'sell' : ''));
   });
   $('#tr-refresh').addEventListener('click', load);
@@ -168,6 +169,8 @@ async function homeMarket(force){
   let book;
   try { book = await api('/tron/offers'); } catch (e) { HOME_AT = 0; return; }
   const list = (book.offers || []).filter(o => o.live);
+  MINE_LIVE = list.filter(o => o.maker === addrOf());
+  homeMine();
   const m = { n: list.length, best: null, min: null, max: null };
   for (const o of list) {
     if (m.best === null || BigInt(o.price) < BigInt(m.best)) m.best = o.price;
@@ -182,7 +185,35 @@ function setWaiting(n){
   WAITING_N = n;
   const el = $('#xc-tron-n');
   if (el) { el.textContent = n > 9 ? '9+' : String(n); el.hidden = !n; }
-  if (live) live.classList.toggle('hot', !!n);
+  homeMine();
+}
+/* The card's own line, most urgent first: a buyer waiting for my answer, a
+   deal of mine running, my offers live. Without one of them it is hidden and
+   the card shows the market only. */
+let MINE_LIVE = [];
+function homeMine(){
+  const box = $('#xc-tron-deal');
+  if (!box) return;
+  let d = null;
+  if (WAITING_N) d = { t: WAITING_N > 1 ? WAITING_N + ' buyers are waiting for your answer' : 'A buyer is waiting for your answer',
+    s: 'They locked USDT on Tron · lock their LUNC within the answer window', go: 'Answer', hot: true };
+  if (!d) {
+    const run = ownDeals()[0];
+    if (run) d = { t: 'Selling ' + human(run.lunc, 6) + ' LUNC for ' + usdtTxt(run.usdt || (run.terms && run.terms.amount) || 0) + ' USDT',
+      s: (STATUS[run.lock_id] || {}).terra === 'claimed' ? 'The buyer claimed · your USDT is on its way' : 'Your LUNC is locked · waiting for the buyer to claim', go: 'Open' };
+  }
+  if (!d && MINE_LIVE.length) {
+    const left = MINE_LIVE.reduce((a, o) => a + BigInt(o.remaining_lunc), 0n);
+    const best = MINE_LIVE.slice().sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1))[0];
+    d = { t: MINE_LIVE.length > 1 ? 'Your ' + MINE_LIVE.length + ' offers are live' : 'Your offer is live',
+      s: human(left, 6) + ' LUNC at 1 USDT = ' + luncPerUsdt(best.price) + ' LUNC · waiting for a buyer', go: 'Open' };
+  }
+  box.hidden = !d;
+  box.classList.toggle('hot', !!(d && d.hot));
+  if (!d) return;
+  $('#xc-tron-deal-t').textContent = d.t;
+  $('#xc-tron-deal-s').textContent = d.s;
+  $('#xc-tron-deal-go').textContent = d.go;
 }
 
 /* ---------------- loading the screen ---------------- */
@@ -214,7 +245,10 @@ async function load(){
     const offers = book.offers || [];
     MY_OFFERS = offers.filter(o => o.maker === me);
     MY_LIVE = MY_OFFERS.reduce((s, o) => s + BigInt(o.remaining_lunc), 0n);
-    BOOK = offers.filter(o => o.maker !== me);
+    BOOK = offers;
+    MINE_LIVE = MY_OFFERS.filter(o => o.live);
+    homeMine();
+    HOME_AT = 0; homeMarket(true);
     TAKES = (takes && takes.takes) || [];
     STATS = (takes && takes.stats) || {};
     drawOffers();
@@ -232,7 +266,7 @@ function drawOffers(){
   const box = $('#tr-offers');
   if (!MY_OFFERS.length) { box.innerHTML = '<div class="gx-none">No live offers. Create one below.</div>'; return; }
   box.innerHTML = MY_OFFERS.map(o =>
-    '<div class="gx-item">' +
+    '<div class="gx-item tr-offer" data-offer="' + esc(o.id) + '">' +
       '<div class="gx-l"><b>1 USDT = ' + luncPerUsdt(o.price) + ' LUNC</b>' +
         '<span>' + human(o.remaining_lunc, 6) + ' of ' + human(o.total_lunc, 6) + ' LUNC left · ' +
         human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' per take · ends in ' + left(o.expires - now()) +
@@ -247,11 +281,13 @@ function drawBook(){
   if (!list.length) { box.innerHTML = '<div class="gx-none">No offers right now.</div>'; return; }
   box.innerHTML = list.map(o => {
     const s = o.maker_stats || {};
-    return '<div class="gx-item">' +
+    const mine = o.maker === addrOf();
+    return '<div class="gx-item' + (mine ? ' tr-own' : '') + '">' +
       '<div class="gx-l"><b>1 USDT = ' + luncPerUsdt(o.price) + ' LUNC</b>' +
         '<span>' + human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' LUNC · ' +
         usdtTxt(usdtFor(o.min_lunc, o.price)) + '–' + usdtTxt(usdtFor(o.max_lunc, o.price)) + ' USDT · ends in ' + left(o.expires - now()) +
         ((s.answered || s.unanswered) ? ' · seller ' + (s.answered || 0) + ' answered, ' + (s.unanswered || 0) + ' missed' : '') + '</span></div>' +
+      (mine ? '<span class="gx-tag tr-yours">your offer</span>' : '') +
     '</div>';
   }).join('');
 }
@@ -518,8 +554,9 @@ async function post(){
     ['Network', NET.chain + ' + Tron ' + (NET.name === 'testnet' ? 'Nile' : 'mainnet')]
   ];
   say('#tr-msg', '');
+  let posted = null;
   try {
-    await consent('Publish this offer', lines, payload, async function (m, step) {
+    posted = await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
       const signed = await signArbitrary(m, addrOf(), payload);
       // kept and read back before posting: no live offer this device cannot answer (audit D7)
@@ -529,14 +566,23 @@ async function post(){
       step(1);
       const r = await api('/tron/offers', signed);
       if (r && r.id && r.id !== oid) keepSigned(r.id, payload);
+      return (r && r.id) || oid;
     }, null, {
       steps: ['Signing the offer', 'Publishing it to buyers'],
       done: () => ({ title: 'Offer published',
         text: 'Buyers see it now: ' + human(f.total, 6) + ' LUNC for up to ' + usdtTxt(usdtFor(f.total, f.price)) + ' USDT, paid to ' + short(f.addr) + '. When one locks USDT you hear a chime here.' })
     });
     $('#tr-sell').value = ''; $('#tr-get').value = ''; $('#tr-min').value = ''; MODE = 0;
-    load();
+    await load();
+    showOffer(posted);
   } catch (e) { /* cancelled, or explained in the sheet */ }
+}
+// the offer just published: scrolled to under My offers and marked
+function showOffer(id){
+  const row = id && document.querySelector('#tr-offers [data-offer="' + CSS.escape(id) + '"]');
+  if (!row) return;
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
 }
 
 async function cancel(e){
