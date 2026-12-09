@@ -133,13 +133,13 @@ let NTH = 0;
 async function wallet(opts){
   const N = node();
   globalThis.__N = N;
-  globalThis.__CACHE = new Map();
+  if (!(opts && opts.keepCache)) globalThis.__CACHE = new Map();
   globalThis.__TXC = (opts && opts.txc) || [];
   globalThis.__ASSETS = {}; globalThis.__OW = null;
   if (opts && opts.snap) __CACHE.set('snap:' + A, { v: { found: opts.snap, px: {} } });
   PAGE.clear(); TIMERS.length = 0;
-  for (const c of [LTK, JUR, NEW, XYZ]) __CACHE.set('ti:' + c, { v: { sym: c.slice(6).toUpperCase(), dec: 6, note: c, logo: null } });
-  for (const a of [A, B]) {
+  if (!(opts && opts.keepCache)) for (const c of [LTK, JUR, NEW, XYZ]) __CACHE.set('ti:' + c, { v: { sym: c.slice(6).toUpperCase(), dec: 6, note: c, logo: null } });
+  if (!(opts && opts.keepCache)) for (const a of [A, B]) {
     __CACHE.set('reg:' + a, { v: a === A ? [LTK, JUR] : [] });
     __CACHE.set('swept:' + a, { v: opts && opts.sweep ? 0 : Date.now() });
   }
@@ -429,6 +429,62 @@ group('#91 review 2 (Paco 5): an unreadable amount is not a zero');
   await tick(5000);                                                    // the retry
   T.N.bank({}, 0); await settle();                                     // a valid answer without LUNC
   ok('a later valid reading can still set it to zero', !T.has(/LUNC=[1-9]/) && T.luncRaw() === 0, T.screen());
+}
+
+group('#91 review 3 (Paco 1): a stale full refresh cannot add 7 USTC');
+{
+  const T = await opened();
+  T.refreshBalances(true, []); await settle();            // Q1 and the full pass P, held open
+  await tick(5000);                                       // Q2, asked after P
+  T.N.bank({ uluna: '150000000' }, 2); await settle();     // Q2: 150 LUNC, no USTC
+  ok('the later quick read: 150 LUNC, no USTC', T.has(/LUNC=150\b/) && !T.has(/USTC=/), T.screen());
+  T.N.bank({ uluna: '100000000', uusd: '7000000' }, 1); await settle();   // P's older answer
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  ok('the full pass has drawn its own list', T.N.pend('balance').length === 0);
+  ok('the older full pass draws its list: still 150 LUNC and no USTC row', T.has(/LUNC=150\b/) && !T.has(/USTC=/) && T.limit() === 130000000n, T.screen());
+}
+
+group('#91 review 3 (Paco 2): an unreadable LUNC amount');
+{
+  const T = await opened();
+  T.refreshBalances(true, ['native:uluna']); await settle();
+  T.N.bankRaw([{ denom: 'uluna' }], 0); await settle();   // named, listed, amount missing
+  ok('LUNC named by the transaction and listed without an amount: Home 100, 80 to delegate', T.has(/LUNC=100\b/) && T.limit() === 80000000n, T.screen() + ' ' + T.limit());
+}
+{
+  const T = await opened();
+  T.refreshBalances(true, []); await settle();            // Q, then the full pass P
+  T.N.bankRaw([{ denom: 'uluna', amount: 'abc' }], 1); await settle();   // P, newer: no usable LUNC
+  T.N.bank({ uluna: '150000000' }, 0); await settle();     // Q, earlier: a valid 150
+  ok('a newer answer without a usable LUNC does not block an older valid 150: Home 150, 130 to delegate', T.has(/LUNC=150\b/) && T.limit() === 130000000n, T.screen() + ' ' + T.limit());
+}
+
+group('#91 review 3 (Paco 3): a first CW20 reward survives a wallet switch and a restart');
+{
+  const T = await opened();
+  T.refreshBalances(true, ['cw20:' + NEW]); await settle();
+  T.N.bank({ uluna: '100000000' }, 0); await settle();     // quick: asks LTK, JUR, NEW
+  T.N.cw(NEW, '3000000'); await settle();                  // 3 NEW confirmed
+  T.openWallet(B); await settle();                         // B open while LTK and JUR are pending
+  T.N.cw(LTK, '1000000', 0); T.N.cw(JUR, '5000000', 0); await settle();
+  ok('NEW is kept in A’s list though B is open', (__CACHE.get('reg:' + A).v || []).includes(NEW), JSON.stringify(__CACHE.get('reg:' + A).v));
+  const R = await wallet({ keepCache: true });              // a cold restart, same storage
+  R.openWallet(A); await settle();
+  R.N.bank({ uluna: '100000000' }); await settle();
+  ok('reopening A asks NEW’s balance', R.N.pend('balance', NEW).length === 1);
+  for (const c of [LTK, JUR]) if (R.N.pend('balance', c).length) R.N.cw(c, '1000000');
+  R.N.cw(NEW, '3000000'); await settle();
+  ok('and shows 3 NEW', R.has(/NEW=3\b/), R.screen());
+}
+
+group('#91 review 3 (Pablo): staking does not use the saved LUNC');
+{
+  const T = await wallet({ snap: [{ sym: 'LUNC', v: 100, dec: 6, denom: 'uluna', note: '' }] });
+  T.openWallet(A); await settle();
+  ok('the saved list shows 100 LUNC', T.has(/LUNC=100\b/), T.screen());
+  ok('staking offers nothing until the chain answers', T.luncRaw() === 0 && T.limit() === 0n);
+  T.N.bank({ uluna: '100000000' }); await settle();
+  ok('then 80', T.limit() === 80000000n);
 }
 
 group('what is not known is not changed');
