@@ -1194,6 +1194,12 @@ function unfollow(addr, c){
 async function quickBalances(addr, keys){
   if (!addr || addr !== LAST_ADDR) return;
   const named = keys || [];
+  // Every token the transaction named that is not on this wallet's list yet
+  // is kept for it at once, before any read: a read that returns the block
+  // before, a token_info that times out, a switch or a restart cannot lose
+  // it. It is let go once the token is identified and on the list (#91).
+  const reg = registry(addr);
+  for (const k of named) if (/^cw20:/.test(k) && reg.indexOf(k.slice(5)) < 0) follow(addr, k.slice(5));
   // the tokens of this wallet's list, taken now: another wallet may be open
   // by the time the bank answers
   const onScreen = LAST.found.filter(r => r.contract).map(r => r.contract);
@@ -1217,9 +1223,6 @@ async function quickBalances(addr, keys){
   await mapLimit(cs, 8, async c => {
     const k = 'cw20:' + c, seq = ++ASK;
     const raw = await smart(c, { balance: { address: addr } }, 2).then(cwAmount).catch(() => null);
-    const isNamed = named.indexOf(k) >= 0;
-    // a named token not shown yet: asked again by later full passes
-    if (isNamed && !(raw !== null && Number(raw) > 0) && registry(addr).indexOf(c) < 0) follow(addr, c);
     if (raw === null) return;                       // no answer is not a zero
     const m = metaOf(addr, k);
     if (m && m.dec != null) { take(addr, k, raw, seq); return; }

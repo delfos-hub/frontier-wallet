@@ -557,6 +557,29 @@ group('#91 review 5 (Paco): a first reward that read zero is asked again when it
   ok('and shows 3 NEW', R.has(/NEW=3\b/), R.screen());
 }
 
+group('#91 review 6 (Paco): a first reward whose details time out survives a restart');
+{
+  const T = await opened();
+  __CACHE.delete('ti:' + NEW);                                 // no saved details for the new token
+  T.refreshBalances(true, ['cw20:' + NEW]); await settle();    // the claim on A
+  ok('the named token is kept for A before any read', (__CACHE.get('follow:' + A).v || []).some(x => x.c === NEW));
+  T.openWallet(B); await settle();
+  T.N.bank({ uluna: '100000000' }, 0); await settle();         // A's quick bank
+  T.N.cw(NEW, '3000000'); await settle();                      // the balance: 3
+  T.N.fail('token_info', NEW); T.N.fail('marketing_info', NEW); await settle();   // the details time out
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  await tick(5000);                                            // B open past the retry
+  ok('still kept for A after the timeout', (__CACHE.get('follow:' + A).v || []).some(x => x.c === NEW));
+  const R = await wallet({ keepCache: true });                  // the app restarted
+  R.openWallet(A); await settle();
+  R.N.bank({ uluna: '100000000' }); await settle();
+  for (const c of [LTK, JUR]) while (R.N.pend('balance', c).length) { R.N.cw(c, '1000000'); await settle(); }
+  ok('reopening A asks NEW’s balance', R.N.pend('balance', NEW).length === 1);
+  R.N.info(NEW); R.N.fail('marketing_info', NEW); R.N.cw(NEW, '3000000'); await settle();   // the details answer now
+  ok('and shows the 3 NEW', R.has(/NEW=3\b/), R.screen());
+  ok('identified and on A’s list: no longer kept for a check', (__CACHE.get('reg:' + A).v || []).includes(NEW) && !(__CACHE.get('follow:' + A).v || []).some(x => x.c === NEW));
+}
+
 group('what is not known is not changed');
 {
   const T = await opened();
