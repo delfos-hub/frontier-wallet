@@ -226,8 +226,7 @@ async function load(){
   const gen = ++LOAD_GEN;
   const fresh = () => gen === LOAD_GEN && addrOf() === me;
   $('#tr-me').textContent = me ? short(me) : '';
-  const a = $('#tr-addr');
-  if (a && !a.value) { try { a.value = localStorage.getItem(tk('addr')) || ''; } catch (e) {} }
+  fillAddr(me);
   checkAddr();
   say('#tr-status', 'Loading');
   loadMarket();
@@ -322,7 +321,12 @@ function drawTakes(){
   const box = $('#tr-takes');
   const rec = $('#tr-record');
   if (rec) rec.textContent = (STATS.answered || STATS.unanswered) ? 'Record: ' + (STATS.answered || 0) + ' answered · ' + (STATS.unanswered || 0) + ' missed' : '';
-  const pending = TAKES.filter(t => !fin[t.lock_id] && t.status === 'pending' && !mineFor(t.lock_id).id && (windowLeftOf(t) > 0 || mineFor(t.lock_id).tx));
+  // a take waiting for my answer, or one whose Terra lock this device sent
+  // and has no id for yet: kept whatever the Worker now says of it
+  // (unanswered after a restart), so its lock can still be looked up and,
+  // once expired, refunded (#95 review)
+  const pending = TAKES.filter(t => !fin[t.lock_id] && !mineFor(t.lock_id).id &&
+    (mineFor(t.lock_id).tx || (t.status === 'pending' && windowLeftOf(t) > 0)));
   const answering = TAKES.filter(t => !fin[t.lock_id] && t.status !== 'locked' && mineFor(t.lock_id).id);
   const deals = ownDeals().filter(o => !answering.some(t => t.lock_id === o.lock_id));
   const rows = [];
@@ -330,13 +334,21 @@ function drawTakes(){
   const head = t => '<b>' + human(t.lunc, 6) + ' LUNC</b> for ' + usdtTxt(t.usdt || (t.terms && t.terms.amount) || 0) + ' USDT';
   for (const t of pending) {
     rows.push('<div class="gx-item gx-deal" data-lock="' + esc(t.lock_id) + '">' + pair +
-      '<div class="gx-l">' + head(t) + '<span>' + (mineFor(t.lock_id).tx ? 'Your LUNC lock is on its way' : 'Waiting for your answer · ' + left(windowLeftOf(t)) + ' left') + '</span>' + stepper(1) + '</div>' +
-      '<button class="btn solid gx-answer tr-answer" type="button" data-lock="' + esc(t.lock_id) + '">Answer</button></div>');
+      '<div class="gx-l">' + head(t) + '<span>' + (mineFor(t.lock_id).tx ? 'Your LUNC lock was sent from here (tx ' + esc(String(mineFor(t.lock_id).tx).slice(0, 10)) + '…) · check it to find its lock' : 'Waiting for your answer · ' + left(windowLeftOf(t)) + ' left') + '</span>' + stepper(1) + '</div>' +
+      '<button class="btn solid gx-answer tr-answer" type="button" data-lock="' + esc(t.lock_id) + '">' + (mineFor(t.lock_id).tx ? 'Check' : 'Answer') + '</button></div>');
   }
   for (const t of answering) {
+    const id = mineFor(t.lock_id).id, s = STATUS[t.lock_id] || {};
+    // the chain says the lock is open and past its timeout: the LUNC can come
+    // back, whether or not the answer ever reached the Worker (#95 review)
+    const expired = s.terra === 'open' && s.timeout && now() >= s.timeout;
     rows.push('<div class="gx-item gx-deal" data-lock="' + esc(t.lock_id) + '">' + pair +
-      '<div class="gx-l">' + head(t) + '<span>LUNC locked (#' + mineFor(t.lock_id).id + '), the answer still has to be reported</span>' + stepper(1) + '</div>' +
-      '<button class="btn solid gx-answer tr-answer" type="button" data-lock="' + esc(t.lock_id) + '">Report</button></div>');
+      '<div class="gx-l">' + head(t) + '<span>' + (expired
+        ? 'Your LUNC lock #' + id + ' was not claimed in time: it can come back to you now, ' + backNote()
+        : 'LUNC locked (#' + id + '), the answer still has to be reported') + '</span>' + stepper(1) + '</div>' +
+      (expired
+        ? '<button class="btn solid gx-answer tr-refund" type="button" data-id="' + esc(String(id)) + '" data-lock="' + esc(t.lock_id) + '">Refund</button>'
+        : '<button class="btn solid gx-answer tr-answer" type="button" data-lock="' + esc(t.lock_id) + '">Report</button>') + '</div>');
   }
   for (const d of deals) {
     const s = STATUS[d.lock_id] || {};
@@ -459,11 +471,27 @@ function follow(){
   if (MODE !== null && MARKET && sell) $('#tr-get').value = dec(sell * MARKET * (1 + MODE / 100), 6);
   summary();
 }
+/* The Tron payout address belongs to the wallet it was entered for. The form
+   is filled from the open wallet's own saved address whenever another wallet
+   is opened, and an address is saved only for the wallet it was filled for
+   and still open when it was checked (#95 review: B's offer had paid A). */
+let ADDR_FOR = null;
+function fillAddr(me){
+  if (ADDR_FOR === me) return;
+  ADDR_FOR = me;
+  ADDR_OK = false; ADDR_SEEN = '';
+  const a = $('#tr-addr');
+  if (a) { let v = ''; try { v = (me && localStorage.getItem(tk('addr'))) || ''; } catch (e) {} a.value = v; }
+  $('#tr-addr-line').hidden = true;
+  $('#tr-addr-edit').hidden = false;
+}
 async function checkAddr(){
+  const who = addrOf();
+  if (ADDR_FOR !== who) fillAddr(who);
   const a = val('addr');
   ADDR_SEEN = a;
   const ok = a ? await isTron(a) : false;
-  if (ADDR_SEEN !== a) return;
+  if (ADDR_SEEN !== a || addrOf() !== who || ADDR_FOR !== who) return;
   ADDR_OK = ok;
   if (ok) { try { localStorage.setItem(tk('addr'), a); } catch (e) {} }
   $('#tr-addr-line').hidden = !ok;
@@ -534,6 +562,9 @@ function summary(){
 
 /* ---------------- publish and cancel ---------------- */
 async function post(){
+  // the form must be the open wallet's: never publish one wallet's offer with
+  // another wallet's payout address
+  if (ADDR_FOR !== addrOf()) { fillAddr(addrOf()); await checkAddr(); say('#tr-msg', 'Another wallet is open now: check the Tron address before publishing.', true); return; }
   const f = readForm();
   if (f.errs.length) { say('#tr-msg', f.errs[0], true); buzz('error'); return; }
   if (!TP) { say('#tr-msg', (TP_ERR || 'The Tron swap rules could not be loaded.') + ' Not publishing.', true); return; }
@@ -805,6 +836,15 @@ async function openDeal(lockId, answer){
 /* Opened from the bot's message: the button carries ?tron_take=<lock id>
    (the Worker's tron-notify.js). Once the wallet is unlocked, go straight to
    that deal. */
+// another wallet: its own Tron address in the form at once, and its own lists
+document.addEventListener('frontier:wallet', function () {
+  if (!TRON) return;
+  fillAddr(addrOf());
+  checkAddr();
+  const st = $('#st-tron');
+  if (st && st.classList.contains('on')) load();
+});
+
 const DEEP = (function () { try { return new URLSearchParams(location.search).get('tron_take'); } catch (e) { return null; } })();
 let DEEP_DONE = false;
 document.addEventListener('frontier:wallet', function () {
