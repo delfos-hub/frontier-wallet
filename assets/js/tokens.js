@@ -1098,9 +1098,11 @@ function ledgerView(found, addr){
   if (addr) SHOWN_ROWS.set(addr, shown);
   const view = found.filter(r => {
     const k = keyOfRow(r), e = L && L.v[k];
-    // a coin with no reading of its own that the newest complete bank answer
-    // left out: the row came from an older answer that was refused
-    if (!e && L && !r.contract && r.denom && L.banks.length && !L.banks[0].unread.has(r.denom)) return false;
+    // a coin with no reading of its own that a complete bank answer taken
+    // already left out (any of them, not only the newest: a newer one may
+    // have listed it unreadable): the row came from an older answer that was
+    // refused (#91 review)
+    if (!e && L && !r.contract && r.denom && L.banks.some(b => !b.unread.has(r.denom))) return false;
     if (e) r.v = valOf(e, r.dec);
     // gone: a coin at zero, or a row the ledger added that is now at zero
     return !(e && !posOf(e) && (!r.contract || shown.get(k) === r));
@@ -1167,6 +1169,9 @@ function nativeRow(denom, amount){
 async function quickBalances(addr, keys){
   if (!addr || addr !== LAST_ADDR) return;
   const named = keys || [];
+  // the tokens of this wallet's list, taken now: another wallet may be open
+  // by the time the bank answers
+  const onScreen = LAST.found.filter(r => r.contract).map(r => r.contract);
   const bseq = ++ASK;
   const bank = await bankAll(addr, 8000, 2).catch(() => null);
   if (bank) {
@@ -1177,8 +1182,10 @@ async function quickBalances(addr, keys){
     for (const k of named.filter(k => /^native:/.test(k))) if (!listed.has(k.slice(7))) take(addr, k, '0', bseq);
     redraw(addr);
   }
-  if (addr !== LAST_ADDR) return;
-  const cs = LAST.found.filter(r => r.contract).map(r => r.contract)
+  // With another wallet open by now, the tokens the transaction named are
+  // still read for this one: a first reward is found and remembered under
+  // its own wallet, and shown when it is opened again (#91 review).
+  const cs = (addr === LAST_ADDR ? onScreen : [])
     .concat(named.filter(k => /^cw20:/.test(k)).map(k => k.slice(5)))
     .filter((c, i, a) => a.indexOf(c) === i);
   const added = [];

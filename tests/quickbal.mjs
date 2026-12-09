@@ -487,6 +487,40 @@ group('#91 review 3 (Pablo): staking does not use the saved LUNC');
   ok('then 80', T.limit() === 80000000n);
 }
 
+group('#91 review 4 (Paco 1): a first CW20 reward claimed just before a switch');
+{
+  const T = await opened();
+  T.refreshBalances(true, ['cw20:' + NEW]); await settle();   // the claim on A: quick bank pending (and A's full pass)
+  T.openWallet(B); await settle();                            // switch before the bank answers
+  T.N.bank({ uluna: '100000000' }, 0); await settle();        // A's quick bank answers
+  ok('A’s quick read still asks the token the claim named', T.N.pend('balance', NEW).length === 1);
+  T.N.cw(NEW, '3000000'); await settle();
+  await tick(5000);                                           // the retry: B is open, it does not run
+  ok('B shows nothing of A’s reward', !T.has(/NEW=/), T.screen());
+  ok('NEW is kept in A’s list', (__CACHE.get('reg:' + A).v || []).includes(NEW));
+  T.openWallet(A); await settle();
+  T.N.bank({ uluna: '100000000' }, T.N.pend('bank').length - 1); await settle();
+  ok('reopening A asks NEW’s balance', T.N.pend('balance', NEW).length === 1);
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  T.N.cw(NEW, '3000000'); await settle();
+  ok('and shows 3 NEW', T.has(/NEW=3\b/), T.screen());
+}
+
+group('#91 review 4 (Paco 2): a stale full answer after an unreadable retry');
+{
+  const T = await wallet();
+  T.openWallet(A); await settle();                            // the initial full read P, held open
+  T.refreshBalances(true, []); await settle();                // a later quick read Q1
+  T.N.bank({ uluna: '150000000' }, 1); await settle();        // Q1: 150 LUNC, no USTC
+  ok('the later quick read confirms 150 and no USTC', T.has(/LUNC=150\b/) && !T.has(/USTC=/), T.screen());
+  await tick(5000);                                           // the five-second retry Q2
+  T.N.bankRaw([{ denom: 'uluna', amount: '150000000' }, { denom: 'uusd' }], 1); await settle();   // Q2 lists uusd without an amount
+  T.N.bank({ uluna: '100000000', uusd: '7000000' }, 0); await settle();   // the initial full answer, last
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  ok('the full pass has drawn its own list', T.N.pend('balance').length === 0);
+  ok('Home still shows 150 LUNC and no USTC row', T.has(/LUNC=150\b/) && !T.has(/USTC=/), T.screen());
+}
+
 group('what is not known is not changed');
 {
   const T = await opened();
