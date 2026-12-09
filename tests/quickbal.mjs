@@ -521,6 +521,42 @@ group('#91 review 4 (Paco 2): a stale full answer after an unreadable retry');
   ok('Home still shows 150 LUNC and no USTC row', T.has(/LUNC=150\b/) && !T.has(/USTC=/), T.screen());
 }
 
+group('#91 review 5 (Paco): a first reward that read zero is asked again when its wallet reopens');
+{
+  const T = await opened();
+  T.refreshBalances(true, ['cw20:' + NEW]); await settle();   // the claim on A
+  T.openWallet(B); await settle();
+  T.N.bank({ uluna: '100000000' }, 0); await settle();        // A's quick bank
+  T.N.cw(NEW, '0'); await settle();                           // the block before: zero
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  await tick(5000);                                           // B stays open past the retry
+  ok('B shows nothing of A’s reward', !T.has(/NEW=/), T.screen());
+  T.openWallet(A); await settle();                            // the reward is credited by now
+  T.N.bank({ uluna: '100000000' }, T.N.pend('bank').length - 1); await settle();
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  ok('reopening A asks NEW again', T.N.pend('balance', NEW).length === 1);
+  T.N.cw(NEW, '3000000'); await settle();
+  ok('and shows the credited 3 NEW', T.has(/NEW=3\b/), T.screen());
+  ok('NEW is now in A’s list', (__CACHE.get('reg:' + A).v || []).includes(NEW));
+}
+{
+  // the same, then a restart before A is opened again
+  const T = await opened();
+  T.refreshBalances(true, ['cw20:' + NEW]); await settle();
+  T.openWallet(B); await settle();
+  T.N.bank({ uluna: '100000000' }, 0); await settle();
+  T.N.cw(NEW, '0'); await settle();
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  await tick(5000);
+  const R = await wallet({ keepCache: true });                 // the app restarted
+  R.openWallet(A); await settle();
+  R.N.bank({ uluna: '100000000' }); await settle();
+  for (const c of [LTK, JUR]) while (R.N.pend('balance', c).length) { R.N.cw(c, '1000000'); await settle(); }
+  ok('after a restart, A still asks NEW', R.N.pend('balance', NEW).length === 1);
+  R.N.cw(NEW, '3000000'); await settle();
+  ok('and shows 3 NEW', R.has(/NEW=3\b/), R.screen());
+}
+
 group('what is not known is not changed');
 {
   const T = await opened();

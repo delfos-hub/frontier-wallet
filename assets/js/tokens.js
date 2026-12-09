@@ -827,6 +827,13 @@ async function loadBalances(addr, force){
     // node does not start refusing.
     const seeded = await mapLimit(firstRound, 10, c => tokenRow(c, addr, undefined, true));
     for (const r of seeded) if (r) found.push(r);
+    // tokens a transaction named that had no balance yet when first asked:
+    // asked again here until they do, or for a day (#91 review)
+    const follow = followOf(addr).filter(c => firstRound.indexOf(c) < 0);
+    if (follow.length) {
+      const got = await mapLimit(follow, 6, c => tokenRow(c, addr, undefined, false));
+      got.forEach((r, i) => { if (r && r.v > 0) { found.push(r); remember(addr, [follow[i]]); unfollow(addr, follow[i]); } });
+    }
     // the rows as the bank named them, so the ledger can draw them later
     for (const r of found) if (!r.contract && r.denom) setMeta(addr, 'native:' + r.denom, r);
     reusePools(found);
@@ -1166,6 +1173,24 @@ function nativeRow(denom, amount){
    then balance{} of each token on screen and each the transaction named,
    each under its own number. No pools and no sweep. A token the transaction
    paid out that the wallet never held gets its row and is remembered. */
+/* A token a transaction named (a reward claimed) whose balance read zero or
+   did not answer may only be a node answering from the block before. It is
+   kept for this wallet, in storage, and the full pass asks it again until it
+   shows a balance (then it joins the wallet's list) or a day has passed. The
+   5 s retry runs only while the wallet is open; this does not depend on it. */
+const FOLLOW_MS = 24 * 60 * 60 * 1000;
+function followOf(addr){
+  const now = Date.now(), all = cacheGetStale('follow:' + addr) || [];
+  return (Array.isArray(all) ? all : []).filter(x => x && x.until > now).map(x => x.c);
+}
+function follow(addr, c){
+  const now = Date.now(), all = (cacheGetStale('follow:' + addr) || []).filter(x => x && x.until > now && x.c !== c);
+  all.push({ c: c, until: now + FOLLOW_MS });
+  cacheSet('follow:' + addr, all);
+}
+function unfollow(addr, c){
+  cacheSet('follow:' + addr, (cacheGetStale('follow:' + addr) || []).filter(x => x && x.c !== c));
+}
 async function quickBalances(addr, keys){
   if (!addr || addr !== LAST_ADDR) return;
   const named = keys || [];
@@ -1192,13 +1217,16 @@ async function quickBalances(addr, keys){
   await mapLimit(cs, 8, async c => {
     const k = 'cw20:' + c, seq = ++ASK;
     const raw = await smart(c, { balance: { address: addr } }, 2).then(cwAmount).catch(() => null);
+    const isNamed = named.indexOf(k) >= 0;
+    // a named token not shown yet: asked again by later full passes
+    if (isNamed && !(raw !== null && Number(raw) > 0) && registry(addr).indexOf(c) < 0) follow(addr, c);
     if (raw === null) return;                       // no answer is not a zero
     const m = metaOf(addr, k);
     if (m && m.dec != null) { take(addr, k, raw, seq); return; }
     if (!(Number(raw) > 0)) { take(addr, k, '0', seq); return; }
     // a token this wallet never showed: its details, then its reading
     const r = await tokenRow(c, addr, raw).catch(() => null);
-    if (r && take(addr, k, raw, seq)) added.push(c);
+    if (r && take(addr, k, raw, seq)) { added.push(c); unfollow(addr, c); }
   });
   // kept for this wallet even when another one is open by now, so its next
   // full pass (and the next start) reads the new token (#91 review)
