@@ -47,21 +47,21 @@ function load(env){
     api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
     consent: async (title, lines, payload, run) => { consented.push(payload); return run('m', () => {}); },
     say: () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: async () => null, feeLine: () => ['Fee', '-'],
-    lockIdOf: () => null, clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
-    relayerUrl: () => '', terraPolicy: async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 }), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
+    lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
+    relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
     checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a), lockState: async () => 'open',
     pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: null, max_deal: null }), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
     usdtFor: (l, p) => BigInt(l) * BigInt(p) / 1000000000000n,
     localStorage, document: P.document, setInterval: () => 0, setTimeout: (f) => 0, CSS: { escape: x => x },
-    fetch: async () => ({ ok: false, status: 404 }), crypto: globalThis.crypto, TextEncoder, location: { search: '' }
+    fetch: env.fetch || (async () => ({ ok: false, status: 404 })), crypto: globalThis.crypto, TextEncoder, location: { search: '' }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS,
+    + `\nreturn { load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes,
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
-  return { M, P, S, store, consented };
+  return { M, P, S, store, consented, deps };
 }
 
 group('the Tron payout address follows the wallet');
@@ -120,6 +120,42 @@ group('a Terra lock sent from this device stays reachable');
   E.M.setTakes([{ lock_id: 'L3', status: 'pending', lunc: '1000000', usdt: '1000000', created: t0 }]);
   await E.M.followDeals(); await flush(); E.M.drawTakes();
   ok('open and not expired yet: still Report, no Refund', /tr-answer[^>]*>Report</.test(E.P.el('tr-takes').innerHTML) && !/tr-refund/.test(E.P.el('tr-takes').innerHTML));
+}
+
+group('#95 review 2: the seller and the payout address stay together through signing');
+{
+  const store = new Map([['fw:tron:addr:testnet:' + A, TA], ['fw:tron:addr:testnet:' + B, TB]]);
+  let release; const held = new Promise(r => { release = r; });
+  // the Terra policy read is held; B is opened meanwhile
+  const E2 = load({ store, terraPolicy: () => held });
+  E2.P.fire('frontier:wallet', { addr: A }); await flush();
+  await E2.M.loadPolicy();
+  E2.P.el('tr-sell').value = '1000'; E2.P.el('tr-get').value = '1';
+  const posting = E2.M.post().catch(() => {});
+  await flush();
+  E2.S.ADDR = B; E2.S.SAVED.addr = B;
+  E2.P.fire('frontier:wallet', { addr: B }); await flush();
+  release({ paused: false, tax_bps: '0', intent_ttl_sec: 600 });
+  await posting; await flush();
+  const offers = E2.consented.map(x => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(x => x && x.type === 'htlc-offer-tron');
+  ok('A starts publishing, B opens during the policy read: no offer reaches signing', offers.length === 0, JSON.stringify(offers));
+  ok('and no mixed offer (B as maker with A’s Tron address) ever does', !offers.some(o => o.maker === B && o.maker_tron === TA));
+}
+
+group('#95 review 2: a locally sent lock the Worker omits can still be looked up');
+{
+  const TX = 'CD'.repeat(32);
+  const E = load({ lockIdOf: r => r && r.txhash === TX ? '42' : null,
+    fetch: async url => url.endsWith(TX) ? { ok: true, status: 200, json: async () => ({ tx_response: { txhash: TX, code: 0 } }) } : { ok: false, status: 404 } });
+  E.M.remember('L9', { tx: TX, at: 1, lunc: '2000000', usdt: '2000000' });
+  E.M.setTakes([]);                       // the Worker's list is empty
+  E.M.drawTakes();
+  const h = E.P.el('tr-takes').innerHTML;
+  ok('an empty Worker list: the deal is still listed from the local record, with Check', /data-lock="L9"/.test(h) && /tr-answer[^>]*data-lock="L9">Check</.test(h) && !/No active deals/.test(h), h.slice(0, 200));
+  await E.M.onTakes({ target: { closest: sel => sel === '.tr-answer' ? { dataset: { lock: 'L9' }, disabled: false } : null } });
+  await flush();
+  ok('Check looks the lock id up from the tx', String(E.M.mineAll().L9.id) === '42', JSON.stringify(E.M.mineAll().L9));
+  ok('and no answer is offered for signing for a take the Worker does not list', E.consented.length === 0);
 }
 
 report();

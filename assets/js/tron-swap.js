@@ -316,6 +316,19 @@ function stepper(done){
   const names = ['Buyer locked USDT', 'You lock LUNC', 'Buyer claims', 'USDT to you'];
   return '<div class="gx-steps">' + names.map((n, k) => '<span class="' + (k < done ? 'ok' : k === done ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
 }
+// A Terra lock this device sent for a take the Worker no longer lists (after a
+// restart, with only the transaction hash saved): a row from the local record,
+// so the lock can still be looked up from its tx and refunded (#95 review).
+function localTakes(){
+  const fin = finals(), out = [];
+  for (const [id, m] of Object.entries(mineAll())) {
+    if (!m || !m.tx || m.id || fin[id] || TAKES.some(t => t.lock_id === id)) continue;
+    out.push({ lock_id: id, status: 'local', lunc: m.lunc || '0', usdt: m.usdt || '0', created: m.at || 0,
+               offer_id: m.offer_id, terms: { amount: m.usdt || '0' }, local: true });
+  }
+  return out;
+}
+const takeOf = id => TAKES.find(x => x.lock_id === id) || localTakes().find(x => x.lock_id === id);
 function drawTakes(){
   const fin = finals();
   const box = $('#tr-takes');
@@ -326,7 +339,7 @@ function drawTakes(){
   // (unanswered after a restart), so its lock can still be looked up and,
   // once expired, refunded (#95 review)
   const pending = TAKES.filter(t => !fin[t.lock_id] && !mineFor(t.lock_id).id &&
-    (mineFor(t.lock_id).tx || (t.status === 'pending' && windowLeftOf(t) > 0)));
+    (mineFor(t.lock_id).tx || (t.status === 'pending' && windowLeftOf(t) > 0))).concat(localTakes());
   const answering = TAKES.filter(t => !fin[t.lock_id] && t.status !== 'locked' && mineFor(t.lock_id).id);
   const deals = ownDeals().filter(o => !answering.some(t => t.lock_id === o.lock_id));
   const rows = [];
@@ -565,14 +578,21 @@ async function post(){
   // the form must be the open wallet's: never publish one wallet's offer with
   // another wallet's payout address
   if (ADDR_FOR !== addrOf()) { fillAddr(addrOf()); await checkAddr(); say('#tr-msg', 'Another wallet is open now: check the Tron address before publishing.', true); return; }
-  const f = readForm();
+  // the seller and the payout address are taken together, from the form of
+  // the wallet open now; if another wallet is opened before signing, nothing
+  // is offered for signing (#95 review)
+  const who = addrOf(), f = readForm();
+  const moved = () => addrOf() !== who || ADDR_FOR !== who;
+  const MOVED = 'Another wallet was opened, so this offer was not published. Check the form and publish again.';
   if (f.errs.length) { say('#tr-msg', f.errs[0], true); buzz('error'); return; }
   if (!TP) { say('#tr-msg', (TP_ERR || 'The Tron swap rules could not be loaded.') + ' Not publishing.', true); return; }
   if (!(await needTerms())) { say('#tr-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
+  if (moved()) { say('#tr-msg', MOVED, true); return; }
   try { const p = await terraPolicy(); if (p.paused) { say('#tr-msg', PAUSED_MSG, true); return; } } catch (e) {}
+  if (moved()) { say('#tr-msg', MOVED, true); return; }
   const expires = now() + f.hours * 3600 - 120;
   const payload = JSON.stringify({
-    type: 'htlc-offer-tron', v: 1, network: NET.name, maker: addrOf(), maker_tron: f.addr,
+    type: 'htlc-offer-tron', v: 1, network: NET.name, maker: who, maker_tron: f.addr,
     min_lunc: String(f.min), max_lunc: String(f.max), total_lunc: String(f.total),
     price: String(f.price), expires: expires, nonce: hex(16)
   });
@@ -589,7 +609,8 @@ async function post(){
   try {
     posted = await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
-      const signed = await signArbitrary(m, addrOf(), payload);
+      if (moved()) throw new Error(MOVED);
+      const signed = await signArbitrary(m, who, payload);
       // kept and read back before posting: no live offer this device cannot answer (audit D7)
       const oid = await sha256hex(new TextEncoder().encode(payload));
       keepSigned(oid, payload);
@@ -670,7 +691,7 @@ async function onTakes(e){
   if (r) return refund(r);
   const b = e.target.closest('.tr-answer');
   if (!b || b.disabled) return;
-  const t = TAKES.find(x => x.lock_id === b.dataset.lock);
+  const t = takeOf(b.dataset.lock);
   if (t) answerTake(t, b);
 }
 
@@ -696,7 +717,13 @@ async function answerTake(t, b){
         if (r.ok) res = (await r.json()).tx_response;
         else if (r.status === 404 || r.status === 400) notFound = true;
       } catch (e) {}
-      if (res && Number(res.code) === 0 && lockIdOfTx(res)) { remember(t.lock_id, { id: lockIdOfTx(res) }); if (b) b.disabled = false; return answerTake(t, b); }
+      if (res && Number(res.code) === 0 && lockIdOfTx(res)) {
+        remember(t.lock_id, { id: lockIdOfTx(res) });
+        // a take the Worker no longer lists: no answer to send, the lock is
+        // followed on chain from here and refunded once it expires
+        if (t.local) { say('#tr-status', 'Found your LUNC lock #' + lockIdOfTx(res) + ' for this deal. It is followed on chain; if the buyer never claims it, Refund appears here once it expires.'); load(); drawTakes(); return; }
+        if (b) b.disabled = false; return answerTake(t, b);
+      }
       if (res && Number(res.code) !== 0) remember(t.lock_id, { tx: null });
       else if (notFound && now() - (had.at || 0) > 600) remember(t.lock_id, { tx: null });
       else { say('#tr-status', 'Your lock for this take is still on its way (tx ' + had.tx.slice(0, 10) + '…). Try again in a minute.', true); return; }
