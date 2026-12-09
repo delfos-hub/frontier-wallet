@@ -38,7 +38,7 @@ const KIND_OF_CODE = {
   '10907': 'pool',                           // Garuda pools
   '10920': 'stake',                          // Garuda token staking
   '10715': 'dynamic',                        // Terraport dynamic staking
-  '11230': 'juris',                          // Juris staking
+  '11230': 'juris', '11764': 'juris',        // Juris staking, and its staking_v2 (Dec 2026)
   '11408': 'orders'                          // Garuda order book
 };
 const PLATFORM = { farm: 'Garuda', pool: 'Garuda', stake: 'Garuda', grdx: 'Garuda', orders: 'Garuda',
@@ -88,6 +88,29 @@ function kept(k){ try { return JSON.parse(localStorage.getItem('fw:earn:' + k) |
    staking went missing from the list: one 429 during the background sweep
    and the reader saw "no locks". */
 class Silent extends Error {}
+
+/* Juris staking_v2 (code 11764): this address's positions come from
+   positions_by_owner { owner, limit, start_after }, a page at a time. The
+   result is used only when it holds exactly as many positions as user_info
+   counts (open_positions); otherwise, or when a page does not answer, the
+   read throws, so the last complete result stays on screen and the position
+   is asked again (#94 review). */
+const JURIS_PAGE = 30;
+async function jurisPositions(c, addr, want){
+  if (!want) return [];
+  const out = [], seen = new Set();
+  for (let n = 0, after = null; n < 20; n++) {
+    const page = await q(c, { positions_by_owner: after ? { owner: addr, start_after: after, limit: JURIS_PAGE } : { owner: addr, limit: JURIS_PAGE } });
+    if (page === null) throw new Silent('positions refused');
+    const list = Array.isArray(page) ? page : [];
+    let fresh = 0;
+    list.forEach(p => { if (p && p.owner === addr && !seen.has(String(p.id))) { seen.add(String(p.id)); out.push(p); fresh++; } });
+    if (out.length >= want || list.length < JURIS_PAGE || !fresh) break;
+    after = String(list[list.length - 1].id);
+  }
+  if (out.length !== want) throw new Silent('Juris: ' + out.length + ' of ' + want + ' positions read');
+  return out;
+}
 async function q(c, msg){
   const a = await ask(c, msg);
   if (a.ok) return a.data;
@@ -380,9 +403,13 @@ const READ = {
   },
   async juris(c, addr){
     const u = await q(c, { user_info: { address: addr } });
-    const j = P.jurisStake(u);
+    const v2 = !!u && !Array.isArray(u.tiered);
+    const j = P.jurisStake(u, v2 ? await jurisPositions(c, addr, Number(u.open_positions) || 0) : null);
     await meta(JURIS);
-    if (!j.locks.length && j.bonded === '0') return null;
+    // v2 pays rewards in several coins: user_rewards { address } -> [{ denom, amount }]
+    const rewards = v2 ? P.jurisRewards(await q(c, { user_rewards: { address: addr } })) : [];
+    await Promise.all(rewards.map(r => meta(r.key)));
+    if (!j.locks.length && j.bonded === '0' && !rewards.length) return null;
     const holds = [], notes = [], stats = [];
     let total = 0;
     j.locks.forEach(l => { total += Number(l.raw); });
@@ -391,8 +418,8 @@ const READ = {
     j.locks.forEach(l => notes.push(cap(l.tier) + ' lock \u00b7 ' + fmtRaw(JURIS, l.raw) + ' until ' + day(l.release)));
     j.locks.forEach(l => stats.push({ label: cap(l.tier) + ' lock #' + l.id + ', until ' + day(l.release), key: JURIS, raw: l.raw }));
     if (j.power !== '0') stats.push({ label: 'Voting power', text: fmt(Number(j.power)) });
-    return { kind: 'lock', label: 'Tier staking', holds: holds, rewards: [], notes: notes, stats: stats,
-             data: { released: j.released } };
+    return { kind: 'lock', label: 'Tier staking', holds: holds, rewards: rewards, notes: notes, stats: stats,
+             data: { released: j.released, v2: v2 } };
   },
   async orders(c, addr){
     const d = await q(c, { user_orders: { address: addr } });
@@ -753,7 +780,11 @@ function actionsOf(p){
         steps: f => [{ contract: c, msg: { unstake: { asset: assetObj(x.key), amount: part(x.raw, f) } } }] });
     });
   }
-  if (p.src === 'juris') {
+  // v1 only, and only once a read has confirmed v1 (v2: false): v2 has no
+  // withdraw_rewards and its claim message is not verified yet, and a
+  // position saved by an earlier version carries no v2 field at all, so it
+  // shows no Claim until it is read again (#94 review)
+  if (p.src === 'juris' && d.v2 === false) {
     out.push({ id: 'claim', label: 'Claim rewards', steps: () => [{ contract: c, msg: { withdraw_rewards: {} } }] });
     if (Number(d.released) > 0) out.push({ id: 'released', label: 'Withdraw released',
       steps: () => [{ contract: c, msg: { withdraw_released: {} } }] });

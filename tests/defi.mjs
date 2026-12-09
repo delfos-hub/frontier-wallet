@@ -98,6 +98,78 @@ group('Juris staking');
   ok('tier', j.locks[0].tier === 'gold');
 }
 
+group('Juris staking_v2 (Dec 2026): user_info has counts only, the locks come from positions');
+{
+  // user_info as the migrated contract answered it on 9 Dec 2026
+  const u = { bonded: '0', units: ['0', '0', '0', '0', '80500537402422'], open_positions: 2, voting_power: '96600644' };
+  const mine = [{ id: '158', owner: 'me', amount: '21854512466771', tier: 'gold', release: 1824087289 },
+                { id: '1646', owner: 'me', amount: '58646024935651', tier: 'gold', release: 1852999388 }];
+  const j = P.jurisStake(u, mine);
+  ok('the two locks, from the positions list', j.locks.length === 2 && j.locks[0].raw === '21854512466771' && j.locks[1].release === 1852999388);
+  ok('voting power still read', j.power === '96600644');
+  ok('without positions: nothing invented', P.jurisStake(u).locks.length === 0);
+
+  // positions_by_owner, read page by page (defi.js)
+  const defi = fs.readFileSync(path.join(SRC, 'defi.js'), 'utf8');
+  const body = defi.slice(defi.indexOf('const JURIS_PAGE ='), defi.indexOf('\n}\n', defi.indexOf('async function jurisPositions(')) + 3);
+  class Silent extends Error {}
+  const mk = (all, failAt) => {
+    const asked = [];
+    const q = async (c, msg) => { const m = msg.positions_by_owner; asked.push(m.start_after || '-');
+      if (failAt !== undefined && asked.length === failAt) throw new Silent('busy');
+      const mine = all.filter(p => p.owner === m.owner);
+      const from = m.start_after ? mine.findIndex(p => p.id === m.start_after) + 1 : 0;
+      return mine.slice(from, from + m.limit); };
+    return { asked, walk: new Function('q', 'Silent', body + '\nreturn jurisPositions;')(q, Silent) };
+  };
+  const two = [{ id: '1', owner: 'me', amount: '7', tier: 'gold', release: 1 }, { id: '6001', owner: 'me', amount: '7', tier: 'gold', release: 1 },
+               { id: '2', owner: 'other', amount: '5', tier: 'gold', release: 1 }];
+  {
+    const W = mk(two);
+    const got = await W.walk('c', 'me', 2);
+    const j = P.jurisStake({ bonded: '0', open_positions: 2, voting_power: '0' }, got);
+    ok('positions far apart (ids 1 and 6001): both read, 14 units', j.locks.length === 2 && j.locks.reduce((a, l) => a + Number(l.raw), 0) === 14 && W.asked.length === 1);
+  }
+  {
+    const many = Array.from({ length: 45 }, (_, i) => ({ id: String(100 + i), owner: 'me', amount: '1', tier: 'gold', release: 1 }));
+    const W = mk(many);
+    const got = await W.walk('c', 'me', 45);
+    ok('more than a page: read page by page, start_after the last id', got.length === 45 && W.asked.join() === '-,129', W.asked.join());
+  }
+  {
+    let threw = null;
+    try { await mk(two).walk('c', 'me', 3); } catch (e) { threw = e; }
+    ok('fewer positions than open_positions: not used (throws, the last complete result stays)', threw instanceof Silent);
+  }
+  {
+    const many = Array.from({ length: 45 }, (_, i) => ({ id: String(100 + i), owner: 'me', amount: '1', tier: 'gold', release: 1 }));
+    let threw = null;
+    try { await mk(many, 2).walk('c', 'me', 45); } catch (e) { threw = e; }
+    ok('a page that fails: throws, the last complete result stays', threw instanceof Silent);
+  }
+  ok('a read that throws Silent keeps what was known (readJob returns FAILED)', /if \(!\(e instanceof Silent\)\)[\s\S]{0,200}return FAILED;/.test(defi));
+  ok('none open: nothing asked', (await mk(two).walk('c', 'me', 0)).length === 0);
+
+  // rewards and the actions
+  const rw = P.jurisRewards([{ denom: { native_token: { denom: 'uluna' } }, amount: '621186571' },
+    { denom: { native_token: { denom: 'ibc/0BB9' } }, amount: '6993' }, { denom: { native_token: { denom: 'uusd' } }, amount: '1149879' },
+    { denom: { native_token: { denom: 'ibc/F521' } }, amount: '0' }]);
+  ok('v2 rewards from user_rewards: three coins, the zero dropped', rw.length === 3 && rw[0].key === 'native:uluna' && rw[0].raw === '621186571' && rw[2].key === 'native:uusd');
+  ok('the reader marks every read: v2 true or false', /data: \{ released: j\.released, v2: v2 \}/.test(defi) && /const v2 = !!u && !Array\.isArray\(u\.tiered\);/.test(defi));
+  // the actions, as the position page builds them
+  const actionsOf = new Function('fmt', 'human', 'META', 'part', 'scaleRaw', 'amt', 'assetObj',
+    defi.slice(defi.indexOf('function actionsOf(p){'), defi.indexOf('\n}\n', defi.indexOf('function actionsOf(p){')) + 3) + '\nreturn actionsOf;')(
+    String, () => 0, {}, x => x, x => x, () => 0, x => x);
+  const juris = data => ({ src: 'juris', contract: 'terra1rta0', holds: [], rewards: [{ key: 'native:uluna', raw: '621186571' }], data });
+  const claims = p => actionsOf(p).filter(a => a.id === 'claim').map(a => JSON.stringify(a.steps()[0].msg));
+  ok('a Juris position saved by an earlier version (no v2 field): no Claim', claims(juris({ released: '0' })).length === 0);
+  ok('the refresh fails, the saved record stays: still no Claim', claims(juris({ released: '0' })).length === 0);
+  ok('a read that confirms v1: Claim with withdraw_rewards is back', claims(juris({ released: '0', v2: false })).join() === '{"withdraw_rewards":{}}');
+  ok('a v2 read: no Claim', claims(juris({ released: '0', v2: true })).length === 0);
+  ok('Withdraw released also only for a confirmed v1', actionsOf(juris({ released: '5' })).every(a => a.id !== 'released') && actionsOf(juris({ released: '5', v2: false })).some(a => a.id === 'released'));
+  ok('and Claim all only takes positions that have a claim action', /const a = actionsOf\(p\)\.filter\(a => a\.id === 'claim'\)\[0\];\s*return a \?/.test(defi));
+}
+
 group('GRDX staking');
 {
   const g = P.grdxStake({ token_address: 'terra16hzl' }, null);
