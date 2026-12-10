@@ -2482,3 +2482,17 @@ $('#gx-pin').addEventListener('input', async function(){
     p.reject(e);
   }
 });
+
+/* ---------------- for the Tron side (tron-swap.js) ----------------
+   USDT on Tron for LUNC runs on the same Terra HTLC, the same consent sheet
+   and the same Terms of Use. Its seller answers a take exactly as here: one
+   PIN, a Terra lock, a signed answer. These are lent to it as they are; the
+   TON flow above does not change. */
+// the pinned TON rules, loaded if need be: the Terra side's numbers and the burn tax
+async function terraPolicy(){
+  if (!POLICY) setPolicy((await api('/offers')).policy);
+  if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
+  return POLICY;
+}
+export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
+  relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS };

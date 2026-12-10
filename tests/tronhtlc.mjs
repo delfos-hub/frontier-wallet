@@ -1,0 +1,120 @@
+/* The Tron side of the USDT <-> LUNC swap, as shipped (assets/js/tron-htlc.js).
+
+   The lock id is what ties a take to a funded Tron lock: the contract stores
+   only state[keccak256(abi.encode(terms))]. A wrong keccak or a wrong word
+   order here would have the seller read the state of some other id - always
+   "none" - or, worse, match a lock with other terms. The vectors come from
+   the offers Worker's tron.mjs (@noble/hashes), which matched HtlcTron on
+   Nile in the e2e runs. Then the seller's check, against the offer this device
+   signed: every way a take can try to pay someone else, or too little. */
+import path from 'path';
+import { pathToFileURL } from 'url';
+import { ok, group, report } from './harness.mjs';
+
+const SRC = path.resolve(process.argv[2] || 'assets/js');
+const H = await import(pathToFileURL(path.join(SRC, 'tron-htlc.js')).href);
+const hex = u => Array.from(u, b => b.toString(16).padStart(2, '0')).join('');
+
+group('keccak256 and Tron addresses');
+ok('keccak256 of nothing', hex(H.keccak256(new Uint8Array(0))) === 'c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470');
+ok('keccak256 across a block boundary (200 bytes)',
+  hex(H.keccak256(new Uint8Array(200).map((_, i) => i))) === 'bfb0aa97863e797943cf7c33bb7e880bb4543f3d2703c0923c6901c2af57b890');
+ok('a Tron address to its 20 bytes', (await H.tronHex('TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWD')) === 'e42b420434518b231d24f9d6314f1a6b34e432ab');
+ok('and back', (await H.tronB58('e42b420434518b231d24f9d6314f1a6b34e432ab')) === 'TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWD');
+ok('a typo fails the checksum', (await H.tronHex('TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWE')) === null);
+ok('a TON or Terra address is not a Tron one', !(await H.isTron('terra1jhtmkmakjvvtwur05klc7fd72e5n39m4x75c2l')) && !(await H.isTron('UQ' + 'A'.repeat(46))));
+
+const NOW = 1_800_000_000;
+const ME = 'terra1jhtmkmakjvvtwur05klc7fd72e5n39m4x75c2l', BUYER = 'terra1x6ssv5nvukgzuqd3ztmt3sy8uqmyl4qk8nwc3n';
+const MY_TRON = 'TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWD', BUYER_TRON = 'TLJpMBDgaXN7XufujoNFEwB4kjfKQgoM4N';
+const FEE_TO = 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp', RELAYER = 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp';
+const VEC = { hash: 'ab'.repeat(32), amount: '6000', fee: '1000000', network_fee: '13960000', timeout: 1800000000,
+  taker_ref: 'cd'.repeat(32), recipient: MY_TRON, refund_to: BUYER_TRON, fee_to: FEE_TO, relayer: RELAYER };
+ok('the lock id is the Worker’s and HtlcTron’s', (await H.lockIdOf(VEC)) === 'f8e4f2127e39875b9d8b96151dbdee8742c065a67d7a7afbaa512bfc5b19ff84');
+ok('one field changed, another id', (await H.lockIdOf({ ...VEC, amount: '6001' })) !== 'f8e4f2127e39875b9d8b96151dbdee8742c065a67d7a7afbaa512bfc5b19ff84');
+
+group('the pinned Tron rules');
+const PIN = { htlc: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1', usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', fee_to: FEE_TO, relayer: RELAYER, fee_bps: 30, min_fee: '1000000' };
+const TERRA = { htlc: 'terra1htlc', policy: { t_terra_sec: 1200, terra_gap_sec: 900, min_terra_left_sec: 900, report_slack_sec: 300, answer_window_sec: 900 } };
+const W = { chain: 'tron', network: 'testnet', tron_htlc: PIN.htlc, usdt: PIN.usdt, fee_to: FEE_TO, relayer: RELAYER, fee_bps: 30, min_fee: '1000000',
+  min_deal: null, max_deal: null, min_tron_left_sec: 3300, terra_htlc: 'terra1htlc', t_terra_sec: 1200, terra_gap_sec: 900,
+  min_terra_left_sec: 900, report_slack_sec: 300, answer_window_sec: 900 };
+const P = H.pinTronPolicy(PIN, TERRA, W);
+ok('the Worker’s rules as pinned are taken', P.fee_to === FEE_TO && P.t_terra_sec === 1200);
+for (const [k, v, why] of [['fee_to', BUYER_TRON, 'another treasury'], ['relayer', BUYER_TRON, 'another relayer'], ['tron_htlc', BUYER_TRON, 'another contract'],
+  ['min_fee', '1', 'a smaller fee'], ['terra_gap_sec', 60, 'a shorter gap'], ['terra_htlc', 'terra1other', 'another Terra contract']]) {
+  let err = '';
+  try { H.pinTronPolicy(PIN, TERRA, { ...W, [k]: v }); } catch (e) { err = e.message; }
+  ok('a Worker naming ' + why + ' is refused', !!err, err);
+}
+
+group('the seller checks a Tron take against the offer it signed');
+const OFFER = { type: 'htlc-offer-tron', v: 1, network: 'testnet', maker: ME, maker_tron: MY_TRON,
+  min_lunc: '100000000', max_lunc: '1000000000', total_lunc: '1000000000', price: '40000000', expires: NOW + 3600 };
+const LUNC = '500000000';
+async function take(over = {}, termsOver = {}){
+  const terms = { hash: 'ab'.repeat(32), amount: String(H.usdtFor(LUNC, OFFER.price)), fee: '1000000', network_fee: '13960000',
+    timeout: NOW + 30 * 3600, taker_ref: await H.takeRefOf(BUYER, 'o1', LUNC), recipient: MY_TRON, refund_to: BUYER_TRON,
+    fee_to: FEE_TO, relayer: RELAYER, ...termsOver };
+  return { offer_id: 'o1', lock_id: await H.lockIdOf(terms), hash: 'ab'.repeat(32), taker_terra: BUYER, lunc: LUNC,
+    created: NOW - 60, terms, ...over };
+}
+let STATE = 'open', CLOCK = '';
+const check = (t, env = {}) => H.checkTronTake(Object.assign({ policy: P, offer: OFFER, me: ME, mine: {}, now: () => NOW,
+  state: async () => STATE, clockProblem: async () => CLOCK }, env), t);
+
+let r = await check(await take());
+ok('a take that matches the signed offer and an open lock passes', r.problems.length === 0, r.problems.join('; '));
+ok('the Terra lock ends T_terra from now, inside the gap', r.timeout === NOW + 1200);
+r = await check(await take({}, { recipient: BUYER_TRON }));
+ok('a lock paying another Tron address is refused', r.problems.some(p => /does not pay your Tron address/.test(p)));
+r = await check(await take({}, { amount: '1' }));
+ok('a lock with too little USDT is refused', r.problems.some(p => /too little USDT/.test(p)));
+r = await check(await take({}, { taker_ref: 'ee'.repeat(32) }));
+ok('a lock committed to another take is refused', r.problems.some(p => /another take/.test(p)));
+r = await check(await take({}, { fee_to: BUYER_TRON }));
+ok('a lock paying its fee elsewhere is refused', r.problems.some(p => /treasury/.test(p)));
+r = await check(await take({}, { relayer: BUYER_TRON }));
+ok('a lock naming another relayer is refused', r.problems.some(p => /another relayer/.test(p)));
+let t = await take(); t.lock_id = 'ff'.repeat(32);
+r = await check(t);
+ok('terms that are not the lock’s own are refused (a Worker swapping them)', r.problems.some(p => /not the ones of this Tron lock/.test(p)));
+t = await take(); t.hash = 'ee'.repeat(32);
+r = await check(t);
+ok('a take whose hash is not its lock’s is refused', r.problems.some(p => /another hash/.test(p)));
+STATE = 'none'; r = await check(await take()); STATE = 'open';
+ok('no lock on Tron yet: refused', r.problems.some(p => /not on Tron/.test(p)));
+STATE = 'refunded'; r = await check(await take()); STATE = 'open';
+ok('a refunded lock: refused', r.problems.some(p => /refunded/.test(p)));
+r = await check(await take(), { state: async () => { throw new Error('Tron could not be read (503)'); } });
+ok('Tron unreadable: not answered', r.problems.some(p => /could not be read/.test(p)));
+r = await check(await take(), { offer: null });
+ok('an offer not signed on this device: not answered', r.problems.some(p => /not signed on this device/.test(p)));
+r = await check(await take(), { offer: { ...OFFER, type: 'htlc-offer' } });
+ok('a TON offer of the same id: not answered', r.problems.some(p => /not signed on this device/.test(p)));
+r = await check(await take({ lunc: '50000000' }));
+ok('below the smallest part: refused', r.problems.some(p => /outside the amounts/.test(p)));
+r = await check(await take(), { offer: { ...OFFER, expires: NOW - 10 } });
+ok('an ended offer: refused', r.problems.some(p => /has ended/.test(p)));
+r = await check(await take({ held_since: NOW - 300, created: NOW - 60 }), { offer: { ...OFFER, expires: NOW - 10 } });
+ok('an intent registered while the offer was live: answered', r.problems.length === 0, r.problems.join('; '));
+r = await check(await take({ held_since: NOW - 86400, created: NOW - 60 }), { offer: { ...OFFER, expires: NOW - 10 } });
+ok('a held_since from long before the take is not believed', r.problems.some(p => /has ended/.test(p)));
+r = await check(await take(), { mine: { other: { id: 7, offer_id: 'o1', lunc: '600000000' } } });
+ok('past the offer’s total with this device’s own locks: refused', r.problems.some(p => /more than your offer/.test(p)));
+r = await check(await take({}, { timeout: NOW + 1200 }));
+ok('a Tron lock ending too soon: refused', r.problems.some(p => /too soon/.test(p)));
+CLOCK = 'this device’s clock is 5 min off'; r = await check(await take()); CLOCK = '';
+ok('a device clock off the chain: refused', r.problems.some(p => /clock/.test(p)));
+
+group('reading a lock’s state');
+const NET = { api: 'https://nile.test', htlc: PIN.htlc };
+const fake = out => async (url, init) => { fake.last = { url, body: JSON.parse(init.body) }; return new Response(JSON.stringify(out), { status: 200 }); };
+ok('state 1 reads open', (await H.lockState(NET, 'ab'.repeat(32), fake({ result: { result: true }, constant_result: ['0'.repeat(63) + '1'] }))) === 'open');
+ok('it asks state(bytes32) of the pinned contract', fake.last.body.function_selector === 'state(bytes32)' && fake.last.body.contract_address === PIN.htlc && fake.last.url === 'https://nile.test/wallet/triggerconstantcontract');
+ok('state 2 reads claimed', (await H.lockState(NET, 'ab'.repeat(32), fake({ constant_result: ['0'.repeat(63) + '2'] }))) === 'claimed');
+let err = '';
+try { await H.lockState(NET, 'ab'.repeat(32), fake({ result: { result: false }, constant_result: [''] })); } catch (e) { err = e.message; }
+ok('a failed call is an error, not "none"', /no answer/.test(err));
+
+report();

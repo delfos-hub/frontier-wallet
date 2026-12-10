@@ -2287,7 +2287,7 @@ html.dk .tabs .dk-foot b{display:block;color:#9DF1FF;font-weight:600;letter-spac
 /* screens: centred in what the rail leaves */
 html.dk #st-home{max-width:min(1400px,calc(100vw - var(--rail) - 80px))!important;margin:0 auto!important;
   padding-left:0!important;padding-right:0!important}
-html.dk :is(#st-gov,#st-stake,#st-activity,#st-settings,#st-earn,#st-epos,#st-token,#st-gram){
+html.dk :is(#st-gov,#st-stake,#st-activity,#st-settings,#st-earn,#st-epos,#st-token,#st-gram,#st-tron){
   max-width:min(1000px,calc(100vw - var(--rail) - 80px))!important;margin:0 auto!important}
 html.dk :is(#st-swap,#st-send,#st-receive){max-width:620px!important;margin:0 auto!important}
 /* welcome, setup, recovery phrase, PIN, lock: the phone's own width, centred */
@@ -3614,3 +3614,27 @@ html.dk .to-top{right:34px;bottom:30px}
 @keyframes to-top-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.to-top{animation:none}.bar .bar-title{transition:none}}
 .gov-v.none.unknown{color:#FFB547;border-color:rgba(255,181,71,.35)}
+
+/* USDT <-> LUNC on Tron (tron-swap.js): the live card where the network has
+   a Tron entry, the preview elsewhere; the page reuses the GRAM screen's parts */
+.xt-live,.xt-preview{display:flex;flex-direction:column;gap:14px}
+.xt-live[hidden],.xt-preview[hidden]{display:none}
+.xt-live .xg-buy[disabled]{opacity:.55;cursor:default;transform:none;box-shadow:none}
+.tr-next{border-style:dashed}
+.tr-next .gx-l span{white-space:normal}
+.tr-addr-bad{color:#FF8A8A}
+/* the card's own line: an offer live (calm, green), a buyer waiting (gold, pulsing) */
+.xt-mine{padding:12px 14px;border-radius:14px;background:rgba(52,211,153,.08);border:1px solid rgba(52,211,153,.35)}
+.xt-mine .xg-deal-t span{color:#9FE8C8}
+.xt-mine .xg-open{background:#34D399}
+.xt-dot{flex:none;width:10px;height:10px;border-radius:50%;background:#34D399;box-shadow:0 0 0 0 rgba(52,211,153,.6);animation:xt-pulse 2s ease-out infinite}
+.xt-mine.hot{background:rgba(232,200,64,.10);border-color:rgba(232,200,64,.5)}
+.xt-mine.hot .xg-deal-t span{color:#E8C840}
+.xt-mine.hot .xg-open{background:#E8C840}
+.xt-mine.hot .xt-dot{background:#E8C840;animation-duration:1s}
+@keyframes xt-pulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}70%{box-shadow:0 0 0 10px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
+.gx-item.tr-own{border-color:rgba(52,211,153,.45)}
+.gx-tag.tr-yours{background:rgba(52,211,153,.15);color:#9FE8C8}
+@media (prefers-reduced-motion:reduce){.xt-dot{animation:none}}
+.tr-offer.flash{animation:gxFlash 1.8s ease-out 1}
+@media (prefers-reduced-motion:reduce){.tr-offer.flash{animation:none}}
