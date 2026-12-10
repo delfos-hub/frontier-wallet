@@ -126,7 +126,7 @@ function wire(){
   if (live) live.addEventListener('click', e => {
     const b = e.target.closest('[data-ttab]');
     if (e.target.closest('#xc-tron-deal')) { openTron('sell'); return; }
-    if (b || e.target.closest('#xc-tron-open')) openTron(b ? b.dataset.ttab : (WAITING_N ? 'sell' : ''));
+    if (b || e.target.closest('#xc-tron-open')) openTron(b ? b.dataset.ttab : (waitingNow() ? 'sell' : ''));
   });
   $('#tr-refresh').addEventListener('click', load);
   $('#tr-sell').addEventListener('input', follow);
@@ -158,12 +158,36 @@ function wire(){
    2 minutes and only while home is shown. Buyers waiting for this wallet's
    answer light the card up and open the Sell tab. */
 const HOME_KEY = 'fw:tron:home:' + NET.name;
-const keyFor = a => HOME_KEY + ':' + a;
-let HOME_AT = 0, WAITING_N = 0;
-// the last /tron/offers read for Home (live offers, any wallet's), classified
-// for the wallet open now: on a wallet change the same book is painted again
-// at once, and a failed read leaves that in place (#100 review)
-let BOOK_HOME = null;
+let HOME_AT = 0;
+// The last /tron/offers read, by Home or by the Sell screen, and a compact copy
+// per network in localStorage for the next visit. It is classified for the
+// wallet open now each time it is painted (its own offers to its line, the
+// others to the market figures), so a wallet change repaints it at once and a
+// failed read leaves it in place. An offer past its expiry is dropped whenever
+// the book is painted, a kept copy included (an older copy without expiries
+// counts for nothing), and a read answered after a newer one was taken is
+// dropped (#100 review).
+let BOOK_HOME = null, BOOK_ASKED = 0, BOOK_TAKEN = 0;
+const askBook = () => ++BOOK_ASKED;
+const compact = (offers, at) => ({ at: Number(at) || 0,
+  offers: (Array.isArray(offers) ? offers : []).filter(o => o && typeof o === 'object' && o.live !== false).slice(0, 200)
+    .map(o => ({ maker: String(o.maker || ''), price: String(o.price || '0'), min_lunc: String(o.min_lunc || '0'), max_lunc: String(o.max_lunc || '0'),
+      remaining_lunc: String(o.remaining_lunc || '0'), expires: Number(o.expires) || 0 })) });
+function takeBook(seq, book){
+  if (seq < BOOK_TAKEN || !book) return false;
+  BOOK_TAKEN = seq;
+  BOOK_HOME = compact(book.offers, now());
+  try { localStorage.setItem(HOME_KEY, JSON.stringify(BOOK_HOME)); } catch (e) {}
+  paintBook();
+  return true;
+}
+function keptBook(){
+  try {
+    const k = JSON.parse(localStorage.getItem(HOME_KEY) || 'null');
+    if (!k || typeof k !== 'object' || !(now() - Number(k.at) < 86400)) return null;
+    return compact(k.offers, k.at);
+  } catch (e) { return null; }
+}
 function paintMarket(m){
   $('#xc-tron-live-n').textContent = m ? String(m.n) : '—';
   $('#xc-tron-price').textContent = m && m.best ? luncPerUsdt(m.best) + ' / USDT' : '—';
@@ -172,31 +196,25 @@ function paintMarket(m){
 function paintBook(){
   const me = addrOf();
   let m = null;
-  if (BOOK_HOME) {
-    // this wallet's own offers get their line (homeMine); the market figures are
-    // the other sellers' offers, the ones this wallet can buy (as on the GRAM card)
-    MINE_LIVE = BOOK_HOME.filter(o => o.maker === me);
-    const list = BOOK_HOME.filter(o => o.maker !== me);
-    m = { n: list.length, best: null, min: null, max: null };
-    for (const o of list) {
-      if (m.best === null || BigInt(o.price) < BigInt(m.best)) m.best = o.price;
-      const lo = usdtFor(o.min_lunc, o.price), hi = usdtFor(o.max_lunc, o.price);
-      if (m.min === null || lo < BigInt(m.min)) m.min = String(lo);
-      if (m.max === null || hi > BigInt(m.max)) m.max = String(hi);
-    }
-    if (me) try { localStorage.setItem(keyFor(me), JSON.stringify(Object.assign({ mine: MINE_LIVE.map(o => ({ price: o.price, remaining_lunc: o.remaining_lunc })) }, m))); } catch (e) {}
-  } else {
-    // nothing read yet in this visit: what was kept for this wallet, else nothing
-    MINE_LIVE = [];
-    try {
-      const k = me ? JSON.parse(localStorage.getItem(keyFor(me)) || 'null') : null;
-      if (k && typeof k === 'object') {
-        m = { n: Math.max(0, Math.floor(Number(k.n) || 0)), best: k.best ? String(k.best) : null, min: k.min ? String(k.min) : null, max: k.max ? String(k.max) : null };
-        MINE_LIVE = Array.isArray(k.mine) ? k.mine.slice(0, 20).map(o => ({ maker: me, price: String(o.price), remaining_lunc: String(o.remaining_lunc) })) : [];
+  MINE_LIVE = [];
+  try {
+    const book = BOOK_HOME || keptBook();
+    if (book) {
+      const t = now(), all = book.offers.filter(o => Number(o.expires) > t);
+      // this wallet's own offers get their line (homeMine); the market figures are
+      // the other sellers' offers, the ones this wallet can buy (as on the GRAM card)
+      MINE_LIVE = all.filter(o => o.maker === me);
+      const list = all.filter(o => o.maker !== me);
+      m = { n: list.length, best: null, min: null, max: null };
+      for (const o of list) {
+        if (m.best === null || BigInt(o.price) < BigInt(m.best)) m.best = o.price;
+        const lo = usdtFor(o.min_lunc, o.price), hi = usdtFor(o.max_lunc, o.price);
+        if (m.min === null || lo < BigInt(m.min)) m.min = String(lo);
+        if (m.max === null || hi > BigInt(m.max)) m.max = String(hi);
       }
-    } catch (e) { m = null; }
-  }
-  homeMine();
+    }
+  } catch (e) { m = null; MINE_LIVE = []; }
+  paintWaiting();
   paintMarket(m);
 }
 async function homeMarket(force){
@@ -204,13 +222,22 @@ async function homeMarket(force){
   if (!force && now() - HOME_AT < 120) return;
   HOME_AT = now();
   if (!BOOK_HOME) paintBook();
+  const seq = askBook();
   let book;
   try { book = await api('/tron/offers'); } catch (e) { HOME_AT = 0; return; }
-  BOOK_HOME = (book.offers || []).filter(o => o.live);
-  paintBook();
+  takeBook(seq, book);
 }
-function setWaiting(n){
-  WAITING_N = n;
+// Buyers waiting for an answer, per wallet: the count read for one wallet is
+// never shown for another (#100 review). Each wallet's last count comes back
+// with it until its next read.
+const WAITING = new Map();
+const waitingNow = () => WAITING.get(addrOf()) || 0;
+function setWaiting(n, who){
+  WAITING.set(who, n);
+  paintWaiting();
+}
+function paintWaiting(){
+  const n = waitingNow();
   const el = $('#xc-tron-n');
   if (el) { el.textContent = n > 9 ? '9+' : String(n); el.hidden = !n; }
   homeMine();
@@ -223,6 +250,7 @@ function homeMine(){
   const box = $('#xc-tron-deal');
   if (!box) return;
   let d = null;
+  const WAITING_N = waitingNow();
   if (WAITING_N) d = { t: WAITING_N > 1 ? WAITING_N + ' buyers are waiting for your answer' : 'A buyer is waiting for your answer',
     s: 'They locked USDT on Tron · lock their LUNC within the answer window', go: 'Answer', hot: true };
   if (!d) {
@@ -259,8 +287,9 @@ async function load(){
   say('#tr-status', 'Loading');
   loadMarket();
   try {
+    const bookAsk = askBook();
     const [book, takes, bal] = await Promise.all([
-      api('/tron/offers'),
+      api('/tron/offers').then(b => { takeBook(bookAsk, b); return b; }),
       me ? api('/tron/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} }),
       me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2) : Promise.resolve({})
     ]);
@@ -273,9 +302,8 @@ async function load(){
     MY_OFFERS = offers.filter(o => o.maker === me);
     MY_LIVE = MY_OFFERS.reduce((s, o) => s + BigInt(o.remaining_lunc), 0n);
     BOOK = offers;
-    MINE_LIVE = MY_OFFERS.filter(o => o.live);
-    homeMine();
-    HOME_AT = 0; homeMarket(true);
+    // Home follows this read at once (a publish or a cancel shows there now)
+    HOME_AT = now();
     TAKES = (takes && takes.takes) || []; TAKES_FOR = me;
     STATS = (takes && takes.stats) || {};
     drawOffers();
@@ -887,7 +915,7 @@ async function watchTakes(){
     if (addrOf() !== me || !d || !Array.isArray(d.takes)) return;
     TAKES = d.takes; TAKES_FOR = me; STATS = d.stats || STATS;
     const waiting = TAKES.filter(t => t.status === 'pending' && windowLeftOf(t) > 0 && !mineFor(t.lock_id).id);
-    setWaiting(waiting.length);
+    setWaiting(waiting.length, me);
     const gone = [...ALERTED.keys()].filter(id => !waiting.some(t => t.lock_id === id));
     if (gone.length) { dismiss(gone.map(id => 'tron:take:' + id), me); gone.forEach(id => ALERTED.delete(id)); }
     for (const t of waiting) {

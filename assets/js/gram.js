@@ -345,19 +345,44 @@ function homeMine(free){
   $('#xc-gram-mine-s').textContent = human(left, 6) + ' LUNC at 1 GRAM = ' + Math.round(1e15 / Number(best.price)).toLocaleString('en-US') + ' LUNC \u00b7 waiting for a buyer';
 }
 function onHome(){ const st = card && card.closest('.step'); return !!(st && st.classList.contains('on')); }
-// The last book read is kept in memory, and its figures per network and
-// wallet in localStorage, so the card shows them at once on the next visit
-// instead of dashes while /offers is read again. The book is classified for
-// the wallet open now: on a wallet change the same book is painted again for
-// the new wallet at once (its own offers apart, the others to buy), and a
-// failed read leaves that classification in place (#100 review).
+// The last order book read, by Home or by the Sell screen, and a compact copy
+// of it per network in localStorage for the next visit. It is classified for
+// the wallet open now each time it is painted: that wallet's own offers to its
+// line, the others to the market figures, so a wallet change repaints it at
+// once and a failed read leaves it in place. An offer past its expiry is
+// dropped whenever the book is painted, a kept copy included, and a read
+// answered after a newer one was taken is dropped (#100 review).
 const HOME_KEY = 'fw:gram:home:' + NET.name;
-const keyFor = a => HOME_KEY + ':' + a;
-let BOOK_HOME = null;
+let BOOK_HOME = null, BOOK_ASKED = 0, BOOK_TAKEN = 0;
+const askBook = () => ++BOOK_ASKED;
+const compact = b => ({
+  at: Number(b.at) || 0,
+  offers: (Array.isArray(b.offers) ? b.offers : []).filter(o => o && typeof o === 'object' && o.live !== false).slice(0, 200)
+    .map(o => ({ maker: String(o.maker || ''), price: String(o.price || '0'), remaining_lunc: String(o.remaining_lunc || o.total_lunc || '0'), expires: Number(o.expires) || 0 })),
+  policy: { min_deal: String((b.policy && b.policy.min_deal) || ''), max_deal: String((b.policy && b.policy.max_deal) || ''),
+    answer_window_sec: Number(b.policy && b.policy.answer_window_sec) || 0 }
+});
+// a book read: taken unless a newer read was taken already
+function takeBook(seq, book){
+  if (seq < BOOK_TAKEN || !book) return false;
+  BOOK_TAKEN = seq;
+  BOOK_HOME = compact(Object.assign({}, book, { at: now() }));
+  try { localStorage.setItem(HOME_KEY, JSON.stringify(BOOK_HOME)); } catch (e) {}
+  if (card && !card.hidden) paintBook();
+  return true;
+}
+function keptBook(){
+  try {
+    const m = JSON.parse(localStorage.getItem(HOME_KEY) || 'null');
+    // a day old at most, and text only (it is painted with textContent)
+    if (!m || typeof m !== 'object' || !(now() - Number(m.at) < 86400)) return null;
+    return compact(m);
+  } catch (e) { return null; }
+}
 function paintMarket(m){
   const live = $('#xc-gram-live');
   if (!m) {
-    // nothing read for this wallet yet: no figures rather than another wallet's
+    // nothing read yet: no figures rather than stale ones
     live.hidden = true;
     ['#xc-gram-price', '#xc-gram-size', '#xc-gram-time'].forEach(id => { $(id).textContent = '—'; });
     return;
@@ -369,25 +394,18 @@ function paintMarket(m){
   $('#xc-gram-size').textContent = m.size || '—';
   $('#xc-gram-time').textContent = m.time || '—';
 }
-function keptMarket(){
-  const me = addrOf();
-  if (!me) return null;
-  try {
-    const m = JSON.parse(localStorage.getItem(keyFor(me)) || 'null');
-    // a day old at most, and text only (it is painted with textContent)
-    if (!m || typeof m !== 'object' || !(now() - Number(m.at) < 86400)) return null;
-    MINE_GRAM = { addr: me, list: Array.isArray(m.mine) ? m.mine.slice(0, 20).map(o => ({ price: String(o.price), remaining_lunc: String(o.remaining_lunc) })) : [] };
-    return { n: Math.max(0, Math.floor(Number(m.n) || 0)), price: String(m.price || ''), size: String(m.size || ''), time: String(m.time || '') };
-  } catch (e) { return null; }
-}
-// the last book, for the wallet open now
+// the last book (or the kept one), for the wallet open now, without the
+// offers that have expired since
 function marketNow(){
   const me = addrOf();
-  if (!BOOK_HOME) return null;
-  const all = (BOOK_HOME.offers || []).filter(o => o.live !== false), offers = all.filter(o => o.maker !== me);
+  const book = BOOK_HOME || keptBook();
+  MINE_GRAM = { addr: me, list: [] };
+  if (!book) return null;
+  const t = now();
+  const all = book.offers.filter(o => Number(o.expires) > t), offers = all.filter(o => o.maker !== me);
   MINE_GRAM = { addr: me, list: all.filter(o => o.maker === me) };
   const best = offers.reduce((a, o) => (a === null || BigInt(o.price) < BigInt(a.price) ? o : a), null);
-  const p = BOOK_HOME.policy || {}, aw = Number(p.answer_window_sec);
+  const p = book.policy || {}, aw = Number(p.answer_window_sec);
   return {
     n: offers.length,
     price: best ? '1 GRAM = ' + Math.round(1e15 / Number(best.price)).toLocaleString('en-US') + ' LUNC' : '',
@@ -395,26 +413,21 @@ function marketNow(){
     time: aw > 0 ? 'up to ' + Math.round(aw / 60) + ' min' : ''
   };
 }
-// paint the market and my own line for the wallet open now, from the last book
-// read, else from what was kept for this wallet, else nothing
+// paint the market and my own line for the wallet open now
 function paintBook(){
-  const me = addrOf();
-  const m = marketNow() || keptMarket();
-  if (!m) MINE_GRAM = { addr: me, list: [] };
+  let m = null;
+  try { m = marketNow(); } catch (e) { MINE_GRAM = { addr: addrOf(), list: [] }; }
   paintMarket(m);
   homeMine($('#xc-gram-deal').hidden);
-  if (m && me && BOOK_HOME) {
-    try { localStorage.setItem(keyFor(me), JSON.stringify(Object.assign({ at: now(), mine: MINE_GRAM.list.map(o => ({ price: o.price, remaining_lunc: o.remaining_lunc || o.total_lunc })) }, m))); } catch (e) {}
-  }
 }
 async function homeMarket(force){
   if (!card || card.hidden || document.hidden || !onHome()) return;
   if (!force && now() - HOME_AT < 120) return;
   HOME_AT = now();
+  const seq = askBook();
   let book;
   try { book = await api('/offers'); } catch (e) { HOME_AT = 0; return; }
-  BOOK_HOME = book;
-  paintBook();
+  takeBook(seq, book);
 }
 function homeCard(force){ if (!card || card.hidden) return; homeDeal(); homeMarket(force); }
 setInterval(() => homeCard(false), 30000);
@@ -503,9 +516,12 @@ async function load(){
   loadMarket();
   // the Sell screen's takes read counts in the same order as the poll's
   const ask = ++TAKES_ASK;
+  // and its book read in the same order as Home's: Home follows it at once
+  // (a publish or a cancel shows there without waiting for Home's own read)
+  const bookAsk = askBook();
   try {
     const [book, takes, bal] = await Promise.all([
-      api('/offers'),
+      api('/offers').then(b => { takeBook(bookAsk, b); return b; }),
       me ? api('/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} }),
       me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2)
          : Promise.resolve({})

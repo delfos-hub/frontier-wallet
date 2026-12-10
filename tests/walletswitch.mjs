@@ -172,7 +172,7 @@ group('GRAM Home card: the same book painted for the wallet that is open (#100 r
   const card = () => ({ mine: !P.el('xc-gram-mine').hidden, line: P.el('xc-gram-mine-t').textContent, pill: P.el('xc-gram-live').hidden ? '' : P.el('xc-gram-live').textContent, price: P.el('xc-gram-price').textContent });
   // A is the only seller: one offer of A's
   P.fire('frontier:wallet', { addr: A });
-  env.setBook({ offers: [{ maker: A, price: '50000000000', live: true, remaining_lunc: '20000000' }], policy: {} });
+  env.setBook({ offers: [{ maker: A, price: '50000000000', live: true, remaining_lunc: '20000000', expires: Math.floor(Date.now() / 1000) + 3600 }], policy: {} });
   env.paintBook();
   let c = card();
   ok('A: its own line, and "No other offers" for A to buy', c.mine && /Your offer is live/.test(c.line) && c.pill === 'No other offers' && c.price === '—', JSON.stringify(c));
