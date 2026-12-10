@@ -909,6 +909,27 @@ function rowHTML(t, me, dated, fold){
 
 /* ================= the list ================= */
 let ALL = [], FILTER = 'all', SHOWN = 40, PAGE_OFF = 0, PENDING = [], MORE = true;
+
+/* What this wallet just sent, read by its hash. The node's search by event
+   lists a new transaction a minute or two after its block, so a swap made a
+   moment ago was missing from the list it had just been confirmed in. These
+   are laid into the list until the search has them too (or for an hour). */
+const OWN = {};
+const ownFor = me => (OWN[me] || []).filter(x => Date.now() - x.at < 3600000);
+function mergeOwn(me){
+  if (LOADED_FOR !== me) return false;
+  const seen = new Set(ALL.map(t => t.txhash));
+  let added = false;
+  for (const x of ownFor(me)) if (!seen.has(x.t.txhash)) { ALL.push(x.t); seen.add(x.t.txhash); added = true; }
+  if (added) ALL.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  return added;
+}
+function addOwn(me, t){
+  if (!me || !t || !t.txhash || !t.timestamp) return;
+  OWN[me] = ownFor(me).filter(x => x.t.txhash !== t.txhash).concat([{ t: t, at: Date.now() }]);
+  TXS[t.txhash] = t;
+  if (mergeOwn(me)) render();
+}
 const GROUPS = [['all', 'All'], ['transfers', 'Transfers'], ['swaps', 'Swaps'], ['defi', 'DeFi'], ['staking', 'Staking']];
 
 async function page(query, offset){
@@ -1249,12 +1270,26 @@ async function read(me){
       ALL.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
     }
     first = false;
+    mergeOwn(me);
     render();
   });
   if (LOADED_FOR !== me) return;
-  // nothing came back (the node is down): keep showing what we had, and read
-  // again next time instead of saving an empty list over it
-  if (!ALL.length && prev.length) { ALL = prev; render(); return; }
+  finishRead(me, prev);
+}
+// The end of a read. Nothing came back from the searches (the node is down):
+// keep what we had, with this wallet's own new transactions laid in, and save
+// that (#96 review). Judged before those are merged: they alone are not an
+// answer from the node.
+function finishRead(me, prev){
+  const own = new Set(ownFor(me).map(x => x.t.txhash));
+  if (!ALL.some(t => !own.has(t.txhash)) && prev.length) {
+    ALL = prev.slice();
+    mergeOwn(me);
+    render();
+    if (ALL.length > prev.length) keep(me);
+    return;
+  }
+  mergeOwn(me);
   LOADED = me;
   render();
   keep(me);
@@ -1368,8 +1403,18 @@ document.addEventListener('frontier:show-tx', e => showTx(e.detail && e.detail.h
 
 document.addEventListener('frontier:refresh', () => { LOADED = ''; });
 
-// something moved: the list is stale, and if it is on screen, read it again
-document.addEventListener('frontier:tx', () => {
+// Something moved: the list is stale, and if it is on screen, read it again.
+// The transaction itself (given, or read by its hash) goes in at once.
+document.addEventListener('frontier:tx', e => {
+  const d = (e && e.detail) || {};
+  // laid in only under the wallet named by the sender: without one, the list
+  // just reads again (the wallet open now may not be the one that signed)
+  const me = d.addr || '';
+  if (!me) {}
+  else if (d.tx && d.tx.txhash) addOwn(me, d.tx);
+  else if (/^[0-9A-F]{64}$/i.test(String(d.hash || ''))) {
+    getJSON(LCD + '/cosmos/tx/v1beta1/txs/' + d.hash, 10000, 3).then(r => addOwn(me, r && r.tx_response)).catch(() => {});
+  }
   LOADED = '';
   const a = document.getElementById('st-activity');
   if (a && a.classList.contains('on')) load();

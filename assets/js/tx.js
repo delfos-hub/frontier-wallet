@@ -758,7 +758,8 @@ async function track(j, before){
     setTimeout(() => dropJob(j), 10000);
   }
   // the Activity list read before this existed; let it read again
-  document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: j.hash } }));
+  // with the wallet that sent it: Activity lays it under that wallet only
+  document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: j.hash, addr: j.from } }));
   if (!err) await settle(j.tok, before);
   else refreshBalances(true);
 }
