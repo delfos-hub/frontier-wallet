@@ -809,24 +809,35 @@ async function answerTake(t, b){
 }
 
 async function refund(r){
+  // The seller who pressed Refund: the one asked to sign, the one whose
+  // records it ends in. If another wallet is opened before signing, nothing
+  // is sent; the confirmation names who the contract pays back, read from the
+  // lock itself (#95 review).
+  const who = addrOf(), id = r.dataset.id, lock = r.dataset.lock;
+  const MOVED = 'Another wallet was opened, so the refund was not sent. Open the wallet that made this lock and press Refund again.';
   r.disabled = true;
-  const step = { contract: NET.htlc, msg: { refund: { id: Number(r.dataset.id) } }, funds: [] };
+  const step = { contract: NET.htlc, msg: { refund: { id: Number(id) } }, funds: [] };
   try {
+    let back = who;
+    try { const l = await terraLockRead(id); back = (l && (l.sender || l.creator || l.owner)) || who; } catch (e) {}
     const fee = await feeFor([step]);
-    await consent('Refund your LUNC lock', [['Terra lock', '#' + r.dataset.id], ['Goes back to', addrOf()], feeLine(fee)],
+    if (addrOf() !== who) throw new Error(MOVED);
+    await consent('Refund your LUNC lock', [['Terra lock', '#' + id], ['Goes back to', back], ['Signed by', who], feeLine(fee)],
       JSON.stringify(step.msg), async function (m, st) {
+        if (addrOf() !== who) throw new Error(MOVED);
         st(0);
-        const s2 = await sendSwap(addrOf(), [step], m, NET, '', fee);
+        const s2 = await sendSwap(who, [step], m, NET, '', fee);
         st(1);
         const res = await s2.wait();
         if (!res) throw new Error('the refund was sent but is not confirmed yet (tx ' + s2.hash.slice(0, 10) + '…). Refresh in a minute.');
-        document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: s2.hash } }));
+        setFinal(lock, 'refunded', who);
+        document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: s2.hash, addr: who } }));
       }, 'A transaction: it returns your locked LUNC from the swap contract, now that the lock has expired, ' + backNote() + '.', {
         steps: ['Sending the refund', 'Waiting for the block'],
-        done: () => ({ title: 'LUNC returned', text: 'The LUNC from lock #' + r.dataset.id + ' is back on your address, ' + backNote() + '.' })
+        done: () => ({ title: 'LUNC returned', text: 'The LUNC from lock #' + id + ' is back on ' + short(back) + ', ' + backNote() + '.' })
       });
-    setFinal(r.dataset.lock, 'refunded');
-    load();
+    setFinal(lock, 'refunded', who);
+    if (addrOf() === who) load();
   } catch (err) { if (err && !err.shown && err.message !== 'cancelled') say('#tr-status', String(err.message || err), true); r.disabled = false; }
 }
 

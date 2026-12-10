@@ -41,12 +41,12 @@ function load(env){
     getJSON: env.getJSON || (async () => ({})), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
-    S, sendSwap: async () => ({}), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
+    S, sendSwap: env.sendSwap || (async () => ({})), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
     notify: env.notify || (() => {}), dismiss: () => {},
     currentLang: () => 'en', formatRaw: (r) => String(r), rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
     api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
-    consent: async (title, lines, payload, run) => { consented.push(payload); return run('m', () => {}); },
-    say: () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: async () => null, feeLine: () => ['Fee', '-'],
+    consent: async (title, lines, payload, run) => { consented.push(payload); (env.lines || []).push(lines); return run('m', () => {}); },
+    say: () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: env.feeFor || (async () => null), feeLine: () => ['Fee', '-'],
     lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
     relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
     checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
@@ -57,7 +57,7 @@ function load(env){
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes,
+    + `\nreturn { load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund,
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
@@ -241,6 +241,36 @@ group('#95 review 4: one 404 does not lose the lock transaction');
   ok('reopened: Check is still there', /tr-answer[^>]*data-lock="L6">Check</.test(F.P.el('tr-takes').innerHTML));
   await press(F); await flush();
   ok('and the second lookup finds lock #66', String(F.M.mineAll().L6.id) === '66');
+}
+
+group('#95 review 5: a manual LUNC refund stays with the seller who started it');
+{
+  let release; const held = new Promise(r => { release = r; });
+  const signers = [], lines = [];
+  const E = load({ feeFor: () => held, lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, sender: A } }),
+    sendSwap: async (who) => { signers.push(who); return { hash: 'AA'.repeat(32), wait: async () => ({ height: '1' }) }; } });
+  const btn = { dataset: { id: '9', lock: 'L9' }, disabled: false };
+  const going = E.M.refund(btn); await flush();          // the fee estimate is pending
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  release(null); await going; await flush();
+  ok('B opened during the fee estimate: nobody is asked to sign, nothing is sent', lines.length === 0 && signers.length === 0, JSON.stringify(signers));
+}
+{
+  let land; const landing = new Promise(r => { land = r; });
+  const signers = [], lines = [];
+  const E = load({ lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, sender: A } }),
+    sendSwap: async (who) => { signers.push(who); return { hash: 'BB'.repeat(32), wait: () => landing }; } });
+  const btn = { dataset: { id: '9', lock: 'L9' }, disabled: false };
+  const going = E.M.refund(btn); await flush();          // broadcast, waiting for the block
+  const shown = Object.fromEntries((lines[0] || []).map(l => [l[0], l[1]]));
+  ok('the confirmation names who the lock pays back and who signs: A and A', shown['Goes back to'] === A && shown['Signed by'] === A, JSON.stringify(shown));
+  ok('A is asked to sign', signers.join() === A);
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  land({ height: '2' }); await going; await flush();
+  const fin = w => JSON.parse(E.store.get('fw:tron:final:testnet:' + w) || '{}');
+  ok('B opened after the broadcast: the refund is recorded under A', fin(A).L9 === 'refunded' && !fin(B).L9, JSON.stringify({ a: fin(A), b: fin(B) }));
 }
 
 report();
