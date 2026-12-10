@@ -375,7 +375,9 @@ function keptBook(){
   try {
     const m = JSON.parse(localStorage.getItem(HOME_KEY) || 'null');
     // a day old at most, and text only (it is painted with textContent)
-    if (!m || typeof m !== 'object' || !(now() - Number(m.at) < 86400)) return null;
+    // the copy main kept before #100 ({at, n, price, ...}) has no offers
+    // array: it counts as no copy, so the card shows dashes, not "No offers yet"
+    if (!m || typeof m !== 'object' || !Array.isArray(m.offers) || !(now() - Number(m.at) < 86400)) return null;
     return compact(m);
   } catch (e) { return null; }
 }

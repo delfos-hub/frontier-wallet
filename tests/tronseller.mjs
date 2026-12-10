@@ -402,6 +402,11 @@ group('#100 review 2, case 4: a kept offer past its expiry is not shown as live'
   const E3 = load({ store: store2, api: async p => { if (p === '/tron/offers') throw new Error('503'); return p === '/tron/policy' ? {} : takesNone; } });
   await E3.M.homeMarket(true); await flush();
   ok('an older copy without expiries: nothing shown as live', !/offers? (is|are) live/.test(homeOf(E3).line));
+  // the copy main keeps today: figures, no offers array (Pablo, #100)
+  const store3 = new Map([['fw:tron:home:testnet', JSON.stringify({ at: Math.floor(Date.now() / 1000), n: 2, best: '40000000', min: '100000000', max: '500000000' })]]);
+  const E4 = load({ store: store3, api: async p => { if (p === '/tron/offers') throw new Error('503'); return p === '/tron/policy' ? {} : takesNone; } });
+  await E4.M.homeMarket(true); await flush();
+  ok('the copy from before #100 counts as no copy: dashes, not 0 offers', homeOf(E4).n === '\u2014', JSON.stringify(homeOf(E4)));
 }
 
 report();

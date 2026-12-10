@@ -184,7 +184,8 @@ function takeBook(seq, book){
 function keptBook(){
   try {
     const k = JSON.parse(localStorage.getItem(HOME_KEY) || 'null');
-    if (!k || typeof k !== 'object' || !(now() - Number(k.at) < 86400)) return null;
+    // a copy without an offers array (kept before #100) counts as no copy
+    if (!k || typeof k !== 'object' || !Array.isArray(k.offers) || !(now() - Number(k.at) < 86400)) return null;
     return compact(k.offers, k.at);
   } catch (e) { return null; }
 }

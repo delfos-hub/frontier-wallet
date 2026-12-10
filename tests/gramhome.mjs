@@ -117,6 +117,11 @@ const goff = (maker, exp) => ({ maker, price: '50000000000', live: true, remaini
   const E3 = makeBook(old);
   E3.M.paintBook();
   ok('a kept copy without expiries counts for nothing', E3.el('xc-gram-mine').hidden && E3.el('xc-gram-live').textContent === 'No offers yet');
+  // the copy main keeps today: figures, no offers array (Pablo, #100)
+  const pre = new Map([['fw:gram:home:testnet', JSON.stringify({ at: E.now(), n: 2, price: '1 GRAM = 19,000 LUNC', size: '', time: '' })]]);
+  const E4 = makeBook(pre);
+  E4.M.paintBook();
+  ok('the copy from before #100 counts as no copy: dashes, not "No offers yet"', E4.el('xc-gram-live').hidden && E4.el('xc-gram-price').textContent === '\u2014');
 }
 
 group('wiring');
