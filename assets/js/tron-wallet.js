@@ -110,9 +110,17 @@ function fromSession(c, session, netName){
   return {
     kind: 'walletconnect', name: name, address: address, topic: session.topic,
     async sign(tx){
-      // the two parameter shapes Tron wallets take (as @tronweb3/walletconnect-tron)
-      const r = await c.request({ topic: session.topic, chainId: chain, request: { method: 'tron_signTransaction',
-        params: v1 ? { address: address, transaction: tx } : { address: address, transaction: { transaction: tx } } } });
+      // the two parameter shapes Tron wallets take (as @tronweb3/walletconnect-tron);
+      // a wallet that refuses one as invalid parameters is asked once with the other
+      const flat = { address: address, transaction: tx }, nested = { address: address, transaction: { transaction: tx } };
+      const ask = params => c.request({ topic: session.topic, chainId: chain, request: { method: 'tron_signTransaction', params: params } });
+      let r;
+      try { r = await ask(v1 ? flat : nested); }
+      catch (e) {
+        if (!/invalid method param/i.test((e && e.message) || '')) throw e;
+        console.warn('[tron-wc] the wallet refused the', v1 ? 'v1' : 'nested', 'parameters; trying the other shape');
+        r = await ask(v1 ? nested : flat);
+      }
       return r && r.result ? r.result : r;
     }
   };

@@ -105,9 +105,15 @@ async function post(net, path, body, fetchImpl){
   return r.json();
 }
 // an unsigned call of `contract` from `owner`, built by the node
+// Built in hex form (visible: false), as TronWeb builds: the TronLink app
+// over WalletConnect refuses a base58 one ("Invalid method parameter(s)").
+// The bytes signed (raw_data_hex, txID) are the same either way.
 export async function buildCall(net, { owner, contract, sig, param, callValue = 0, feeLimit }, fetchImpl = fetch){
-  const j = await post(net, '/wallet/triggersmartcontract', { owner_address: owner, contract_address: contract, function_selector: sig,
-    parameter: param, fee_limit: Number(feeLimit), call_value: Number(callValue), visible: true }, fetchImpl);
+  const [o, c] = await Promise.all([tronHex(owner), tronHex(contract)]);
+  if (!o) throw new Error('the Tron wallet address is not a Tron address');
+  if (!c) throw new Error('the contract address is not a Tron address');
+  const j = await post(net, '/wallet/triggersmartcontract', { owner_address: '41' + o, contract_address: '41' + c, function_selector: sig,
+    parameter: param, fee_limit: Number(feeLimit), call_value: Number(callValue), visible: false }, fetchImpl);
   if (!j || !j.result || j.result.result !== true || !j.transaction || !j.transaction.txID) {
     throw new Error('Tron refused to build the call: ' + (hexMsg(j && j.result && j.result.message) || 'no transaction'));
   }

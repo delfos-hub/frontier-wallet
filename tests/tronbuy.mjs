@@ -75,7 +75,7 @@ const fake = (out, status = 200) => { const f = async (url, init) => { f.last = 
 let f = fake({ result: { result: true }, transaction: { txID: 'aa', raw_data: {} } });
 const tx = await T.buildCall(NET, { owner: BUYER_TRON, contract: HTLC, sig: T.SIG.lock, param: enc, callValue: 13960000n, feeLimit: 150000000 }, f);
 ok('the call is built by the node from this wallet’s bytes', tx.txID === 'aa' && f.last.url === 'https://nile.test/wallet/triggersmartcontract' &&
-  f.last.body.parameter === enc && f.last.body.call_value === 13960000 && f.last.body.owner_address === BUYER_TRON && f.last.body.visible === true);
+  f.last.body.parameter === enc && f.last.body.call_value === 13960000 && /^41[0-9a-f]{40}$/.test(f.last.body.owner_address) && /^41[0-9a-f]{40}$/.test(f.last.body.contract_address) && f.last.body.visible === false);
 err = '';
 try { await T.buildCall(NET, { owner: BUYER_TRON, contract: HTLC, sig: 'x', param: '', feeLimit: 1 }, fake({ result: { code: 'CONTRACT_VALIDATE_ERROR', message: Buffer.from('balance is not sufficient').toString('hex') } })); } catch (e) { err = e.message; }
 ok('a node that refuses to build says why', /balance is not sufficient/.test(err), err);
