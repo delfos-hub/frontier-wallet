@@ -42,15 +42,15 @@ function load(env){
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
     S, sendSwap: async () => ({}), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
-    notify: () => {}, dismiss: () => {},
+    notify: env.notify || (() => {}), dismiss: () => {},
     currentLang: () => 'en', formatRaw: (r) => String(r), rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
     api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
     consent: async (title, lines, payload, run) => { consented.push(payload); return run('m', () => {}); },
     say: () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: async () => null, feeLine: () => ['Fee', '-'],
     lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
     relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
-    checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a), lockState: async () => 'open',
-    pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: null, max_deal: null }), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
+    checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
+    pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: null, max_deal: null }), lockState: env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
     usdtFor: (l, p) => BigInt(l) * BigInt(p) / 1000000000000n,
     localStorage, document: P.document, setInterval: () => 0, setTimeout: (f) => 0, CSS: { escape: x => x },
     fetch: env.fetch || (async () => ({ ok: false, status: 404 })), crypto: globalThis.crypto, TextEncoder, location: { search: '' }
@@ -206,6 +206,41 @@ group('#95 review 3: the offers service down');
   await E.M.onTakes({ target: { closest: sel => sel === '.tr-answer' ? { dataset: { lock: 'L5' }, disabled: false } : null } });
   await flush();
   ok('and its lock id is recovered from Terra while the Worker is down', String(E.M.mineAll().L5.id) === '55');
+}
+
+group('#95 review 4: the completed sale stays with the seller');
+{
+  let release; const held = new Promise(r => { release = r; });
+  const cards = [];
+  const E = load({ getJSON: async () => ({ data: { status: 'claimed', timeout: 1 } }), lockState: () => held, notify: n => cards.push(n) });
+  E.M.remember('L4', { id: '4', lunc: '1600000', usdt: '1400000' });     // A's deal
+  const following = E.M.followDeals(); await flush();                     // the Tron confirmation is pending
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  release('claimed'); await following; await flush();
+  const fin = w => JSON.parse(E.store.get('fw:tron:final:testnet:' + w) || '{}');
+  ok('A sold, B opened before the Tron confirmation: the sale is recorded under A', fin(A).L4 === 'claimed', JSON.stringify(fin(A)));
+  ok('and nothing under B', !fin(B).L4);
+  ok('the card belongs to A, not B', cards.length === 1 && cards[0].wallet === A && /1\.4 USDT/.test(cards[0].text), JSON.stringify(cards.map(c => c.wallet)));
+}
+
+group('#95 review 4: one 404 does not lose the lock transaction');
+{
+  const TX = '34'.repeat(32), store = new Map();
+  const tx404 = async () => ({ ok: false, status: 404 });
+  const api503 = async p => { if (p.startsWith('/tron/takes')) throw new Error('503'); return p === '/tron/policy' ? {} : { offers: [] }; };
+  const press = E => E.M.onTakes({ target: { closest: sel => sel === '.tr-answer' ? { dataset: { lock: 'L6' }, disabled: false } : null } });
+  const E = load({ store, fetch: tx404, api: api503 });
+  E.M.remember('L6', { tx: TX, at: 1, lunc: '1000000', usdt: '1000000' });   // sent long ago
+  await E.M.load(); await flush();
+  await press(E); await flush();
+  ok('the first lookup answers 404: the hash is kept', E.M.mineAll().L6.tx === TX);
+  const F = load({ store, api: api503, lockIdOf: r => r && r.txhash === TX ? '66' : null,
+    fetch: async url => url.endsWith(TX) ? { ok: true, status: 200, json: async () => ({ tx_response: { txhash: TX, code: 0 } }) } : { ok: false, status: 404 } });
+  await F.M.load(); await flush();
+  ok('reopened: Check is still there', /tr-answer[^>]*data-lock="L6">Check</.test(F.P.el('tr-takes').innerHTML));
+  await press(F); await flush();
+  ok('and the second lookup finds lock #66', String(F.M.mineAll().L6.id) === '66');
 }
 
 report();

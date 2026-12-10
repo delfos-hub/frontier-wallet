@@ -108,8 +108,8 @@ function keepSigned(id, payload, who){
 function mineAll(who){ return readJ(tk('locks', who)); }
 function mineFor(id, who){ return mineAll(who)[id] || {}; }
 function remember(id, v, who){ const m = mineAll(who); m[id] = Object.assign(m[id] || {}, v); writeJ(tk('locks', who), m); }
-function finals(){ return readJ(tk('final')); }
-function setFinal(id, v){ const f = finals(); f[id] = v; writeJ(tk('final'), f); }
+function finals(who){ return readJ(tk('final', who)); }
+function setFinal(id, v, who){ const f = finals(who); f[id] = v; writeJ(tk('final', who), f); }
 
 /* ---------------- tabs and navigation ---------------- */
 function tab(name){
@@ -307,16 +307,18 @@ function drawBook(){
    my LUNC came back. My record stays as one line. */
 const windowLeftOf = t => Number(t.created) + (TP ? TP.answer_window_sec : NET.policy.answer_window_sec) - now();
 const STATUS = {};                       // lock id -> { terra, tron, terraId, timeout } from the chains
-function ownDeals(){
-  const fin = finals(), mine = mineAll(), by = {};
-  TAKES.forEach(t => { by[t.lock_id] = t; });
+function ownDeals(who){
+  who = who || addrOf();
+  const fin = finals(who), mine = mineAll(who), by = {};
+  const takes = TAKES_FOR === who ? TAKES : [];
+  takes.forEach(t => { by[t.lock_id] = t; });
   const out = [];
   for (const [id, m] of Object.entries(mine)) {
     if (!m.id || fin[id]) continue;
     out.push(Object.assign({ lock_id: id, lunc: m.lunc || '0', usdt: m.usdt || '0' }, by[id] || {}, { terra_lock_id: m.id, own: true }));
   }
   // answered from another device: followed from the Worker's word (as on TON)
-  for (const t of TAKES) {
+  for (const t of takes) {
     if (t.status === 'locked' && t.terra_lock_id && !fin[t.lock_id] && !(mine[t.lock_id] && mine[t.lock_id].id)) out.push(t);
   }
   return out;
@@ -399,12 +401,16 @@ const WATCHED_AT = {};
 async function followDeals(){
   if (FOLLOWING) return;
   FOLLOWING = true;
+  // the seller these deals belong to: their final records and cards stay
+  // with that wallet, also when another is opened while the chains answer
+  // (#95 review)
+  const me = addrOf();
   let changed = false;
   try {
-    for (const d of ownDeals()) {
-      if (!mineFor(d.lock_id).watched && now() - (WATCHED_AT[d.lock_id] || 0) > 300) {
+    for (const d of ownDeals(me)) {
+      if (!mineFor(d.lock_id, me).watched && now() - (WATCHED_AT[d.lock_id] || 0) > 300) {
         WATCHED_AT[d.lock_id] = now();
-        if (await relayerWatch(d.lock_id, d.terra_lock_id)) remember(d.lock_id, { watched: true });
+        if (await relayerWatch(d.lock_id, d.terra_lock_id)) remember(d.lock_id, { watched: true }, me);
       }
       let tl;
       try { tl = await terraLockRead(d.terra_lock_id); } catch (e) { continue; }
@@ -413,8 +419,8 @@ async function followDeals(){
       const s = STATUS[d.lock_id] = Object.assign({}, was, { terra: st, timeout: Number(tl && tl.timeout) || was.timeout });
       if (was.terra !== st) changed = true;
       if (st === 'refunded') {
-        setFinal(d.lock_id, 'refunded'); changed = true;
-        if (was.terra === 'open') notify({ key: 'tron:back:' + d.lock_id, kind: 'info', icon: 'LUNC', label: 'Deal ended · USDT',
+        setFinal(d.lock_id, 'refunded', me); changed = true;
+        if (was.terra === 'open') notify({ key: 'tron:back:' + d.lock_id, wallet: me, kind: 'info', icon: 'LUNC', label: 'Deal ended · USDT',
           title: 'Your LUNC came back', text: 'The buyer did not claim in time, so the LUNC locked for them is back on your address: about ' + human(d.lunc, 6) + ' LUNC, ' + backNote() + '.' });
         continue;
       }
@@ -423,18 +429,18 @@ async function followDeals(){
       let ts;
       try { ts = await lockState(TRON, d.lock_id); } catch (e) { continue; }
       if (ts === 'claimed') {
-        setFinal(d.lock_id, 'claimed'); changed = true;
-        notify({ key: 'tron:done:' + d.lock_id, kind: 'success', icon: 'USDT', label: 'Deal done · USDT',
+        setFinal(d.lock_id, 'claimed', me); changed = true;
+        notify({ key: 'tron:done:' + d.lock_id, wallet: me, kind: 'success', icon: 'USDT', label: 'Deal done · USDT',
           title: 'Sold ' + human(d.lunc, 6) + ' LUNC',
           text: 'The buyer claimed the LUNC and ' + usdtTxt(d.usdt || (d.terms && d.terms.amount) || 0) + ' USDT was paid to your Tron address.' });
       } else if (ts === 'refunded') {
-        setFinal(d.lock_id, 'lost'); changed = true;
-        notify({ key: 'tron:lost:' + d.lock_id, kind: 'warn', icon: 'USDT', label: 'Deal · USDT', title: 'The USDT was not released in time',
+        setFinal(d.lock_id, 'lost', me); changed = true;
+        notify({ key: 'tron:lost:' + d.lock_id, wallet: me, kind: 'warn', icon: 'USDT', label: 'Deal · USDT', title: 'The USDT was not released in time',
           text: 'The buyer claimed ' + human(d.lunc, 6) + ' LUNC, but the Tron lock was refunded before the USDT was claimed for you. Contact the Delfos team with this deal.' });
       }
     }
   } finally { FOLLOWING = false; }
-  if (changed && $('#st-tron').classList.contains('on')) drawTakes();
+  if (changed && addrOf() === me && $('#st-tron').classList.contains('on')) drawTakes();
 }
 
 async function terraLockRead(id){
@@ -737,9 +743,15 @@ async function answerTake(t, b){
         if (t.local) { say('#tr-status', 'Found your LUNC lock #' + lockIdOfTx(res) + ' for this deal. It is followed on chain; if the buyer never claims it, Refund appears here once it expires.'); load(); drawTakes(); return; }
         if (b) b.disabled = false; return answerTake(t, b);
       }
+      // Failed on chain: nothing was locked, the hash goes. Not found, or
+      // no answer: the hash stays, so Check can ask again later - one 404
+      // from one node does not prove the lock never landed (#95 review).
       if (res && Number(res.code) !== 0) remember(t.lock_id, { tx: null }, who);
-      else if (notFound && now() - (had.at || 0) > 600) remember(t.lock_id, { tx: null }, who);
-      else { say('#tr-status', 'Your lock for this take is still on its way (tx ' + had.tx.slice(0, 10) + '…). Try again in a minute.', true); return; }
+      else {
+        say('#tr-status', (notFound ? 'The node does not know the lock transaction yet (tx ' : 'Your lock for this take is still on its way (tx ') +
+          had.tx.slice(0, 10) + '…). Press Check again in a minute.', true);
+        return;
+      }
     }
     say('#tr-status', 'Checking the buyer’s USDT lock on Tron…');
     const c = await check(t);
