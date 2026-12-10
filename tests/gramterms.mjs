@@ -64,6 +64,9 @@ ok('Get my USDT back is described', /"Get my USDT back"/.test(page));
 ok('launch range 100 to 500 USDT', /each USDT swap must be between 100 and 500 USDT/.test(page));
 ok('1.1 stays available and the page links to it', fs.existsSync(path.join(ROOT, 'terms-1.1.html')) && page.includes('href="terms-1.1.html"'));
 ok('the sheet mentions the TRX network fee', html2().includes('TRX network fee is not returned'));
+ok('a refund sent by the buyer costs TRX energy on top: in the sheet and in section 5',
+  /If you send the refund yourself from your Tron wallet, that wallet also pays its energy in TRX/.test(html2()) &&
+  /that wallet also pays the\s+refund transaction’s energy in TRX, in addition to the network fee\s+already paid/.test(page));
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 ok('the sheet, its accept button and the link are in index.html', ['id="gx-terms"', 'id="gx-terms-ok"', 'id="gx-terms-link"', 'id="gx-terms-full"'].every(x => html.includes(x)));
 ok('both the offer and the buy wait for the terms', (src.match(/await needTerms\(\)/g) || []).length === 2);
