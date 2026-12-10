@@ -65,7 +65,11 @@ const NETS = {
       relayer: 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp',     // the testnet relayer's Tron address
       fee_bps: 30,                                        // the Delfos fee: 0.3%
       min_fee: '1000000',                                 // at least 1 USDT
-      explorer: 'https://nile.tronscan.org/#/transaction/'
+      explorer: 'https://nile.tronscan.org/#/transaction/',
+      // WalletConnect (Reown project "Frontier Wallet", team Delfos): how a
+      // buyer pays from a Tron wallet that is not injected in the page.
+      // Public by design; the project only accepts Frontier's own domains.
+      walletconnect: '4a449b5a97773098e9d23113386add22'
     }
   }
 };
