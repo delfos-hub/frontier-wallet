@@ -200,6 +200,10 @@ async function call(w, spec, onSigned){
 const ROOM = { at: new Map(), head: new Map(), timer: 0, shown: false };
 const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 const roomLeft = me => Math.max(0, (ROOM.at.get(me) || 0) - now());
+// Pay is off for the wallet open now while its own buy is going through or its
+// countdown runs, never because of another wallet's (#101 review 3)
+const PAYING = new Set();
+function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = PAYING.has(a) || !!roomLeft(a); }
 function showRoom(me){
   clearInterval(ROOM.timer); ROOM.timer = 0;
   const btn = $('#tr-bb-pay');
@@ -207,14 +211,14 @@ function showRoom(me){
     ROOM.at.delete(me);
     // another wallet's countdown leaves the screen with it; any other message stays
     if (ROOM.shown) { say('#tr-bb-msg', ''); ROOM.shown = false; }
-    if (btn) btn.disabled = false;
+    paintPay();
     return;
   }
   const head = ROOM.head.get(me) || '';
   const tick = () => {
     if (addrOf() !== me) { clearInterval(ROOM.timer); return; }
     const left = roomLeft(me);
-    if (left <= 0) { clearInterval(ROOM.timer); ROOM.at.delete(me); ROOM.shown = false; btn.disabled = false; say('#tr-bb-msg', 'You can press Pay again now.'); return; }
+    if (left <= 0) { clearInterval(ROOM.timer); ROOM.at.delete(me); ROOM.shown = false; paintPay(); say('#tr-bb-msg', 'You can press Pay again now.'); return; }
     btn.disabled = true; ROOM.shown = true;
     say('#tr-bb-msg', head + ' You can press Pay again in ' + mmss(left) + '. Nothing was paid.', true);
   };
@@ -231,8 +235,12 @@ async function waitForRoom(me, m){
   }));
   const head = 'You already have ' + (max || 'the most') + ' buys started and not finished: each Pay registers one before paying, and one that was not paid still counts until it ends.';
   const at = ends.length ? Math.min.apply(null, ends) : 0;
+  // the answer is kept with the wallet it was asked for; the screen changes
+  // only if that wallet is still the one open (#101 review 3)
   if (!at) {
-    ROOM.at.delete(me); showRoom(me);
+    ROOM.at.delete(me);
+    if (addrOf() !== me) return;
+    showRoom(me);
     say('#tr-bb-msg', head + ' Finish the ones under Your buys or wait for them to end, then press Pay again. Nothing was paid.', true);
     return;
   }
@@ -249,8 +257,8 @@ async function pay(){
   if (!me) { say('#tr-bb-msg', 'Open a wallet first.', true); return; }
   if (!w) { say('#tr-bb-msg', 'Connect a Tron wallet first.', true); return; }
   if (!(await needTerms())) { say('#tr-bb-msg', 'Accept the Terms of Use to buy.', true); return; }
-  if (roomLeft(me)) return;          // this wallet's countdown is running
-  btn.disabled = true;
+  if (roomLeft(me) || PAYING.has(me)) return;          // this wallet's countdown is running, or its buy is under way
+  PAYING.add(me); paintPay();
   let id = null;
   try {
     say('#tr-bb-msg', 'Checking the offer and the rules…');
@@ -361,7 +369,7 @@ async function pay(){
     say('#tr-bb-msg', b && b.stage === 'sent' ? 'Your lock was sent; this wallet follows it on Tron (see Your buys).'
       : rejected ? 'Cancelled in the Tron wallet. Nothing was locked.' : m + (b && b.stage !== 'sent' ? ' Nothing was locked.' : ''), !(b && b.stage === 'sent'));
     if (!e || !e.pending) report_('tron-buy', e);
-  } finally { btn.disabled = !!roomLeft(me); drawBuys(); }
+  } finally { PAYING.delete(me); paintPay(); drawBuys(); }
 }
 
 // the take, told to the Worker (the intent may have done it already: 200)

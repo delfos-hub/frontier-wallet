@@ -390,6 +390,30 @@ group('#101 review 3: the countdown belongs to its wallet');
     ok('back to A while its countdown runs: resumed at the time left (about 40 s)', /Pay again in 0:[34]\d/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-pay').disabled === true, E.el('tr-bb-msg').textContent);
   } finally { Date.now = real; }
 }
+for (const [name, found] of [['an open reservation', true], ['no open reservation', false]]) {
+  // A's limit lookup is still out when the wallet is switched to B
+  const B = 'terra1' + 'b'.repeat(38);
+  const t = t0();
+  const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
+  const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
+  let answer;
+  const held = new Promise(r => { answer = r; });
+  const E = load({ buys, S, setInterval: () => 1, api: () => held, lockState: async () => 'none' });
+  E.store.set(KEY, JSON.stringify(buys));
+  E.el('tr-bb-msg').textContent = 'B’s own message';
+  const lookup = E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
+  S.ADDR = B; S.SAVED.addr = B; E.M.showRoom(B);
+  answer(found ? { state: 'open', expires: t + 60 } : { state: 'expired', expires: t - 1 });
+  await lookup; await flush();
+  ok('switched to B before A’s lookup answered (' + name + '): Pay stays on for B', E.el('tr-bb-pay').disabled === false);
+  ok('and B does not get A’s limit message (' + name + ')', !/buys started and not finished/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+  if (found) {
+    S.ADDR = A; S.SAVED.addr = A; E.M.showRoom(A);
+    ok('the answer is kept with A: back to A, its countdown', /Pay again in (0:[45]\d|1:00)/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-pay').disabled === true, E.el('tr-bb-msg').textContent);
+  }
+}
+ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{ PAYING\.delete\(me\); paintPay\(\); drawBuys\(\); \}/.test(src)
+  && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = PAYING\.has\(a\) \|\| !!roomLeft\(a\); \}/.test(src));
 ok('every wallet change shows that wallet’s countdown, or none', /document\.addEventListener\('frontier:wallet', \(\) => \{ showRoom\(addrOf\(\)\);/.test(src));
 
 group('refundOutcome');
