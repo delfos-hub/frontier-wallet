@@ -57,7 +57,7 @@ function load(env){
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund,
+    + `\nreturn { load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket,
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
@@ -299,6 +299,21 @@ group('#95 review 6: the refund confirmation shows the lock’s refund_to');
 {
   const src2 = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
   ok('the completion message names refund_to too', /'The LUNC from lock #' \+ id \+ ' went back to ' \+ back/.test(src2));
+}
+
+group('home card: my own offers apart from the market');
+{
+  const off = (maker, price, left) => ({ id: maker + price, maker, price: String(price), live: true, min_lunc: '10000000', max_lunc: String(left), remaining_lunc: String(left) });
+  const book = { offers: [off(A, 38000000, 160000000), off(A, 39000000, 20000000), off(B, 40000000, 50000000)] };
+  const E = load({ api: async p => p === '/tron/offers' ? book : p === '/tron/policy' ? {} : { takes: [], stats: {} } });
+  await E.M.homeMarket(true); await flush();
+  ok('my two offers get their own line', !E.P.el('xc-tron-deal').hidden && /Your 2 offers are live/.test(E.P.el('xc-tron-deal-t').textContent));
+  ok('the line sums what is left of them', /^180 LUNC/.test(E.P.el('xc-tron-deal-s').textContent), E.P.el('xc-tron-deal-s').textContent);
+  ok('the market counts only the other seller’s offer', E.P.el('xc-tron-live-n').textContent === '1');
+  ok('and its best price is theirs, not mine', E.P.el('xc-tron-price').textContent.startsWith('25,000'), E.P.el('xc-tron-price').textContent);
+  const E2 = load({ api: async p => p === '/tron/offers' ? { offers: [off(A, 38000000, 20000000)] } : p === '/tron/policy' ? {} : { takes: [], stats: {} } });
+  await E2.M.homeMarket(true); await flush();
+  ok('only my offer on the market: my line, and no offers live for me to buy', !E2.P.el('xc-tron-deal').hidden && E2.P.el('xc-tron-live-n').textContent === '0' && E2.P.el('xc-tron-price').textContent === '—');
 }
 
 report();

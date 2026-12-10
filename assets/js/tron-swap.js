@@ -171,9 +171,12 @@ async function homeMarket(force){
   try { const k = JSON.parse(localStorage.getItem(HOME_KEY) || 'null'); if (k) paintMarket(k); } catch (e) {}
   let book;
   try { book = await api('/tron/offers'); } catch (e) { HOME_AT = 0; return; }
-  const list = (book.offers || []).filter(o => o.live);
-  MINE_LIVE = list.filter(o => o.maker === addrOf());
+  const me = addrOf(), all = (book.offers || []).filter(o => o.live);
+  // this wallet's own offers get their line (homeMine); the market figures are
+  // the other sellers' offers, the ones this wallet can buy (as on the GRAM card)
+  MINE_LIVE = all.filter(o => o.maker === me);
   homeMine();
+  const list = all.filter(o => o.maker !== me);
   const m = { n: list.length, best: null, min: null, max: null };
   for (const o of list) {
     if (m.best === null || BigInt(o.price) < BigInt(m.best)) m.best = o.price;

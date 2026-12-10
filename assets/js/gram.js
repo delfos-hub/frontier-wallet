@@ -316,6 +316,7 @@ function homeDeal(){
   }
   HOME_TAB = d ? d.tab : '';
   box.hidden = !d;
+  homeMine(!d);
   $('#xc-gram-stats').hidden = !!d;
   $('#xc-gram-acts').hidden = !!d;
   card.classList.toggle('busy', !!d);
@@ -326,6 +327,23 @@ function homeDeal(){
   $('#xc-gram-deal-go').textContent = d.go || 'Open deal';
   $('#xc-gram-steps').querySelectorAll('i').forEach((el, i) => { el.className = i < d.step ? 'done' : i === d.step ? 'now' : ''; });
 }
+/* This wallet's own live offers: a line of their own, as on the Tron card. The
+   market figures (offers live, best price) stay for other sellers' offers, the
+   ones this wallet can buy. Shown only with no deal of this wallet running,
+   and only for the wallet the book was read for. */
+let MINE_GRAM = { addr: '', list: [] };
+const mineNow = () => (MINE_GRAM.addr && MINE_GRAM.addr === addrOf() ? MINE_GRAM.list : []);
+function homeMine(free){
+  const box = $('#xc-gram-mine');
+  if (!box) return;
+  const list = mineNow();
+  box.hidden = !(free && list.length);
+  if (box.hidden) return;
+  const left = list.reduce((a, o) => a + BigInt(o.remaining_lunc || o.total_lunc || 0), 0n);
+  const best = list.reduce((a, o) => (a === null || BigInt(o.price) < BigInt(a.price) ? o : a), null);
+  $('#xc-gram-mine-t').textContent = list.length > 1 ? 'Your ' + list.length + ' offers are live' : 'Your offer is live';
+  $('#xc-gram-mine-s').textContent = human(left, 6) + ' LUNC at 1 GRAM = ' + Math.round(1e15 / Number(best.price)).toLocaleString('en-US') + ' LUNC \u00b7 waiting for a buyer';
+}
 function onHome(){ const st = card && card.closest('.step'); return !!(st && st.classList.contains('on')); }
 // The last figures read are kept per network, so the card shows them at once
 // on the next visit instead of dashes while /offers is read again.
@@ -333,7 +351,7 @@ const HOME_KEY = 'fw:gram:home:' + NET.name;
 function paintMarket(m){
   if (!m) return;
   const live = $('#xc-gram-live');
-  live.textContent = m.n ? m.n + (m.n > 1 ? ' offers live' : ' offer live') : 'No offers yet';
+  live.textContent = m.n ? m.n + (m.n > 1 ? ' offers live' : ' offer live') : (mineNow().length ? 'No other offers' : 'No offers yet');
   live.classList.toggle('none', !m.n);
   live.hidden = false;
   $('#xc-gram-price').textContent = m.price || '\u2014';
@@ -354,7 +372,9 @@ async function homeMarket(force){
   HOME_AT = now();
   let book;
   try { book = await api('/offers'); } catch (e) { HOME_AT = 0; return; }
-  const me = addrOf(), offers = (book.offers || []).filter(o => o.maker !== me && o.live !== false);
+  const me = addrOf(), all = (book.offers || []).filter(o => o.live !== false), offers = all.filter(o => o.maker !== me);
+  MINE_GRAM = { addr: me, list: all.filter(o => o.maker === me) };
+  homeMine($('#xc-gram-deal').hidden);
   const best = offers.reduce((a, o) => (a === null || BigInt(o.price) < BigInt(a.price) ? o : a), null);
   const p = book.policy || {}, aw = Number(p.answer_window_sec);
   const m = {
