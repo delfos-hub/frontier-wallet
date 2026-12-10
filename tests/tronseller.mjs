@@ -41,7 +41,7 @@ function load(env){
     getJSON: env.getJSON || (async () => ({})), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
-    S, sendSwap: async () => ({}), signArbitrary: async () => 'signed', toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
+    S, sendSwap: async () => ({}), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
     notify: () => {}, dismiss: () => {},
     currentLang: () => 'en', formatRaw: (r) => String(r), rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
     api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
@@ -156,6 +156,56 @@ group('#95 review 2: a locally sent lock the Worker omits can still be looked up
   await flush();
   ok('Check looks the lock id up from the tx', String(E.M.mineAll().L9.id) === '42', JSON.stringify(E.M.mineAll().L9));
   ok('and no answer is offered for signing for a take the Worker does not list', E.consented.length === 0);
+}
+
+group('#95 review 3: records stay with the wallet that started the work');
+{
+  const store = new Map([['fw:tron:addr:testnet:' + A, TA], ['fw:tron:addr:testnet:' + B, TB]]);
+  let release; const held = new Promise(r => { release = r; });
+  const E = load({ store, signArbitrary: () => held,
+    api: async (p, body) => p === '/tron/offers' && body ? { id: null } : p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] } });
+  E.P.fire('frontier:wallet', { addr: A }); await flush();
+  await E.M.loadPolicy();
+  E.P.el('tr-sell').value = '1000'; E.P.el('tr-get').value = '1';
+  const posting = E.M.post().catch(() => {});
+  await flush();                                       // A's signature is pending
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  release('signed'); await posting; await flush();
+  const under = w => Object.keys(JSON.parse(E.store.get('fw:tron:signed:testnet:' + w) || '{}')).length;
+  ok('A signs, B opens before the signature returns: the signed offer is kept under A', under(A) === 1 && under(B) === 0, under(A) + '/' + under(B));
+}
+{
+  const TX = 'EF'.repeat(32);
+  let release; const held = new Promise(r => { release = r; });
+  const E = load({ lockIdOf: r => r && r.txhash === TX ? '77' : null, fetch: () => held });
+  E.M.remember('L7', { tx: TX, at: 1, lunc: '1000000', usdt: '1000000' });   // under A
+  E.M.setTakes([]);
+  E.M.drawTakes();
+  const checking = E.M.onTakes({ target: { closest: sel => sel === '.tr-answer' ? { dataset: { lock: 'L7' }, disabled: false } : null } });
+  await flush();                                       // Terra is being asked
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  release({ ok: true, status: 200, json: async () => ({ tx_response: { txhash: TX, code: 0 } }) });
+  await checking; await flush();
+  const locks = w => JSON.parse(E.store.get('fw:tron:locks:testnet:' + w) || '{}');
+  ok('A presses Check, B opens during the Terra lookup: lock #77 is saved under A', String((locks(A).L7 || {}).id) === '77', JSON.stringify(locks(A)));
+  ok('and nothing under B', !locks(B).L7);
+}
+
+group('#95 review 3: the offers service down');
+{
+  const TX = '12'.repeat(32);
+  const E = load({ lockIdOf: r => r && r.txhash === TX ? '55' : null,
+    fetch: async url => url.endsWith(TX) ? { ok: true, status: 200, json: async () => ({ tx_response: { txhash: TX, code: 0 } }) } : { ok: false, status: 404 },
+    api: async p => { if (p.startsWith('/tron/takes')) throw Object.assign(new Error('503'), { status: 503 }); return p === '/tron/policy' ? {} : { offers: [] }; } });
+  E.M.remember('L5', { tx: TX, at: 1, lunc: '1000000', usdt: '1000000' });
+  await E.M.load(); await flush();
+  const h = E.P.el('tr-takes').innerHTML;
+  ok('a 503 from /tron/takes: the locally sent lock is still listed with Check', /tr-answer[^>]*data-lock="L5">Check</.test(h), h.slice(0, 160));
+  await E.M.onTakes({ target: { closest: sel => sel === '.tr-answer' ? { dataset: { lock: 'L5' }, disabled: false } : null } });
+  await flush();
+  ok('and its lock id is recovered from Terra while the Worker is down', String(E.M.mineAll().L5.id) === '55');
 }
 
 report();

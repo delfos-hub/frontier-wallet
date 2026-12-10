@@ -91,20 +91,23 @@ async function loadPolicy(){
      locks   this device's Terra locks, by Tron lock id
      final   deals that are over (claimed / refunded / lost)
      addr    the Tron address last used for offers */
-const tk = kind => 'fw:tron:' + kind + ':' + NET.name + ':' + addrOf();
+// Every record is kept under a wallet: the one open now, or - for work a
+// wallet started that ends after another was opened (a signature, a Terra
+// lookup) - the wallet that started it, passed as `who` (#95 review).
+const tk = (kind, who) => 'fw:tron:' + kind + ':' + NET.name + ':' + (who || addrOf());
 const readJ = k => { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) { return {}; } };
 const writeJ = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
-function signedAll(){ return readJ(tk('signed')); }
+function signedAll(who){ return readJ(tk('signed', who)); }
 function signedOffer(id){ const s = signedAll()[id]; try { return s ? JSON.parse(s) : null; } catch (e) { return null; } }
-function keepSigned(id, payload){
-  const all = signedAll(), t = now();
+function keepSigned(id, payload, who){
+  const all = signedAll(who), t = now();
   all[id] = payload;
   for (const k in all) { try { if (JSON.parse(all[k]).expires < t - 2 * 86400) delete all[k]; } catch (e) { delete all[k]; } }
-  writeJ(tk('signed'), all);
+  writeJ(tk('signed', who), all);
 }
-function mineAll(){ return readJ(tk('locks')); }
-function mineFor(id){ return mineAll()[id] || {}; }
-function remember(id, v){ const m = mineAll(); m[id] = Object.assign(m[id] || {}, v); writeJ(tk('locks'), m); }
+function mineAll(who){ return readJ(tk('locks', who)); }
+function mineFor(id, who){ return mineAll(who)[id] || {}; }
+function remember(id, v, who){ const m = mineAll(who); m[id] = Object.assign(m[id] || {}, v); writeJ(tk('locks', who), m); }
 function finals(){ return readJ(tk('final')); }
 function setFinal(id, v){ const f = finals(); f[id] = v; writeJ(tk('final'), f); }
 
@@ -217,7 +220,7 @@ function homeMine(){
 }
 
 /* ---------------- loading the screen ---------------- */
-let BAL = null, BOOK = [], MY_OFFERS = [], MY_LIVE = 0n, TAKES = [], STATS = {}, TAX_BPS = null;
+let BAL = null, BOOK = [], MY_OFFERS = [], MY_LIVE = 0n, TAKES = [], TAKES_FOR = '', STATS = {}, TAX_BPS = null;
 let LOADING = false, LOAD_GEN = 0;
 async function load(){
   const me = addrOf();
@@ -248,7 +251,7 @@ async function load(){
     MINE_LIVE = MY_OFFERS.filter(o => o.live);
     homeMine();
     HOME_AT = 0; homeMarket(true);
-    TAKES = (takes && takes.takes) || [];
+    TAKES = (takes && takes.takes) || []; TAKES_FOR = me;
     STATS = (takes && takes.stats) || {};
     drawOffers();
     drawBook();
@@ -257,7 +260,13 @@ async function load(){
     summary();
   } catch (e) {
     report_('tron', e);
-    if (fresh()) say('#tr-status', 'Could not load: ' + (e && e.message || e), true);
+    if (fresh()) {
+      say('#tr-status', 'Could not load: ' + (e && e.message || e), true);
+      // the offers service is down: what this device sent itself still shows,
+      // so a lock sent from here can be looked up on Terra (#95 review)
+      if (TAKES_FOR !== me) { TAKES = []; TAKES_FOR = me; }
+      drawTakes();
+    }
   } finally { if (gen === LOAD_GEN) LOADING = false; }
 }
 
@@ -613,11 +622,11 @@ async function post(){
       const signed = await signArbitrary(m, who, payload);
       // kept and read back before posting: no live offer this device cannot answer (audit D7)
       const oid = await sha256hex(new TextEncoder().encode(payload));
-      keepSigned(oid, payload);
-      if (signedAll()[oid] !== payload) throw new Error('this browser did not keep the signed offer, so it was not published. Allow this site to store data (not a private window) and try again.');
+      keepSigned(oid, payload, who);
+      if (signedAll(who)[oid] !== payload) throw new Error('this browser did not keep the signed offer, so it was not published. Allow this site to store data (not a private window) and try again.');
       step(1);
       const r = await api('/tron/offers', signed);
-      if (r && r.id && r.id !== oid) keepSigned(r.id, payload);
+      if (r && r.id && r.id !== oid) keepSigned(r.id, payload, who);
       return (r && r.id) || oid;
     }, null, {
       steps: ['Signing the offer', 'Publishing it to buyers'],
@@ -678,12 +687,13 @@ async function check(t){
   c.gross = ceilDiv(BigInt(t.lunc) * 10000n, 10000n - BigInt(taxBps));
   return c;
 }
-async function report(t, id, mnemonic){
+async function report(t, id, mnemonic, who){
+  who = who || addrOf();
   const payload = JSON.stringify({ type: 'htlc-take-locked', v: 2, network: NET.name, chain: 'tron', lock: t.lock_id, terra_lock_id: id });
-  const signed = await signArbitrary(mnemonic, addrOf(), payload);
+  const signed = await signArbitrary(mnemonic, who, payload);
   await api('/tron/takes/' + encodeURIComponent(t.lock_id) + '/locked', signed);
-  remember(t.lock_id, { reported: true });
-  if (await relayerWatch(t.lock_id, id)) remember(t.lock_id, { watched: true });
+  remember(t.lock_id, { reported: true }, who);
+  if (await relayerWatch(t.lock_id, id)) remember(t.lock_id, { watched: true }, who);
 }
 
 async function onTakes(e){
@@ -696,13 +706,16 @@ async function onTakes(e){
 }
 
 async function answerTake(t, b){
-  const had = mineFor(t.lock_id);
+  // the wallet this take belongs to: every record of it is kept under that
+  // wallet, also when another one is opened while the chain is asked
+  const who = addrOf();
+  const had = mineFor(t.lock_id, who);
   if (b) b.disabled = true;
   try {
     if (had.id) {
       const payload = JSON.stringify({ type: 'htlc-take-locked', v: 2, network: NET.name, chain: 'tron', lock: t.lock_id, terra_lock_id: had.id });
       await consent('Send your answer', [['Terra lock', '#' + had.id], ['For', human(t.lunc, 6) + ' LUNC to ' + short(t.taker_terra)]],
-        payload, async function (m, st) { st(0); await report(t, had.id, m); }, null, {
+        payload, async function (m, st) { st(0); await report(t, had.id, m, who); }, null, {
           steps: ['Signing and sending your answer'],
           done: () => ({ title: 'Answer sent', text: 'The buyer can claim the LUNC now. The USDT is released to your Tron address when they do.' })
         });
@@ -718,14 +731,14 @@ async function answerTake(t, b){
         else if (r.status === 404 || r.status === 400) notFound = true;
       } catch (e) {}
       if (res && Number(res.code) === 0 && lockIdOfTx(res)) {
-        remember(t.lock_id, { id: lockIdOfTx(res) });
+        remember(t.lock_id, { id: lockIdOfTx(res) }, who);
         // a take the Worker no longer lists: no answer to send, the lock is
         // followed on chain from here and refunded once it expires
         if (t.local) { say('#tr-status', 'Found your LUNC lock #' + lockIdOfTx(res) + ' for this deal. It is followed on chain; if the buyer never claims it, Refund appears here once it expires.'); load(); drawTakes(); return; }
         if (b) b.disabled = false; return answerTake(t, b);
       }
-      if (res && Number(res.code) !== 0) remember(t.lock_id, { tx: null });
-      else if (notFound && now() - (had.at || 0) > 600) remember(t.lock_id, { tx: null });
+      if (res && Number(res.code) !== 0) remember(t.lock_id, { tx: null }, who);
+      else if (notFound && now() - (had.at || 0) > 600) remember(t.lock_id, { tx: null }, who);
       else { say('#tr-status', 'Your lock for this take is still on its way (tx ' + had.tx.slice(0, 10) + '…). Try again in a minute.', true); return; }
     }
     say('#tr-status', 'Checking the buyer’s USDT lock on Tron…');
@@ -755,19 +768,19 @@ async function answerTake(t, b){
       step.msg.lock.timeout = terraTimeoutFor(p, t.terms.timeout, now());
       if (step.msg.lock.timeout < answerFloorFor(p, now())) throw new Error('too late to answer this take safely now. Nothing was locked.');
       if (t.status === 'pending' && windowLeftOf(t) < 60) throw new Error('the answer window for this take is closing. Nothing was locked.');
-      const rec = h => remember(t.lock_id, { tx: h, at: now(), timeout: step.msg.lock.timeout, lunc: t.lunc, usdt: t.terms.amount, offer_id: t.offer_id });
+      const rec = h => remember(t.lock_id, { tx: h, at: now(), timeout: step.msg.lock.timeout, lunc: t.lunc, usdt: t.terms.amount, offer_id: t.offer_id }, who);
       let sent;
-      try { sent = await sendSwap(addrOf(), [step], m, NET, '', fee, rec); }
-      catch (e) { if (/^(rejected \(code|broadcast -> 4)/.test(String(e && e.message))) remember(t.lock_id, { tx: null }); throw e; }
+      try { sent = await sendSwap(who, [step], m, NET, '', fee, rec); }
+      catch (e) { if (/^(rejected \(code|broadcast -> 4)/.test(String(e && e.message))) remember(t.lock_id, { tx: null }, who); throw e; }
       rec(sent.hash);
       st(1);
       const res = await sent.wait();
       if (!res) throw new Error('the lock was sent but is not confirmed yet (tx ' + sent.hash.slice(0, 10) + '…). Refresh in a minute, then press Report.');
       const id = lockIdOfTx(res);
       if (!id) throw new Error('the lock went through but its id was not found (tx ' + sent.hash.slice(0, 10) + '…). Refresh in a minute, then press Report.');
-      remember(t.lock_id, { id: id });
+      remember(t.lock_id, { id: id }, who);
       st(2);
-      await report(t, id, m);
+      await report(t, id, m, who);
       return { id: id, timeout: step.msg.lock.timeout };
     }, 'A transaction: it locks your LUNC on ' + NET.chain + ' for this buyer, then signs your answer. If the buyer never claims, the LUNC comes back to you, ' + backNote() + '.', {
       steps: ['Locking ' + human(c.gross, 6) + ' LUNC on ' + NET.chain, 'Waiting for the block', 'Sending your answer to the buyer'],
@@ -821,7 +834,7 @@ async function watchTakes(){
     let d;
     try { d = await api('/tron/takes?maker=' + encodeURIComponent(me)); } catch (e) { return; }
     if (addrOf() !== me || !d || !Array.isArray(d.takes)) return;
-    TAKES = d.takes; STATS = d.stats || STATS;
+    TAKES = d.takes; TAKES_FOR = me; STATS = d.stats || STATS;
     const waiting = TAKES.filter(t => t.status === 'pending' && windowLeftOf(t) > 0 && !mineFor(t.lock_id).id);
     setWaiting(waiting.length);
     const gone = [...ALERTED.keys()].filter(id => !waiting.some(t => t.lock_id === id));
