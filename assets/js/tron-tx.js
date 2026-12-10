@@ -119,6 +119,52 @@ export async function buildCall(net, { owner, contract, sig, param, callValue = 
   }
   return j.transaction;
 }
+/* ---------- the signing window ----------
+   A node builds a transaction that expires 60 s after its block reference:
+   too short for a phone wallet over WalletConnect, where reading and
+   confirming two screens can take a few minutes (the node then answers
+   TRANSACTION_EXPIRATION_ERROR). The expiration (raw_data field 8, a varint)
+   is moved forward in raw_data_hex and the txID recomputed (sha256 of
+   raw_data_hex), as TronWeb's extendExpiration does; nothing else changes.
+   A node takes an expiration up to 24 h ahead. */
+export const SIGN_WINDOW_MS = 10 * 60 * 1000;
+const fromHex = h => Uint8Array.from((String(h).match(/../g) || []).map(x => parseInt(x, 16)));
+const toHex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+function varintAt(b, i){
+  let v = 0n, shift = 0n;
+  for (;;) {
+    if (i >= b.length) throw new Error('raw_data: truncated');
+    const x = b[i++];
+    v |= BigInt(x & 0x7f) << shift;
+    if (!(x & 0x80)) return [v, i];
+    shift += 7n;
+    if (shift > 63n) throw new Error('raw_data: varint too long');
+  }
+}
+function varint(v){
+  const out = [];
+  v = BigInt(v);
+  do { let x = Number(v & 0x7fn); v >>= 7n; if (v) x |= 0x80; out.push(x); } while (v);
+  return out;
+}
+export async function withExpiration(tx, atMs){
+  const b = fromHex(tx.raw_data_hex);
+  let i = 0, at = -1, end = -1;
+  while (i < b.length) {
+    const [tag, j] = varintAt(b, i);
+    const field = Number(tag >> 3n), wt = Number(tag & 7n);
+    if (wt === 0) { const [, k] = varintAt(b, j); if (field === 8) { at = j; end = k; } i = k; }
+    else if (wt === 2) { const [len, k] = varintAt(b, j); i = k + Number(len); }
+    else if (wt === 1) i = j + 8;
+    else if (wt === 5) i = j + 4;
+    else throw new Error('raw_data: unexpected wire type ' + wt);
+  }
+  if (i !== b.length || at < 0) throw new Error('raw_data: no expiration to move');
+  const nb = Uint8Array.from([...b.slice(0, at), ...varint(atMs), ...b.slice(end)]);
+  const id = new Uint8Array(await crypto.subtle.digest('SHA-256', nb));
+  return Object.assign({}, tx, { raw_data: Object.assign({}, tx.raw_data, { expiration: Number(atMs) }), raw_data_hex: toHex(nb), txID: toHex(id) });
+}
+
 // a read-only call; the 32-byte words it returned, as hex
 export async function constant(net, { owner, contract, sig, param }, fetchImpl = fetch){
   const j = await post(net, '/wallet/triggerconstantcontract', { owner_address: owner || contract, contract_address: contract,

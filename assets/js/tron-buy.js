@@ -75,7 +75,9 @@ async function rules(){
 
 /* ---------------- the Tron wallet ---------------- */
 function showWallet(w){
-  $('#tr-tw-name').textContent = w ? w.name + ' connected' : 'Tron wallet';
+  // a wallet on a phone over WalletConnect says so: its name alone (often
+  // "TronLink") reads like the browser extension, whose prompts then never come
+  $('#tr-tw-name').textContent = w ? w.name + (w.kind === 'walletconnect' ? ' via WalletConnect (on your phone)' : ' connected') : 'Tron wallet';
   $('#tr-tw-addr').textContent = w ? short(w.address) + ' · pays the USDT' : 'Pays the USDT. Not connected.';
   $('#tr-tw-btns').hidden = !!w;
   $('#tr-tw-off').hidden = !w;
@@ -161,7 +163,7 @@ function quote(){
   $('#tr-bb-msg').textContent = msg;
   $('#tr-bb-msg').classList.toggle('bad', !!q.err);
   $('#tr-bb-pay').disabled = !!msg || nf === null || !relayerUrl();
-  $('#tr-bb-pay').textContent = w ? 'Pay with ' + w.name : 'Pay with Tron wallet';
+  $('#tr-bb-pay').textContent = w ? 'Pay with ' + w.name + (w.kind === 'walletconnect' ? ' (phone)' : '') : 'Pay with Tron wallet';
 }
 
 /* ---------------- paying ---------------- */
@@ -169,7 +171,8 @@ function quote(){
 // spec.another(signed): whether a transaction the wallet rebuilt is still
 // acceptable (only an approve with another cap); any other change is refused
 async function call(w, spec, onSigned){
-  const tx = await TX.buildCall(TRON, Object.assign({ owner: w.address }, spec));
+  // a window of a few minutes to read and confirm in the wallet (a phone over WalletConnect)
+  const tx = await TX.withExpiration(await TX.buildCall(TRON, Object.assign({ owner: w.address }, spec)), Date.now() + TX.SIGN_WINDOW_MS);
   const signed = await w.sign(tx);
   if (!signed || !signed.signature) throw new Error('the Tron wallet returned no signature; nothing was sent');
   if (signed.txID !== tx.txID && !(spec.another && await spec.another(signed))) throw new Error('the Tron wallet returned another transaction than the one built here; nothing was sent');
@@ -181,6 +184,37 @@ async function call(w, spec, onSigned){
   return txid;
 }
 
+/* Each Pay registers the buy (an intent) before paying, and the Worker lets a
+   buyer have only a few started and not finished: a Pay that was then not
+   paid (cancelled, expired) still counts until its intent ends. With the count
+   full, the screen reads when the first of this wallet's unpaid intents ends
+   and counts down to it, Pay disabled meanwhile. */
+const ROOM = { me: '', at: 0, timer: 0 };
+const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+async function waitForRoom(me, m){
+  const max = (String(m).match(/at most (\d+)/) || [, ''])[1];
+  const all = buysOf(me);
+  const ids = Object.keys(all).filter(k => all[k] && all[k].intent && !all[k].lockTx && (all[k].stage === 'cancelled' || all[k].stage === 'paying')).slice(-6);
+  const ends = [];
+  await Promise.all(ids.map(async k => {
+    try { const i = await api('/tron/intents/' + k); if (i && i.state === 'open' && Number(i.expires) > now()) ends.push(Number(i.expires)); } catch (e) {}
+  }));
+  const head = 'You already have ' + (max || 'the most') + ' buys started and not finished: each Pay registers one before paying, and one that was not paid still counts until it ends.';
+  clearInterval(ROOM.timer);
+  ROOM.me = me; ROOM.at = ends.length ? Math.min.apply(null, ends) : 0;
+  const btn = $('#tr-bb-pay');
+  if (!ROOM.at) { say('#tr-bb-msg', head + ' Finish the ones under Your buys or wait for them to end, then press Pay again. Nothing was paid.', true); return; }
+  const tick = () => {
+    const left = ROOM.at - now();
+    if (addrOf() !== me) { clearInterval(ROOM.timer); return; }
+    if (left <= 0) { clearInterval(ROOM.timer); ROOM.at = 0; btn.disabled = false; say('#tr-bb-msg', 'You can press Pay again now.'); return; }
+    btn.disabled = true;
+    say('#tr-bb-msg', head + ' You can press Pay again in ' + mmss(left) + '. Nothing was paid.', true);
+  };
+  tick();
+  ROOM.timer = setInterval(tick, 1000);
+}
+
 async function pay(){
   const q = buyTerms();
   if (!q || q.err) return;
@@ -190,6 +224,7 @@ async function pay(){
   if (!me) { say('#tr-bb-msg', 'Open a wallet first.', true); return; }
   if (!w) { say('#tr-bb-msg', 'Connect a Tron wallet first.', true); return; }
   if (!(await needTerms())) { say('#tr-bb-msg', 'Accept the Terms of Use to buy.', true); return; }
+  if (ROOM.me === me && ROOM.at > now()) return;          // the countdown below is running
   btn.disabled = true;
   let id = null;
   try {
@@ -245,23 +280,34 @@ async function pay(){
       } catch (e) {
         if (!(e && (e.code === 'intents_full' || e.code === 'rate_limited'))) {
           saveBuyOf(me, id, { stage: 'cancelled' });
-          say('#tr-bb-msg', (e && e.message ? e.message : String(e)) + ' Nothing was paid.', true);
+          const m = e && e.message ? e.message : String(e);
+          // each Pay registers the buy before paying; one that was then not paid
+          // still counts until it ends on its own
+          if (/takes per buyer can wait/.test(m)) await waitForRoom(me, m);
+          else say('#tr-bb-msg', m + ' Nothing was paid.', true);
           return;
         }
       }
     }
     const need = bt.amount + bt.fee;
+    // the approve asks for whole USDT, rounded up: the TronLink extension shows a
+    // cap of 1.000386 as "1" and signs that, which the lock then cannot use.
+    // The cap only lets the swap contract take USDT inside a lock this wallet
+    // signs, for exactly that lock's amount.
+    const cap = (need + 999999n) / 1000000n * 1000000n;
     if (allowed < need) {
-      say('#tr-bb-msg', 'Sign 1 of 2 in ' + w.name + ': let the swap contract take ' + usdtTxt(need) + ' USDT. If ' + w.name +
-        ' asks for a spending cap, enter ' + usdtTxt(need) + ' (or more).');
+      // TronLink may show the cap filled in, or an empty "Custom spending cap" field:
+      // the number to type is said first and plainly
+      say('#tr-bb-msg', 'Sign 1 of 2 in ' + w.name + '. If it asks for a spending cap, enter ' + usdtTxt(cap) + ' (USDT). ' +
+        'It lets the swap contract take up to ' + usdtTxt(cap) + ' USDT; this buy uses ' + usdtTxt(need) + '.');
       const [owner, token, spender] = await Promise.all([tronHexOf(w.address), tronHexOf(TRON.usdt), tronHexOf(TRON.htlc)]);
-      await call(w, { contract: TRON.usdt, sig: TX.SIG.approve, param: await TX.encodeApprove(TRON.htlc, need), feeLimit: APPROVE_LIMIT,
+      await call(w, { contract: TRON.usdt, sig: TX.SIG.approve, param: await TX.encodeApprove(TRON.htlc, cap), feeLimit: APPROVE_LIMIT,
         another: async signed => { const a = await TX.approveOf(signed); return !!a && a.owner === owner && a.token === token && a.spender === spender; } });
       // the cap as Tron holds it now, whatever was typed in the wallet
       const now2 = await TX.usdtAllowance(TRON, w.address, TRON.htlc);
       if (now2 < need) {
         saveBuyOf(me, id, { stage: 'cancelled' });
-        say('#tr-bb-msg', 'The spending cap set in ' + w.name + ' is ' + usdtTxt(now2) + ' USDT, below the ' + usdtTxt(need) + ' this buy needs. Nothing was locked: press Pay again and enter at least ' + usdtTxt(need) + '.', true);
+        say('#tr-bb-msg', 'The spending cap set in ' + w.name + ' is ' + usdtTxt(now2) + ' USDT, below the ' + usdtTxt(need) + ' this buy needs. Nothing was locked: press Pay again and keep a cap of ' + usdtTxt(cap) + ' USDT or more.', true);
         return;
       }
     }
@@ -275,12 +321,14 @@ async function pay(){
   } catch (e) {
     const m = String(e && e.message || e);
     const b = id && buysOf(me)[id];
-    const rejected = /reject|declin|cancel|denied|refus/i.test(m);
+    // turned down in the wallet; not a node refusing a transaction (e.refused), as
+    // in "Tron refused the transaction: TRANSACTION_EXPIRATION_ERROR"
+    const rejected = !(e && e.refused) && /reject|declin|cancel|denied|refus/i.test(m);
     if (b && b.stage === 'paying') saveBuyOf(me, id, { stage: 'cancelled' });
     say('#tr-bb-msg', b && b.stage === 'sent' ? 'Your lock was sent; this wallet follows it on Tron (see Your buys).'
       : rejected ? 'Cancelled in the Tron wallet. Nothing was locked.' : m + (b && b.stage !== 'sent' ? ' Nothing was locked.' : ''), !(b && b.stage === 'sent'));
     if (!e || !e.pending) report_('tron-buy', e);
-  } finally { btn.disabled = false; drawBuys(); }
+  } finally { btn.disabled = ROOM.me === me && ROOM.at > now(); drawBuys(); }
 }
 
 // the take, told to the Worker (the intent may have done it already: 200)
@@ -355,7 +403,9 @@ async function watchBuys(){
           else if (st === 'open') { if (b.stage === 'paying') saveBuyOf(me, id, { stage: 'sent' }); await announce(me, id); }
           else if (st === 'refunded') saveBuyOf(me, id, { stage: 'refunded' });
           else if (st === 'claimed') saveBuyOf(me, id, { stage: 'claiming' });
-          else if (now() - Number(b.sentAt || b.created) > 600) saveBuyOf(me, id, { stage: 'cancelled', problem: null });     // the lock never landed: nothing moved
+          // the lock never landed: nothing moved. Not before the two signing
+          // windows (approve, lock) and a margin have passed
+          else if (now() - Number(b.sentAt || b.created) > 2 * TX.SIGN_WINDOW_MS / 1000 + 300) saveBuyOf(me, id, { stage: 'cancelled', problem: null });
         } else if ((b.stage === 'announced' || b.stage === 'unanswered') && now() >= Number(b.terms.timeout)) {
           // the Tron lock has ended: whether the USDT can come back is read
           // from Tron with the saved terms, not from the offers service

@@ -102,4 +102,21 @@ ok('a spender other than the pinned contract shows', (await T.approveOf({ txID: 
   owner_address: OWNER, contract_address: NET.usdt, data: T.APPROVE_SELECTOR + (await T.encodeApprove(MY_TRON, 1n)) } } }] } })).spender === await H.tronHex(MY_TRON));
 ok('the approve selector is keccak("approve(address,uint256)")', hex(H.keccak256(new TextEncoder().encode(T.SIG.approve))).slice(0, 8) === T.APPROVE_SELECTOR);
 
+group('the signing window (a phone over WalletConnect)');
+{
+  // a node-built transaction, and the same one with a later expiration, both encoded
+  // by TronWeb (utils.transaction.txJsonToPb / txPbToRawDataHex / txPbToTxID)
+  const raw = { contract: [{ type: 'TriggerSmartContract' }], expiration: 1796914000000 };
+  const tx = { visible: false, raw_data: raw, raw_data_hex: '0a021a2b22080123456789abcdef4080e1ae83a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347', txID: 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722' };
+  const out = await T.withExpiration(tx, 1796914600000);
+  ok('raw_data_hex is TronWeb\u2019s with the new expiration', out.raw_data_hex === '0a021a2b22080123456789abcdef40c0b0d383a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347');
+  ok('the txID is its sha256, as TronWeb computes it', out.txID === '3abdc56368eceabc9c5b29642522d4b663e5d508802930c0e883bd6ac72a14cb');
+  ok('raw_data.expiration follows, the rest of the transaction is kept', out.raw_data.expiration === 1796914600000 && out.raw_data.contract === raw.contract && out.visible === false);
+  ok('the original is not changed', tx.raw_data.expiration === 1796914000000 && tx.txID === 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722');
+  let bad = '';
+  try { await T.withExpiration({ raw_data: {}, raw_data_hex: '0a021a2b' }, 1); } catch (e) { bad = e.message; }
+  ok('raw data without an expiration is refused, not signed as is', /no expiration/.test(bad), bad);
+  ok('the window is ten minutes', T.SIGN_WINDOW_MS === 600000);
+}
+
 report();

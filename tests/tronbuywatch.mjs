@@ -39,7 +39,8 @@ function load(env){
   };
   const calls = [], notes = [];
   const TX = Object.assign({}, REAL_TX, {
-    buildCall: async (net, spec) => { calls.push(['build', spec.sig]); return { txID: 'aa'.repeat(32), raw_data: { expiration: Date.now() + 60000 } }; },
+    // a node-built transaction (TronWeb-encoded raw data); the screen moves its expiration
+    buildCall: async (net, spec) => { calls.push(['build', spec.sig]); return { txID: 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722', raw_data: { expiration: 1796914000000 }, raw_data_hex: '0a021a2b22080123456789abcdef4080e1ae83a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347' }; },
     broadcast: env.broadcast || (async (net, s) => { calls.push(['broadcast']); return s.txID; }),
     waitReceipt: env.waitReceipt || (async () => ({ ok: true, result: 'SUCCESS' })),
     receipt: env.receipt || (async () => null),
@@ -54,21 +55,21 @@ function load(env){
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
     sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: () => '0', notify: n => { notes.push(n); if (env.notify) env.notify(n); },
     currentLang: () => 'en', formatRaw: r => String(r),
-    api: env.api, consent: async () => null, say: () => {}, human: r => String(r), left: s => s + 's', esc: x => String(x),
+    api: env.api, consent: async () => null, say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: r => String(r), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
     PAUSED_MSG: '', LABS: false, clockProblem: async () => '', feeFor: async () => null, feeLine: () => [],
     pinTronPolicy: () => ({}), lockState: env.lockState, usdtFor: () => 0n, tronFeeFor: () => 0n, tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
-    localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: () => 0, setTimeout: () => 0,
+    localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: () => 0,
     navigator: {}, crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys };';
+    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
   const press = async () => { await M.refund(A, ID, { disabled: false }); await flush(); };
-  return { M, buy, html, press, calls, store, notes };
+  return { M, buy, html, press, calls, store, notes, el };
 }
 const down = status => async () => { throw Object.assign(new Error('offers service: ' + status), { status }); };
 const hasRefund = h => /tr-refund-buy/.test(h);
@@ -130,6 +131,8 @@ group('#97 review 2: a refund that failed is offered again');
   const E = load({ buys: record('unanswered', t0() - 60, { refundable: true }), api: down(503), lockState: async () => 'open', waitReceipt: async () => null });
   await E.press();
   ok('not in a block yet: kept as sent, no second button', E.buy().stage === 'refunding' && !hasRefund(E.html()));
+  ok('the refund was signed with the ten-minute window, and its expiration is what the watcher waits for',
+    E.buy().refundExp > Date.now() + 9 * 60000 && E.buy().refundExp <= Date.now() + 10 * 60000, String(E.buy().refundExp - Date.now()));
 }
 
 group('#97 review 2: after a restart, the saved refund is reconciled with the chain');
@@ -269,6 +272,42 @@ for (const what of ['the LUNC receipt', 'the USDT refund']) {
   P.fire('frontier:wallet', { addr: A });
   ok(what + ': shown when A reopens', (what === 'the LUNC receipt' ? /Received/ : /USDT is back/).test(P.shown() || ''), P.shown());
 }
+
+group('messages');
+ok('a node refusing a transaction (expired, …) is not reported as cancelled in the wallet',
+  /const rejected = !\(e && e\.refused\) && \/reject\|declin\|cancel\|denied\|refus\/i\.test\(m\);/.test(src));
+ok('a WalletConnect wallet says it is on the phone', /' via WalletConnect \(on your phone\)'/.test(src));
+group('the count of started buys is full: a countdown to the first one that ends');
+{
+  const t = t0();
+  const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 }, a2: { intent: true, stage: 'cancelled', created: t - 600 },
+    a3: { intent: true, stage: 'paying', created: t - 60 }, paid: { intent: true, stage: 'announced', lockTx: 'x' } };
+  const asked = [];
+  let tick = null;
+  const E = load({ buys, setInterval: f => { tick = f; return 1; },
+    api: async p => { asked.push(p); const k = p.split('/').pop(); return { state: 'open', expires: { a1: t + 299, a2: t + 600, a3: t + 1140 }[k] }; },
+    lockState: async () => 'none' });
+  E.store.set(KEY, JSON.stringify(buys));
+  await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait, counting the ones registered and not paid yet');
+  const msg = () => E.el('tr-bb-msg').textContent;
+  ok('the unpaid intents of this wallet are read, not the paid one', asked.length === 3 && !asked.some(p => p.endsWith('/paid')), asked.join(','));
+  ok('the message counts down to the first that ends', /3 buys started and not finished/.test(msg()) && /Pay again in 4:5\d/.test(msg()), msg());
+  ok('Pay is off meanwhile', E.el('tr-bb-pay').disabled === true);
+  const real = Date.now;
+  Date.now = () => real() + 300000;
+  try { tick(); } finally { Date.now = real; }
+  ok('at zero: Pay is back, and the screen says so', E.el('tr-bb-pay').disabled === false && /You can press Pay again now/.test(msg()), msg());
+}
+{
+  const E = load({ buys: {}, api: async () => { throw new Error('404'); }, lockState: async () => 'none' });
+  await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
+  ok('no unpaid intent found here (another device): no countdown, a plain explanation', /Finish the ones under Your buys/.test(E.el('tr-bb-msg').textContent) && !E.el('tr-bb-pay').disabled);
+}
+
+ok('the approve asks for whole USDT, rounded up (the extension shows and signs 1.000386 as 1)',
+  /const cap = \(need \+ 999999n\) \/ 1000000n \* 1000000n;/.test(src) && /TX\.encodeApprove\(TRON\.htlc, cap\)/.test(src) && !/encodeApprove\(TRON\.htlc, need\)/.test(src));
+ok('a full count of started buys goes to the countdown', /if \(\/takes per buyer can wait\/\.test\(m\)\) await waitForRoom\(me, m\);/.test(src));
+ok('a buy is not given up as unpaid inside the two signing windows', /> 2 \* TX\.SIGN_WINDOW_MS \/ 1000 \+ 300\) saveBuyOf\(me, id, \{ stage: 'cancelled'/.test(src));
 
 group('refundOutcome');
 const RO = REAL_TX.refundOutcome, n = t0();

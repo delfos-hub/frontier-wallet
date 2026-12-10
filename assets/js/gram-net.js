@@ -59,7 +59,7 @@ const NETS = {
     // A network without a `tron` entry shows the Tron card as coming soon.
     tron: {
       api: 'https://nile.trongrid.io',
-      htlc: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1',        // contracts/htlc-tron HtlcTron, deployed on Nile 23 Nov 2026
+      htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j',        // contracts/htlc-tron HtlcTron, deployed on Nile 23 Nov 2026
       usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf',        // the test USDT-TRC20 the e2e runs use
       fee_to: 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp',      // the testnet treasury
       relayer: 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp',     // the testnet relayer's Tron address
