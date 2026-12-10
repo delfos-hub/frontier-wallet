@@ -251,3 +251,20 @@ export async function waitReceipt(net, txid, { tries = 30, pause = 3000, sleep =
   }
   return null;
 }
+
+/* ---------- what a buy costs, before anything is signed (#86, Nans) ----------
+   The relayer's network fee (the quote for this offer), the buyer's own approve
+   and lock (energy measured on Nile, 10 Dec 2026, at the quote's energy price,
+   plus bandwidth), and, when the TRX price is known, all of it in USD with the
+   Delfos fee and as a share of the deal. Amounts in sun / micro-USDT. */
+export const LOCK_ENERGY = 87000n, APPROVE_ENERGY = 23000n, BANDWIDTH_SUN = 1000000n;
+export function buyCost({ usdt, fee, networkFee, energyPrice, trxUsd, approve = true }){
+  const own = (LOCK_ENERGY + (approve ? APPROVE_ENERGY : 0n)) * BigInt(energyPrice || 0) + BANDWIDTH_SUN;
+  const trx = BigInt(networkFee) + own;
+  const px = Number(trxUsd);
+  if (!(px > 0)) return { ownSun: own, trxSun: trx, trxUsd: null, feesUsd: null, pct: null };
+  const trxUsdMicro = BigInt(Math.round(Number(trx) * px));
+  const feesUsd = BigInt(fee) + trxUsdMicro;
+  return { ownSun: own, trxSun: trx, trxUsd: trxUsdMicro, feesUsd: feesUsd,
+    pct: BigInt(usdt) > 0n ? Number(feesUsd * 10000n / BigInt(usdt)) / 100 : null };
+}

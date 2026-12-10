@@ -132,12 +132,14 @@ async function openBuy(id){
   $('#tr-buybox').hidden = false;
   QUOTE = null;
   quote();
-  loadQuote();
+  loadQuote(o.id);
   $('#tr-buybox').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 let QUOTE = null;
-async function loadQuote(){
-  try { QUOTE = await api('/tron/quote'); } catch (e) { QUOTE = null; }
+// the quote for this offer: the relayer's claim is cheaper when the seller and
+// the treasury already hold USDT (#86)
+async function loadQuote(offerId){
+  try { QUOTE = await api('/tron/quote?offer=' + encodeURIComponent(offerId)); } catch (e) { QUOTE = null; }
   quote();
 }
 function buyTerms(){
@@ -156,13 +158,19 @@ function quote(){
   const q = buyTerms();
   if (!q) return;
   const nf = QUOTE ? BigInt(QUOTE.network_fee) : null;
+  const c = nf !== null ? TX.buyCost({ usdt: q.usdt, fee: q.fee, networkFee: nf, energyPrice: QUOTE.energy_price, trxUsd: QUOTE.trx_usd }) : null;
+  const usd = v => '$' + usdtTxt(v);
   $('#tr-bb-sum').innerHTML =
     '<div><span>You pay</span><b>' + usdtTxt(q.usdt + q.fee) + ' USDT' + (nf !== null ? ' + ' + trxTxt(nf) + ' TRX' : '') + '</b></div>' +
     '<div><span>Price</span><b>' + usdtTxt(q.usdt) + ' USDT to the seller</b></div>' +
     '<div><span>Delfos fee</span><b>' + usdtTxt(q.fee) + ' USDT (' + (TRON.fee_bps / 100) + '%, at least ' + usdtTxt(TRON.min_fee) + ')</b></div>' +
     '<div><span>Fee goes to</span><b title="' + esc(TRON.fee_to) + '">Delfos Hub treasury ' + esc(short(TRON.fee_to)) + '</b></div>' +
     '<div><span>Network fee</span><b>' + (nf !== null ? trxTxt(nf) + ' TRX to the relayer for the claim' : 'reading…') + '</b></div>' +
-    '<div><span>Keep in the Tron wallet</span><b>about ' + (nf !== null ? trxTxt(nf + ENERGY_TRX) : '25') + ' TRX for the fees of approving and locking</b></div>' +
+    '<div><span>Your approve and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy, less if this wallet has approved enough before' : 'reading…') + '</b></div>' +
+    '<div><span>All fees</span><b>' + (!c ? 'reading…' : c.feesUsd === null
+      ? usdtTxt(q.fee) + ' USDT + about ' + trxTxt(c.trxSun) + ' TRX'
+      : 'about ' + usd(c.feesUsd) + ', ' + c.pct.toFixed(1) + '% of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(QUOTE.trx_usd).toFixed(3) + ')') + '</b></div>' +
+    '<div><span>Keep in the Tron wallet</span><b>about ' + (c ? trxTxt(c.trxSun) : '25') + ' TRX for the network fee, approving and locking</b></div>' +
     '<div><span>You receive</span><b>' + (q.lunc > 0n ? human(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
@@ -300,7 +308,7 @@ async function pay(){
     // (#86, item 4): the registration is signed with the Terra key, so the
     // wallet must be open with its PIN
     if (!S.MNEMONIC) { say('#tr-bb-msg', 'Open the wallet with your PIN first: each buy is registered with the offers service before anything is paid.', true); return; }
-    const qt = await api('/tron/quote');
+    const qt = await api('/tron/quote?offer=' + encodeURIComponent(fresh.id));
     const nf = BigInt(qt.network_fee);
     // the paying address must hold it all before anything is signed
     const [usdt, trx, allowed] = await Promise.all([TX.usdtBalance(TRON, w.address), TX.trxBalance(TRON, w.address), TX.usdtAllowance(TRON, w.address, TRON.htlc)]);

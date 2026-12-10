@@ -423,6 +423,7 @@ group('#86 item 4: no Tron payment without a registered buy, and the pause read 
     fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
   const offer = (over = {}) => Object.assign({ id: 'o1', price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
     remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const quoted = [];
   const run = async ({ mnemonic = 'm', fresh = offer(), intents = async () => ({}) } = {}) => {
     const asked = [];
     const E = load({ buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: mnemonic }, toRaw: () => '10000000', pin: () => POLICY,
@@ -432,7 +433,7 @@ group('#86 item 4: no Tron payment without a registered buy, and the pause read 
         if (p === '/tron/policy') return {};
         if (p.startsWith('/tron/offers/')) return fresh;
         if (p.startsWith('/tron/holds/')) return {};
-        if (p === '/tron/quote') return { network_fee: '13960000' };
+        if (p.startsWith('/tron/quote')) { quoted.push(p); return { network_fee: '13960000' }; }
         if (p === '/tron/intents') return intents(body);
         return {};
       } });
@@ -461,6 +462,7 @@ group('#86 item 4: no Tron payment without a registered buy, and the pause read 
   r = await run();
   ok('registered: the approve is the next thing signed', r.asked.includes('/tron/intents') && r.signed.length >= 1 && /approve/.test(r.signed[0][1]), JSON.stringify(r.signed));
   ok('and the buy keeps when it was registered', (Object.values(r.E.M.buysOf(A))[0] || {}).intent === true);
+  ok('the quote asked is the one for this offer (its seller’s and the treasury’s USDT)', quoted.length && quoted.every(p => p === '/tron/quote?offer=o1'), quoted.join(','));
 }
 
 group('refundOutcome');

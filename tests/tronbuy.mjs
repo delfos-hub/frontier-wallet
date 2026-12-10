@@ -144,4 +144,17 @@ group('the signing window (a phone over WalletConnect)');
   ok('the window is ten minutes', T.SIGN_WINDOW_MS === 600000);
 }
 
+group('#86: what a buy costs before signing');
+{
+  // Nans' numbers: 100 USDT, 1 USDT fee, quote 10.36 TRX (both receivers hold USDT), 100 sun energy, TRX at 0.271
+  const c = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 100, trxUsd: 0.271 });
+  ok('own approve + lock: 110,000 energy at 100 sun + 1 TRX bandwidth = 12 TRX', c.ownSun === 12000000n, String(c.ownSun));
+  ok('all TRX: 22.36', c.trxSun === 22360000n, String(c.trxSun));
+  ok('in USD: 22.36 x 0.271 = 6.06 + the 1 USDT fee = 7.06', c.feesUsd === 7059560n, String(c.feesUsd));
+  ok('as a share of the deal: 7.05%', c.pct === 7.05, String(c.pct));
+  const a = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 100, trxUsd: 0.271, approve: false });
+  ok('already approved: the approve energy is left out', a.ownSun === 9700000n);
+  const n = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 100, trxUsd: null });
+  ok('no TRX price: TRX only, no USD or share', n.feesUsd === null && n.pct === null && n.trxSun === 22360000n);
+}
 report();
