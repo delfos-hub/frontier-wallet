@@ -3631,3 +3631,14 @@ html.dk .to-top{right:34px;bottom:30px}
 @media (prefers-reduced-motion:reduce){.xt-dot{animation:none}}
 .tr-offer.flash{animation:gxFlash 1.8s ease-out 1}
 @media (prefers-reduced-motion:reduce){.tr-offer.flash{animation:none}}
+
+/* the buyer's Tron wallet line and the WalletConnect pairing (tron-buy.js) */
+.tr-tw-btns{display:flex;gap:8px;flex:none}
+.tr-tw-btns[hidden]{display:none}
+.tr-wc{display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px;border-radius:16px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);text-align:center}
+.tr-wc[hidden],#tr-buys-head[hidden],#tr-tw-off[hidden],#tr-tw-wc[hidden]{display:none}
+.tr-wc p{margin:0;font-size:13px;opacity:.85}
+.tr-wc-qr{width:220px;max-width:70vw;background:#fff;border-radius:12px;padding:6px}
+.tr-wc-qr svg{display:block;width:100%;height:auto}
+.tr-wc-acts{display:flex;gap:12px;align-items:center}
+.tr-refund-note{color:#E8C840}

@@ -286,7 +286,8 @@ function drawBook(){
         '<span>' + human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' LUNC · ' +
         usdtTxt(usdtFor(o.min_lunc, o.price)) + '–' + usdtTxt(usdtFor(o.max_lunc, o.price)) + ' USDT · ends in ' + left(o.expires - now()) +
         ((s.answered || s.unanswered) ? ' · seller ' + (s.answered || 0) + ' answered, ' + (s.unanswered || 0) + ' missed' : '') + '</span></div>' +
-      (mine ? '<span class="gx-tag tr-yours">your offer</span>' : '') +
+      (mine ? '<span class="gx-tag tr-yours">your offer</span>' :
+        '<button class="btn solid gx-answer tr-buy-btn" type="button" data-id="' + esc(o.id) + '">Buy</button>') +
     '</div>';
   }).join('');
 }

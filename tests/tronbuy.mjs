@@ -1,0 +1,105 @@
+/* The buyer's side of the USDT <-> LUNC swap, as shipped (assets/js/tron-tx.js).
+
+   What the buyer's wallet builds and signs is worked out here, from the terms
+   this device made: the lock call's bytes must be exactly the lock id's
+   preimage (or the lock is not the one announced), the approve must name the
+   pinned contract, the timeout must outlast the whole swap. Then the check of
+   the seller's Terra lock before the secret leaves the device, and the
+   TronGrid calls with fetch replaced. */
+import path from 'path';
+import { pathToFileURL } from 'url';
+import { ok, group, report } from './harness.mjs';
+
+const SRC = path.resolve(process.argv[2] || 'assets/js');
+const H = await import(pathToFileURL(path.join(SRC, 'tron-htlc.js')).href);
+const T = await import(pathToFileURL(path.join(SRC, 'tron-tx.js')).href);
+const hex = u => Array.from(u, b => b.toString(16).padStart(2, '0')).join('');
+const fromHex = h => new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));
+
+const MY_TRON = 'TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWD', BUYER_TRON = 'TLJpMBDgaXN7XufujoNFEwB4kjfKQgoM4N';
+const FEE_TO = 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp', RELAYER = 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp', HTLC = 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1';
+const VEC = { hash: 'ab'.repeat(32), amount: '6000', fee: '1000000', network_fee: '13960000', timeout: 1800000000,
+  taker_ref: 'cd'.repeat(32), recipient: MY_TRON, refund_to: BUYER_TRON, fee_to: FEE_TO, relayer: RELAYER };
+
+group('the calls the Tron wallet signs');
+const enc = await T.encodeTerms(VEC);
+ok('lock(Terms) carries ten words', enc.length === 640);
+ok('and they are the lock id’s preimage (the Worker’s vector)', hex(H.keccak256(fromHex(enc))) === 'f8e4f2127e39875b9d8b96151dbdee8742c065a67d7a7afbaa512bfc5b19ff84');
+ok('the recipient word is the seller’s Tron address', enc.slice(6 * 64, 7 * 64) === '0'.repeat(24) + 'e42b420434518b231d24f9d6314f1a6b34e432ab');
+const ap = await T.encodeApprove(HTLC, 1006000n);
+ok('approve(spender, amount): the spender word and the amount word', ap.length === 128 && ap.slice(64) === (1006000).toString(16).padStart(64, '0'));
+let err = '';
+try { await T.encodeApprove('TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWE', 1n); } catch (e) { err = e.message; }
+ok('a mistyped address is refused before anything is built', /not a Tron address/.test(err));
+ok('the call signatures are HtlcTron’s', T.SIG.lock === 'lock((bytes32,uint256,uint256,uint256,uint64,bytes32,address,address,address,address))' && T.SIG.refund.startsWith('refund(('));
+
+group('the buyer’s terms');
+const TEST = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300 };
+const MAIN = { answer_window_sec: 1800, t_terra_sec: 21600, terra_gap_sec: 86400, min_tron_left_sec: 3300 };
+ok('testnet: the Tron lock outlasts answer + Terra lock + gap + slack (70 min)', T.tronTimeoutFor(TEST, 0) === 4200);
+ok('mainnet: about 31 h, like the GRAM side’s 30 h', T.tronTimeoutFor(MAIN, 0) === 111000);
+ok('never less than the Worker’s min_tron_left plus room to announce', T.tronTimeoutFor({ ...TEST, t_terra_sec: 0, terra_gap_sec: 0, answer_window_sec: 0 }, 0) === 3900);
+// the seller's Terra lock at the end of the answer window still leaves the gap
+const p = { ...TEST, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER };
+ok('a seller answering at the window’s end still gets a full Terra lock', Math.min(900 + 1200, T.tronTimeoutFor(TEST, 0) - 900 - H.MARGIN) === 2100);
+const ME = 'terra1x6ssv5nvukgzuqd3ztmt3sy8uqmyl4qk8nwc3n';
+const bt = await T.buyerTerms({ policy: p, offer: { id: 'o1', price: '40000000', maker_tron: MY_TRON }, me: ME, lunc: 500000000n,
+  refundTo: BUYER_TRON, networkFee: 13960000n, hash: 'ab'.repeat(32), now: 1000 });
+ok('pays the offer’s Tron address', bt.terms.recipient === MY_TRON);
+ok('the USDT for the LUNC at the offer’s price, rounded up', bt.terms.amount === '20000' && bt.amount === 20000n);
+ok('the Delfos fee by the pinned rules (here the 1 USDT minimum)', bt.terms.fee === '1000000');
+ok('the pinned treasury and relayer, the quoted network fee', bt.terms.fee_to === FEE_TO && bt.terms.relayer === RELAYER && bt.terms.network_fee === '13960000');
+ok('the refund goes to the paying address', bt.terms.refund_to === BUYER_TRON);
+ok('committed to this buy (taker, offer, amount)', bt.terms.taker_ref === await H.takeRefOf(ME, 'o1', 500000000n));
+ok('the id is the lock id of these terms', bt.id === await H.lockIdOf(bt.terms));
+
+group('the seller’s Terra lock, before the secret leaves the device');
+const NOW = 1_800_000_000;
+const b = { hash: 'ab'.repeat(32), lunc: '500000000', terms: { timeout: NOW + 4200 } };
+const lock = { status: 'open', hash: 'ab'.repeat(32), recipient: ME, asset: { native: { denom: 'uluna' } }, amount: '502512563', timeout: NOW + 1200 };
+const chk = (l, over = {}) => T.sellerLockProblems(Object.assign({ reads: [l], b: b, me: ME, taxBps: 50, terraGap: 900, claimMargin: 300, now: NOW }, over));
+ok('a right lock passes', chk(lock).length === 0, chk(lock).join('; '));
+ok('another hash: refused', chk({ ...lock, hash: 'ee'.repeat(32) }).includes('another hash'));
+ok('paying someone else: refused', chk({ ...lock, recipient: 'terra1other' }).includes('it does not pay you'));
+ok('not LUNC: refused', chk({ ...lock, asset: { native: { denom: 'uusd' } } }).includes('it is not LUNC'));
+ok('too little after the burn tax: refused', chk({ ...lock, amount: '500000000' }).some(x => /burn tax/.test(x)));
+ok('ending too soon to claim: refused', chk({ ...lock, timeout: NOW + 200 }).some(x => /too soon/.test(x)));
+ok('ending too late for the seller to be paid: refused', chk({ ...lock, timeout: NOW + 4200 - 600 }).some(x => /too late/.test(x)));
+ok('already claimed: refused', chk({ ...lock, status: 'claimed' }).some(x => /claimed/.test(x)));
+ok('a node that does not answer: not handed over', chk(null, { reads: [lock, null] }).some(x => /could not be read/.test(x)));
+ok('two nodes that disagree: not handed over', chk(null, { reads: [lock, { ...lock, recipient: 'terra1other' }] }).some(x => /disagree/.test(x)));
+
+group('TronGrid, with fetch replaced');
+const NET = { api: 'https://nile.test', htlc: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' };
+const fake = (out, status = 200) => { const f = async (url, init) => { f.last = { url, body: JSON.parse(init.body) }; return new Response(JSON.stringify(out), { status }); }; return f; };
+let f = fake({ result: { result: true }, transaction: { txID: 'aa', raw_data: {} } });
+const tx = await T.buildCall(NET, { owner: BUYER_TRON, contract: HTLC, sig: T.SIG.lock, param: enc, callValue: 13960000n, feeLimit: 150000000 }, f);
+ok('the call is built by the node from this wallet’s bytes', tx.txID === 'aa' && f.last.url === 'https://nile.test/wallet/triggersmartcontract' &&
+  f.last.body.parameter === enc && f.last.body.call_value === 13960000 && f.last.body.owner_address === BUYER_TRON && f.last.body.visible === true);
+err = '';
+try { await T.buildCall(NET, { owner: BUYER_TRON, contract: HTLC, sig: 'x', param: '', feeLimit: 1 }, fake({ result: { code: 'CONTRACT_VALIDATE_ERROR', message: Buffer.from('balance is not sufficient').toString('hex') } })); } catch (e) { err = e.message; }
+ok('a node that refuses to build says why', /balance is not sufficient/.test(err), err);
+ok('a balance is read from the token’s answer', (await T.usdtBalance(NET, BUYER_TRON, fake({ constant_result: ['0'.repeat(58) + '0f4240'] }))) === 1000000n);
+ok('TRX from the account', (await T.trxBalance(NET, BUYER_TRON, fake({ balance: 25000000 }))) === 25000000n);
+ok('a broadcast answers the id', (await T.broadcast(NET, { txID: 'bb', signature: ['x'] }, fake({ result: true, txid: 'bb' }))) === 'bb');
+ok('a duplicate broadcast is not an error', (await T.broadcast(NET, { txID: 'bb', signature: ['x'] }, fake({ code: 'DUP_TRANSACTION_ERROR' }))) === 'bb');
+ok('a receipt not in a block yet reads null', (await T.receipt(NET, 'bb', fake({}))) === null);
+ok('a successful receipt', (await T.receipt(NET, 'bb', fake({ id: 'bb', receipt: { result: 'SUCCESS' } }))).ok === true);
+ok('a reverted receipt is not ok', (await T.receipt(NET, 'bb', fake({ id: 'bb', result: 'FAILED', receipt: { result: 'REVERT' } }))).ok === false);
+
+group('an approve TronLink built again with another cap');
+const OWNER = 'TLJpMBDgaXN7XufujoNFEwB4kjfKQgoM4N';
+const apx = async (cap, over = {}) => ({ txID: 'zz', raw_data: { contract: [{ type: 'TriggerSmartContract', parameter: { value: Object.assign({
+  owner_address: OWNER, contract_address: NET.usdt, data: T.APPROVE_SELECTOR + (await T.encodeApprove(HTLC, cap)) }, over) } }] } });
+let a = await T.approveOf(await apx(2000000n));
+ok('read back: owner, token, spender and the cap typed in the wallet', a && a.owner === await H.tronHex(OWNER) && a.token === await H.tronHex(NET.usdt) &&
+  a.spender === await H.tronHex(HTLC) && a.cap === 2000000n);
+a = await T.approveOf(await apx(1n, { owner_address: '41' + (await H.tronHex(OWNER)) }));
+ok('hex addresses read the same', a && a.owner === await H.tronHex(OWNER));
+ok('another call than approve is not taken for one', (await T.approveOf(await apx(1n, { data: 'a9059cbb' + (await T.encodeApprove(HTLC, 1n)) }))) === null);
+ok('an approve with TRX attached is not taken', (await T.approveOf(await apx(1n, { call_value: 5 }))) === null);
+ok('a spender other than the pinned contract shows', (await T.approveOf({ txID: 'y', raw_data: { contract: [{ type: 'TriggerSmartContract', parameter: { value: {
+  owner_address: OWNER, contract_address: NET.usdt, data: T.APPROVE_SELECTOR + (await T.encodeApprove(MY_TRON, 1n)) } } }] } })).spender === await H.tronHex(MY_TRON));
+ok('the approve selector is keccak("approve(address,uint256)")', hex(H.keccak256(new TextEncoder().encode(T.SIG.approve))).slice(0, 8) === T.APPROVE_SELECTOR);
+
+report();
