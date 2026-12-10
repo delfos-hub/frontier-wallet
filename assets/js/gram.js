@@ -345,26 +345,67 @@ function homeMine(free){
   $('#xc-gram-mine-s').textContent = human(left, 6) + ' LUNC at 1 GRAM = ' + Math.round(1e15 / Number(best.price)).toLocaleString('en-US') + ' LUNC \u00b7 waiting for a buyer';
 }
 function onHome(){ const st = card && card.closest('.step'); return !!(st && st.classList.contains('on')); }
-// The last figures read are kept per network, so the card shows them at once
-// on the next visit instead of dashes while /offers is read again.
+// The last book read is kept in memory, and its figures per network and
+// wallet in localStorage, so the card shows them at once on the next visit
+// instead of dashes while /offers is read again. The book is classified for
+// the wallet open now: on a wallet change the same book is painted again for
+// the new wallet at once (its own offers apart, the others to buy), and a
+// failed read leaves that classification in place (#100 review).
 const HOME_KEY = 'fw:gram:home:' + NET.name;
+const keyFor = a => HOME_KEY + ':' + a;
+let BOOK_HOME = null;
 function paintMarket(m){
-  if (!m) return;
   const live = $('#xc-gram-live');
+  if (!m) {
+    // nothing read for this wallet yet: no figures rather than another wallet's
+    live.hidden = true;
+    ['#xc-gram-price', '#xc-gram-size', '#xc-gram-time'].forEach(id => { $(id).textContent = '—'; });
+    return;
+  }
   live.textContent = m.n ? m.n + (m.n > 1 ? ' offers live' : ' offer live') : (mineNow().length ? 'No other offers' : 'No offers yet');
   live.classList.toggle('none', !m.n);
   live.hidden = false;
-  $('#xc-gram-price').textContent = m.price || '\u2014';
-  $('#xc-gram-size').textContent = m.size || '\u2014';
-  $('#xc-gram-time').textContent = m.time || '\u2014';
+  $('#xc-gram-price').textContent = m.price || '—';
+  $('#xc-gram-size').textContent = m.size || '—';
+  $('#xc-gram-time').textContent = m.time || '—';
 }
 function keptMarket(){
+  const me = addrOf();
+  if (!me) return null;
   try {
-    const m = JSON.parse(localStorage.getItem(HOME_KEY) || 'null');
+    const m = JSON.parse(localStorage.getItem(keyFor(me)) || 'null');
     // a day old at most, and text only (it is painted with textContent)
     if (!m || typeof m !== 'object' || !(now() - Number(m.at) < 86400)) return null;
+    MINE_GRAM = { addr: me, list: Array.isArray(m.mine) ? m.mine.slice(0, 20).map(o => ({ price: String(o.price), remaining_lunc: String(o.remaining_lunc) })) : [] };
     return { n: Math.max(0, Math.floor(Number(m.n) || 0)), price: String(m.price || ''), size: String(m.size || ''), time: String(m.time || '') };
   } catch (e) { return null; }
+}
+// the last book, for the wallet open now
+function marketNow(){
+  const me = addrOf();
+  if (!BOOK_HOME) return null;
+  const all = (BOOK_HOME.offers || []).filter(o => o.live !== false), offers = all.filter(o => o.maker !== me);
+  MINE_GRAM = { addr: me, list: all.filter(o => o.maker === me) };
+  const best = offers.reduce((a, o) => (a === null || BigInt(o.price) < BigInt(a.price) ? o : a), null);
+  const p = BOOK_HOME.policy || {}, aw = Number(p.answer_window_sec);
+  return {
+    n: offers.length,
+    price: best ? '1 GRAM = ' + Math.round(1e15 / Number(best.price)).toLocaleString('en-US') + ' LUNC' : '',
+    size: p.min_deal && p.max_deal ? human(p.min_deal, 9) + ' – ' + human(p.max_deal, 9) + ' GRAM' : '',
+    time: aw > 0 ? 'up to ' + Math.round(aw / 60) + ' min' : ''
+  };
+}
+// paint the market and my own line for the wallet open now, from the last book
+// read, else from what was kept for this wallet, else nothing
+function paintBook(){
+  const me = addrOf();
+  const m = marketNow() || keptMarket();
+  if (!m) MINE_GRAM = { addr: me, list: [] };
+  paintMarket(m);
+  homeMine($('#xc-gram-deal').hidden);
+  if (m && me && BOOK_HOME) {
+    try { localStorage.setItem(keyFor(me), JSON.stringify(Object.assign({ at: now(), mine: MINE_GRAM.list.map(o => ({ price: o.price, remaining_lunc: o.remaining_lunc || o.total_lunc })) }, m))); } catch (e) {}
+  }
 }
 async function homeMarket(force){
   if (!card || card.hidden || document.hidden || !onHome()) return;
@@ -372,19 +413,8 @@ async function homeMarket(force){
   HOME_AT = now();
   let book;
   try { book = await api('/offers'); } catch (e) { HOME_AT = 0; return; }
-  const me = addrOf(), all = (book.offers || []).filter(o => o.live !== false), offers = all.filter(o => o.maker !== me);
-  MINE_GRAM = { addr: me, list: all.filter(o => o.maker === me) };
-  homeMine($('#xc-gram-deal').hidden);
-  const best = offers.reduce((a, o) => (a === null || BigInt(o.price) < BigInt(a.price) ? o : a), null);
-  const p = book.policy || {}, aw = Number(p.answer_window_sec);
-  const m = {
-    n: offers.length,
-    price: best ? '1 GRAM = ' + Math.round(1e15 / Number(best.price)).toLocaleString('en-US') + ' LUNC' : '',
-    size: p.min_deal && p.max_deal ? human(p.min_deal, 9) + ' \u2013 ' + human(p.max_deal, 9) + ' GRAM' : '',
-    time: aw > 0 ? 'up to ' + Math.round(aw / 60) + ' min' : ''
-  };
-  paintMarket(m);
-  try { localStorage.setItem(HOME_KEY, JSON.stringify(Object.assign({ at: now() }, m))); } catch (e) {}
+  BOOK_HOME = book;
+  paintBook();
 }
 function homeCard(force){ if (!card || card.hidden) return; homeDeal(); homeMarket(force); }
 setInterval(() => homeCard(false), 30000);
@@ -433,10 +463,11 @@ document.addEventListener('frontier:wallet', e => {
     if ($('#st-gram').classList.contains('on')) load();
   }
   CARD_FOR = a;
-  if (card && !card.hidden) homeDeal();
+  // the same book, painted again for this wallet at once (#100 review)
+  if (card && !card.hidden) { homeDeal(); paintBook(); }
   setTimeout(watchTakes, 0);
 });
-if (card && !card.hidden) paintMarket(keptMarket());
+if (card && !card.hidden) paintBook();
 setTimeout(() => homeCard(true), 1500);
 
 /* ---------------- loading ---------------- */

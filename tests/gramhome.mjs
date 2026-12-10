@@ -73,8 +73,8 @@ group('the GRAM card: my offers apart from the market');
 
 group('wiring');
 ok('the line is in index.html with its Open button to the Sell tab', /id="xc-gram-mine"[\s\S]{0,400}id="xc-gram-mine-go" data-tab="sell"/.test(html));
-ok('the market read keeps my offers apart and repaints the line', /MINE_GRAM = \{ addr: me, list: all\.filter\(o => o\.maker === me\) \};\s*homeMine\(/.test(src)
-  && /offers = all\.filter\(o => o\.maker !== me\)/.test(src));
+ok('the book is classified for the wallet open now: mine apart, the others to buy', /MINE_GRAM = \{ addr: me, list: all\.filter\(o => o\.maker === me\) \};/.test(src)
+  && /offers = all\.filter\(o => o\.maker !== me\)/.test(src) && /paintMarket\(m\);\s*homeMine\(/.test(src));
 ok('every homeDeal paints the line, hidden while a deal is shown', /box\.hidden = !d;\s*homeMine\(!d\);/.test(src));
 
 report();

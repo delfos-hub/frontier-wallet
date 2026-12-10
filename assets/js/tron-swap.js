@@ -158,34 +158,56 @@ function wire(){
    2 minutes and only while home is shown. Buyers waiting for this wallet's
    answer light the card up and open the Sell tab. */
 const HOME_KEY = 'fw:tron:home:' + NET.name;
+const keyFor = a => HOME_KEY + ':' + a;
 let HOME_AT = 0, WAITING_N = 0;
+// the last /tron/offers read for Home (live offers, any wallet's), classified
+// for the wallet open now: on a wallet change the same book is painted again
+// at once, and a failed read leaves that in place (#100 review)
+let BOOK_HOME = null;
 function paintMarket(m){
-  $('#xc-tron-live-n').textContent = String(m.n);
-  $('#xc-tron-price').textContent = m.best ? luncPerUsdt(m.best) + ' / USDT' : '—';
-  $('#xc-tron-size').textContent = m.min && m.max ? usdtTxt(m.min) + '–' + usdtTxt(m.max) + ' USDT' : '—';
+  $('#xc-tron-live-n').textContent = m ? String(m.n) : '—';
+  $('#xc-tron-price').textContent = m && m.best ? luncPerUsdt(m.best) + ' / USDT' : '—';
+  $('#xc-tron-size').textContent = m && m.min && m.max ? usdtTxt(m.min) + '–' + usdtTxt(m.max) + ' USDT' : '—';
+}
+function paintBook(){
+  const me = addrOf();
+  let m = null;
+  if (BOOK_HOME) {
+    // this wallet's own offers get their line (homeMine); the market figures are
+    // the other sellers' offers, the ones this wallet can buy (as on the GRAM card)
+    MINE_LIVE = BOOK_HOME.filter(o => o.maker === me);
+    const list = BOOK_HOME.filter(o => o.maker !== me);
+    m = { n: list.length, best: null, min: null, max: null };
+    for (const o of list) {
+      if (m.best === null || BigInt(o.price) < BigInt(m.best)) m.best = o.price;
+      const lo = usdtFor(o.min_lunc, o.price), hi = usdtFor(o.max_lunc, o.price);
+      if (m.min === null || lo < BigInt(m.min)) m.min = String(lo);
+      if (m.max === null || hi > BigInt(m.max)) m.max = String(hi);
+    }
+    if (me) try { localStorage.setItem(keyFor(me), JSON.stringify(Object.assign({ mine: MINE_LIVE.map(o => ({ price: o.price, remaining_lunc: o.remaining_lunc })) }, m))); } catch (e) {}
+  } else {
+    // nothing read yet in this visit: what was kept for this wallet, else nothing
+    MINE_LIVE = [];
+    try {
+      const k = me ? JSON.parse(localStorage.getItem(keyFor(me)) || 'null') : null;
+      if (k && typeof k === 'object') {
+        m = { n: Math.max(0, Math.floor(Number(k.n) || 0)), best: k.best ? String(k.best) : null, min: k.min ? String(k.min) : null, max: k.max ? String(k.max) : null };
+        MINE_LIVE = Array.isArray(k.mine) ? k.mine.slice(0, 20).map(o => ({ maker: me, price: String(o.price), remaining_lunc: String(o.remaining_lunc) })) : [];
+      }
+    } catch (e) { m = null; }
+  }
+  homeMine();
+  paintMarket(m);
 }
 async function homeMarket(force){
   if (!card || card.hidden) return;
   if (!force && now() - HOME_AT < 120) return;
   HOME_AT = now();
-  try { const k = JSON.parse(localStorage.getItem(HOME_KEY) || 'null'); if (k) paintMarket(k); } catch (e) {}
+  if (!BOOK_HOME) paintBook();
   let book;
   try { book = await api('/tron/offers'); } catch (e) { HOME_AT = 0; return; }
-  const me = addrOf(), all = (book.offers || []).filter(o => o.live);
-  // this wallet's own offers get their line (homeMine); the market figures are
-  // the other sellers' offers, the ones this wallet can buy (as on the GRAM card)
-  MINE_LIVE = all.filter(o => o.maker === me);
-  homeMine();
-  const list = all.filter(o => o.maker !== me);
-  const m = { n: list.length, best: null, min: null, max: null };
-  for (const o of list) {
-    if (m.best === null || BigInt(o.price) < BigInt(m.best)) m.best = o.price;
-    const lo = usdtFor(o.min_lunc, o.price), hi = usdtFor(o.max_lunc, o.price);
-    if (m.min === null || lo < BigInt(m.min)) m.min = String(lo);
-    if (m.max === null || hi > BigInt(m.max)) m.max = String(hi);
-  }
-  paintMarket(m);
-  try { localStorage.setItem(HOME_KEY, JSON.stringify(m)); } catch (e) {}
+  BOOK_HOME = (book.offers || []).filter(o => o.live);
+  paintBook();
 }
 function setWaiting(n){
   WAITING_N = n;
@@ -908,6 +930,8 @@ async function openDeal(lockId, answer){
 // another wallet: its own Tron address in the form at once, and its own lists
 document.addEventListener('frontier:wallet', function () {
   if (!TRON) return;
+  // Home: the same book, painted again for this wallet at once (#100 review)
+  if (card && !card.hidden) paintBook();
   fillAddr(addrOf());
   checkAddr();
   const st = $('#st-tron');

@@ -301,19 +301,47 @@ group('#95 review 6: the refund confirmation shows the lock’s refund_to');
   ok('the completion message names refund_to too', /'The LUNC from lock #' \+ id \+ ' went back to ' \+ back/.test(src2));
 }
 
-group('home card: my own offers apart from the market');
+group('home card: my own offers apart from the market, for the wallet open now');
 {
   const off = (maker, price, left) => ({ id: maker + price, maker, price: String(price), live: true, min_lunc: '10000000', max_lunc: String(left), remaining_lunc: String(left) });
   const book = { offers: [off(A, 38000000, 160000000), off(A, 39000000, 20000000), off(B, 40000000, 50000000)] };
-  const E = load({ api: async p => p === '/tron/offers' ? book : p === '/tron/policy' ? {} : { takes: [], stats: {} } });
+  let down = false;
+  const E = load({ api: async p => { if (p === '/tron/offers') { if (down) throw Object.assign(new Error('503'), { status: 503 }); return book; } return p === '/tron/policy' ? {} : { takes: [], stats: {} }; } });
+  const card = () => ({ mine: !E.P.el('xc-tron-deal').hidden, line: E.P.el('xc-tron-deal-t').textContent, n: E.P.el('xc-tron-live-n').textContent, price: E.P.el('xc-tron-price').textContent });
   await E.M.homeMarket(true); await flush();
-  ok('my two offers get their own line', !E.P.el('xc-tron-deal').hidden && /Your 2 offers are live/.test(E.P.el('xc-tron-deal-t').textContent));
+  let c = card();
+  ok('A: its two offers get their own line', c.mine && /Your 2 offers are live/.test(c.line));
   ok('the line sums what is left of them', /^180 LUNC/.test(E.P.el('xc-tron-deal-s').textContent), E.P.el('xc-tron-deal-s').textContent);
-  ok('the market counts only the other seller’s offer', E.P.el('xc-tron-live-n').textContent === '1');
-  ok('and its best price is theirs, not mine', E.P.el('xc-tron-price').textContent.startsWith('25,000'), E.P.el('xc-tron-price').textContent);
-  const E2 = load({ api: async p => p === '/tron/offers' ? { offers: [off(A, 38000000, 20000000)] } : p === '/tron/policy' ? {} : { takes: [], stats: {} } });
+  ok('A: the market counts only B’s offer, at B’s price', c.n === '1' && c.price.startsWith('25,000'), JSON.stringify(c));
+  E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); await flush();
+  c = card();
+  ok('switch to B, at once: B’s own offer gets the line, not A’s two', c.mine && /Your offer is live/.test(c.line), JSON.stringify(c));
+  ok('B: A’s two offers are the market, at A’s best price', c.n === '2' && c.price.startsWith('26,316'), JSON.stringify(c));
+  down = true;
+  await E.M.homeMarket(true); await flush();
+  c = card();
+  ok('a refresh answered 503 leaves B’s figures in place', c.n === '2' && c.price.startsWith('26,316') && /Your offer is live/.test(c.line), JSON.stringify(c));
+  E.S.ADDR = A; E.P.fire('frontier:wallet', { addr: A }); await flush();
+  c = card();
+  ok('back to A: its line and B’s offer as the market again', /Your 2 offers are live/.test(c.line) && c.n === '1');
+}
+{
+  const E2 = load({ api: async p => p === '/tron/offers' ? { offers: [{ id: 'x', maker: A, price: '38000000', live: true, min_lunc: '10000000', max_lunc: '20000000', remaining_lunc: '20000000' }] } : p === '/tron/policy' ? {} : { takes: [], stats: {} } });
   await E2.M.homeMarket(true); await flush();
   ok('only my offer on the market: my line, and no offers live for me to buy', !E2.P.el('xc-tron-deal').hidden && E2.P.el('xc-tron-live-n').textContent === '0' && E2.P.el('xc-tron-price').textContent === '—');
+}
+{
+  // a new visit, the offers service down: only what was kept for this wallet
+  const store = new Map();
+  const ok200 = async p => p === '/tron/offers' ? { offers: [{ id: 'y', maker: B, price: '40000000', live: true, min_lunc: '10000000', max_lunc: '50000000', remaining_lunc: '50000000' }] } : p === '/tron/policy' ? {} : { takes: [], stats: {} };
+  const E3 = load({ store, api: ok200 });
+  await E3.M.homeMarket(true); await flush();
+  const fail = async p => { if (p === '/tron/offers') throw new Error('503'); return p === '/tron/policy' ? {} : { takes: [], stats: {} }; };
+  const E4 = load({ store, api: fail });
+  await E4.M.homeMarket(true); await flush();
+  ok('next visit, service down: the figures kept for this wallet', E4.P.el('xc-tron-live-n').textContent === '1');
+  E4.S.ADDR = 'terra1' + 'e'.repeat(38); E4.P.fire('frontier:wallet', {}); await flush();
+  ok('another wallet with nothing kept: dashes, not the first wallet’s figures', E4.P.el('xc-tron-live-n').textContent === '—' && E4.P.el('xc-tron-deal').hidden);
 }
 
 report();
