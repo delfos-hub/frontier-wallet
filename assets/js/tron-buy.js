@@ -486,7 +486,7 @@ function start(){
   $('#tr-tw-off').addEventListener('click', () => TW.disconnect());
   $('#tr-wc-x').addEventListener('click', () => { $('#tr-wc').hidden = true; });
   $('#tr-wc-copy').addEventListener('click', async e => {
-    try { await navigator.clipboard.writeText(WC_URI); e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy link'; }, 1500); } catch (x) {}
+    try { await navigator.clipboard.writeText(WC_URI); e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy WalletConnect link'; }, 1500); } catch (x) {}
   });
   $('#tr-book').addEventListener('click', e => { const b = e.target.closest('.tr-buy-btn'); if (b) openBuy(b.dataset.id); });
   $('#tr-bb-x').addEventListener('click', () => { $('#tr-buybox').hidden = true; BUYING = null; });

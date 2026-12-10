@@ -11,7 +11,11 @@
    wallet (tron-tx.js), and a wallet on the other Tron network is refused
    before anything is signed. Nothing here sees the Terra key. */
 
-const CHAINS = { testnet: 'tron:0xcd8690dc', mainnet: 'tron:0x2b6653dc' };     // Nile, Tron mainnet
+// The CAIP-2 id of each network, as in @tronweb3/walletconnect-tron (Nile
+// 0xcd8690dc, Shasta 0x94a9059e). WalletConnect's own chain table swaps the
+// two testnets; the TronLink app follows the TRON packages (asked for
+// 0x94a9059e it shows "Shasta Testnet"). A list, so a network could take more.
+const CHAINS = { testnet: ['tron:0xcd8690dc'], mainnet: ['tron:0x2b6653dc'] };     // Nile, Tron mainnet
 const METHODS = ['tron_signTransaction', 'tron_signMessage'];
 
 let CURRENT = null;                     // the connected wallet, or null
@@ -95,9 +99,11 @@ async function client(projectId){
   return WC_LOADING;
 }
 function fromSession(c, session, netName){
-  const chain = CHAINS[netName];
-  const acc = ((session.namespaces.tron && session.namespaces.tron.accounts) || []).find(a => a.indexOf(chain + ':') === 0);
-  if (!acc) return null;
+  const accs = (session.namespaces.tron && session.namespaces.tron.accounts) || [];
+  let chain = null, acc = null;
+  for (const ch of CHAINS[netName] || []) { acc = accs.find(a => a.indexOf(ch + ':') === 0); if (acc) { chain = ch; break; } }
+  if (!acc) { console.warn('[tron-wc] no ' + netName + ' account in the session:', accs); return null; }
+  console.info('[tron-wc] connected on', chain);
   const address = acc.slice(chain.length + 1);
   const v1 = session.sessionProperties && session.sessionProperties.tron_method_version === 'v1';
   const name = (session.peer && session.peer.metadata && session.peer.metadata.name) || 'Tron wallet';
@@ -126,7 +132,7 @@ export async function restoreWalletConnect(projectId, netName){
 export async function connectWalletConnect(projectId, netName, onUri){
   if (!projectId) throw new Error('WalletConnect is not set up for this network.');
   const c = await client(projectId);
-  const { uri, approval } = await c.connect({ requiredNamespaces: { tron: { chains: [CHAINS[netName]], methods: METHODS, events: [] } } });
+  const { uri, approval } = await c.connect({ optionalNamespaces: { tron: { chains: CHAINS[netName], methods: METHODS, events: [] } } });
   if (uri) onUri(uri);
   const session = await approval();
   const w = fromSession(c, session, netName);
