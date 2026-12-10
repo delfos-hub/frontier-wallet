@@ -2,7 +2,9 @@
    as shipped with its imports replaced: once the Tron lock has ended, getting
    the USDT back is offered from the saved terms and the chain, whatever the
    offers service answers, and a refund that failed or never landed is offered
-   again, also after a restart.
+   again, also after a restart (and from a record of the previous version);
+   a purchase that never reached the offers service still gets its refund;
+   the seller's USDT is reported only once Tron confirms it.
 
        node tests/tronbuywatch.mjs
 */
@@ -35,7 +37,7 @@ function load(env){
     if (!els.has(id)) els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {}, addEventListener(){} });
     return els.get(id);
   };
-  const calls = [];
+  const calls = [], notes = [];
   const TX = Object.assign({}, REAL_TX, {
     buildCall: async (net, spec) => { calls.push(['build', spec.sig]); return { txID: 'aa'.repeat(32), raw_data: { expiration: Date.now() + 60000 } }; },
     broadcast: env.broadcast || (async (net, s) => { calls.push(['broadcast']); return s.txID; }),
@@ -45,12 +47,12 @@ function load(env){
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
     sign: async tx => Object.assign({}, tx, { signature: ['s'] }) };
   const deps = {
-    getJSON: async () => ({ data: {} }), iconHTML: () => '', paintIcons: () => {},
+    getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
       tron: { api: 'https://nile.test', htlc: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' } },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: { ADDR: A, SAVED: { blob: 'x', addr: A } },
-    sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: () => '0', notify: () => {},
+    sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: () => '0', notify: n => notes.push(n),
     currentLang: () => 'en', formatRaw: r => String(r),
     api: env.api, consent: async () => null, say: () => {}, human: r => String(r), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
@@ -66,7 +68,7 @@ function load(env){
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
   const press = async () => { await M.refund(A, ID, { disabled: false }); await flush(); };
-  return { M, buy, html, press, calls, store };
+  return { M, buy, html, press, calls, store, notes };
 }
 const down = status => async () => { throw Object.assign(new Error('offers service: ' + status), { status }); };
 const hasRefund = h => /tr-refund-buy/.test(h);
@@ -162,6 +164,70 @@ group('#97 review 2: after a restart, the saved refund is reconciled with the ch
     api: down(503), lockState: async () => 'open', receipt: async () => null });
   await E.M.watchBuys(); await flush();
   ok('no expiration saved, sent long ago, no receipt: offered again', E.buy().stage === 'unanswered' && hasRefund(E.html()));
+}
+
+group('#97 review 3, case 1: an expired lock that was never announced');
+for (const stage of ['sent', 'paying']) {
+  let asked = 0;
+  const E = load({ buys: record(stage, t0() - 60), api: async () => { asked++; throw Object.assign(new Error('503'), { status: 503 }); }, lockState: async () => 'open' });
+  await E.M.watchBuys(); await flush();
+  ok(stage + ', open and expired on Tron, service down: Get my USDT back', E.buy().stage === 'unanswered' && E.buy().refundable && hasRefund(E.html()), JSON.stringify(E.buy()));
+  ok(stage + ': no more announcing a lock that has ended', asked === 0, 'asked ' + asked);
+  await E.M.watchBuys(); await flush();
+  ok(stage + ': and it stays offered on the next poll', hasRefund(E.html()));
+}
+{
+  let asked = 0;
+  const E = load({ buys: record('sent', t0() + 600), api: async () => { asked++; throw Object.assign(new Error('503'), { status: 503 }); }, lockState: async () => 'open' });
+  await E.M.watchBuys(); await flush();
+  ok('sent, open, not expired: still announcing, no refund', E.buy().stage === 'sent' && !hasRefund(E.html()) && asked === 1, 'asked ' + asked);
+}
+
+group('#97 review 3, case 2: a refund saved by the previous version (hash only)');
+{
+  // exactly what 66204fe wrote: stage and refundTx, nothing else
+  const E = load({ buys: record('refunding', t0() - 86400, { refundTx: 'bb'.repeat(32) }), api: down(503),
+    lockState: async () => 'open', receipt: async () => null });
+  await E.M.watchBuys(); await flush();
+  ok('first look after the update: still Refund sent, the moment is noted', E.buy().stage === 'refunding' && Number(E.buy().refundSeen) > 0 && !hasRefund(E.html()));
+  const real = Date.now;
+  Date.now = () => real() + 200000;               // past the moment noted + 120 s + the grace
+  try { await E.M.watchBuys(); await flush(); } finally { Date.now = real; }
+  ok('a few minutes on, no receipt, lock open: Get my USDT back again', E.buy().stage === 'unanswered' && hasRefund(E.html()) && /expired/.test(E.buy().problem), JSON.stringify(E.buy()));
+}
+{
+  const E = load({ buys: record('refunding', t0() - 86400, { refundTx: 'bb'.repeat(32) }), api: down(503),
+    lockState: async () => 'open', receipt: async () => ({ ok: false, result: 'OUT_OF_ENERGY' }) });
+  await E.M.watchBuys(); await flush();
+  ok('hash only with a failed receipt: offered again at once', E.buy().stage === 'unanswered' && hasRefund(E.html()));
+}
+{
+  const E = load({ buys: record('refunding', t0() - 86400, { refundTx: 'bb'.repeat(32) }), api: down(503),
+    lockState: async () => 'refunded', receipt: async () => null });
+  await E.M.watchBuys(); await flush();
+  ok('hash only, the lock refunded: USDT back', E.buy().stage === 'refunded');
+}
+
+group('#97 review 3, case 3: the seller’s USDT is reported only once Tron confirms it');
+{
+  let tron = 'open';
+  const E = load({ buys: record('claiming', t0() + 3000, { terraLockId: 33, since: t0() }), api: down(503),
+    lockState: async () => tron, getJSON: async () => ({ data: { status: 'claimed' } }) });
+  await E.M.watchBuys(); await flush();
+  const h = E.html();
+  ok('Terra says claimed, Tron still open: the LUNC is reported received', E.buy().stage === 'received' && /Received 10000000 LUNC/.test(h), JSON.stringify(E.buy()));
+  ok('but not that the seller got the USDT', !/seller got the USDT/.test(h) && !E.notes.some(n => /seller got/.test(n.text || '')));
+  ok('the notification is about the LUNC', E.notes.length === 1 && /Received/.test(E.notes[0].title));
+  ok('no refund offered to a buyer who has the LUNC', !hasRefund(h));
+  tron = 'claimed';
+  await E.M.watchBuys(); await flush();
+  ok('Tron says claimed: done, and now the seller got the USDT', E.buy().stage === 'done' && E.buy().sellerPaid === true && /seller got the USDT/.test(E.html()));
+  ok('and no second notification', E.notes.length === 1);
+}
+{
+  const E = load({ buys: record('received', t0() - 60), api: down(503), lockState: async () => 'open' });
+  await E.M.watchBuys(); await flush();
+  ok('received, the Tron lock past its timeout and open: still no refund', E.buy().stage === 'received' && !hasRefund(E.html()));
 }
 
 group('refundOutcome');

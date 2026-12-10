@@ -323,7 +323,15 @@ async function handToRelayer(me, id, b){
   if (problem !== (b.problem || null)) saveBuyOf(me, id, { problem: problem });
 }
 
-const LIVE = ['paying', 'sent', 'announced', 'claiming', 'unanswered', 'refunding'];
+const LIVE = ['paying', 'sent', 'announced', 'claiming', 'received', 'unanswered', 'refunding'];
+// the LUNC is here; the seller's USDT is claimed on Tron with the published
+// secret. Reported as paid only once Tron says so. Never a refund from here:
+// the buyer has the LUNC.
+async function sellerPaid(me, id){
+  const st = await lockState(TRON, id);
+  if (st === 'claimed') saveBuyOf(me, id, { stage: 'done', sellerPaid: true });
+  else if (st === 'refunded') saveBuyOf(me, id, { stage: 'done', sellerPaid: false });
+}
 let WATCHING = false;
 async function watchBuys(){
   const me = addrOf();
@@ -338,7 +346,13 @@ async function watchBuys(){
       try {
         if (b.stage === 'paying' || b.stage === 'sent') {
           const st = await lockState(TRON, id);
-          if (st === 'open') { if (b.stage === 'paying') saveBuyOf(me, id, { stage: 'sent' }); await announce(me, id); }
+          if (st === 'open' && now() >= Number(b.terms.timeout)) {
+            // never announced (the offers service down), and now expired: the
+            // chain says the USDT can come back; announcing is pointless (#97 review 3)
+            saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(),
+              problem: 'Your Tron lock has ended before the seller could be told. Your USDT can come back now.' });
+          }
+          else if (st === 'open') { if (b.stage === 'paying') saveBuyOf(me, id, { stage: 'sent' }); await announce(me, id); }
           else if (st === 'refunded') saveBuyOf(me, id, { stage: 'refunded' });
           else if (st === 'claimed') saveBuyOf(me, id, { stage: 'claiming' });
           else if (now() - Number(b.sentAt || b.created) > 600) saveBuyOf(me, id, { stage: 'cancelled', problem: null });     // the lock never landed: nothing moved
@@ -368,23 +382,34 @@ async function watchBuys(){
         } else if (b.stage === 'claiming') {
           const l = await terraLock(b.terraLockId);
           if (l.status === 'claimed') {
-            saveBuyOf(me, id, { stage: 'done', problem: null });
+            // the LUNC is here (Terra says so); the seller's USDT is reported
+            // only once Tron says the lock was claimed (#97 review 3)
+            saveBuyOf(me, id, { stage: 'received', problem: null });
             notify({ key: 'tron:bought:' + id, kind: 'success', icon: 'LUNC', label: 'Buy done · USDT',
-              title: 'Received ' + human(b.lunc, 6) + ' LUNC', text: 'It is on your Frontier address. The seller got the USDT.' });
+              title: 'Received ' + human(b.lunc, 6) + ' LUNC', text: 'It is on your Frontier address.' });
             document.dispatchEvent(new CustomEvent('frontier:tx', { detail: {} }));
+            await sellerPaid(me, id);
           } else if (l.status === 'refunded' || (l.status === 'open' && now() >= Number(l.timeout))) {
             saveBuyOf(me, id, { stage: 'unanswered', problem: 'The LUNC was not claimed before the seller’s lock expired. Your USDT comes back after the Tron lock’s timeout.' });
           } else if (l.status === 'open') {
             if (Number(l.timeout) !== b.terraTimeout) saveBuyOf(me, id, { terraTimeout: Number(l.timeout) });
             await handToRelayer(me, id, buysOf(me)[id]);
           }
+        } else if (b.stage === 'received') {
+          await sellerPaid(me, id);
         } else if (b.stage === 'refunding') {
           // the refund sent from here, reconciled with the chain: done, still
           // on its way, or failed / dropped, and then offered again
           const st = await lockState(TRON, id);
           const rc = st === 'open' && b.refundTx ? await TX.receipt(TRON, b.refundTx) : null;
+          // the refund transaction's expiration; a record from the previous
+          // version kept only the hash: it was signed before this wallet first
+          // saw the record, so that moment stands in for the time it was sent
+          // (#97 review 3)
+          let sentAt = Number(b.refundAt) || Number(b.refundSeen) || 0;
+          if (!b.refundExp && !sentAt) { sentAt = now(); saveBuyOf(me, id, { refundSeen: sentAt }); }
           const o = TX.refundOutcome({ state: st, receipt: rc, now: now(),
-            expiration: b.refundExp || (b.refundAt ? (Number(b.refundAt) + 120) * 1000 : 0) });
+            expiration: b.refundExp || (sentAt + 120) * 1000 });
           if (o.next === 'refunded') {
             saveBuyOf(me, id, { stage: 'refunded', problem: null });
             notify({ key: 'tron:refunded:' + id, kind: 'info', icon: 'USDT', label: 'Buy · USDT', title: 'Your USDT is back',
@@ -398,7 +423,7 @@ async function watchBuys(){
 }
 
 /* ---------------- my buys ---------------- */
-const STEP = { paying: 0, sent: 0, announced: 1, unanswered: 1, claiming: 2, refunding: 1 };
+const STEP = { paying: 0, sent: 0, announced: 1, unanswered: 1, claiming: 2, received: 3, refunding: 1 };
 const STEP_NAMES = ['You lock USDT', 'Seller locks LUNC', 'You receive LUNC'];
 const FINAL = { done: 'Received', refunded: 'USDT back', cancelled: 'Not paid' };
 function line(b){
@@ -409,7 +434,8 @@ function line(b){
   if (b.stage === 'claiming') return 'The seller locked your LUNC and this wallet checked it ✓. The relayer is claiming it for you now.';
   if (b.stage === 'unanswered') return 'The seller did not answer. Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.');
   if (b.stage === 'refunding') return 'Refund sent. The USDT goes back to ' + short(b.terms.refund_to) + ' in a minute.';
-  if (b.stage === 'done') return 'Received ' + human(b.lunc, 6) + ' LUNC. The seller got the USDT.';
+  if (b.stage === 'received') return 'Received ' + human(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';
+  if (b.stage === 'done') return 'Received ' + human(b.lunc, 6) + ' LUNC.' + (b.sellerPaid === true ? ' The seller got the USDT.' : '');
   if (b.stage === 'refunded') return usdtTxt(BigInt(b.usdt) + BigInt(b.fee)) + ' USDT went back to ' + short(b.terms.refund_to) + '.';
   return 'Nothing was locked.';
 }
