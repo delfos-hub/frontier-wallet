@@ -934,10 +934,38 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
   <div class="gx-tabs"><button class="gx-tab tr-tab on" type="button" data-ttab="buy">Buy LUNC <small>(pay USDT)</small></button><button class="gx-tab tr-tab" type="button" data-ttab="sell">Sell LUNC <small>(get USDT)</small></button></div>
 
   <div id="tr-pane-buy">
-    <div class="gx-item tr-next">
+    <!-- the buyer (tron-buy.js): a Tron wallet pays the USDT, this wallet receives the LUNC -->
+    <div class="gx-item gx-tc" id="tr-tw">
       <span class="xc-ico gx-deal-ico" id="tr-next-ico"></span>
-      <div class="gx-l"><b>Paying with USDT comes next</b><span>Buyers will pay from TronLink or any WalletConnect wallet. The offers below are live already, and sellers can publish theirs now.</span></div>
+      <div class="gx-l"><b id="tr-tw-name">Tron wallet</b><span id="tr-tw-addr">Pays the USDT. Not connected.</span></div>
+      <div class="tr-tw-btns" id="tr-tw-btns">
+        <button class="btn solid gx-answer" id="tr-tw-tl" type="button">TronLink</button>
+        <button class="btn gx-answer" id="tr-tw-wc" type="button">WalletConnect</button>
+      </div>
+      <button class="gx-link" id="tr-tw-off" type="button" hidden>disconnect</button>
     </div>
+    <div class="tr-wc" id="tr-wc" hidden>
+      <p>Open your Tron wallet app (TronLink, Trust Wallet, Bitget, OKX) and scan this code with the scanner inside the app, not the phone camera: the camera may open another wallet. Or copy the WalletConnect link and paste it in the wallet.</p>
+      <div class="tr-wc-qr" id="tr-wc-qr"></div>
+      <div class="tr-wc-acts"><button class="btn" id="tr-wc-copy" type="button">Copy WalletConnect link</button><button class="gx-link" id="tr-wc-x" type="button">cancel</button></div>
+    </div>
+
+    <div class="gx-buybox" id="tr-buybox" hidden>
+      <div class="gx-bb-top"><b id="tr-bb-rate"></b><button class="gx-link" id="tr-bb-x" type="button">close</button></div>
+      <div class="gx-amt">
+        <div class="gx-amt-top"><span>You buy</span><button class="gx-chip" id="tr-bb-max" type="button">Max</button></div>
+        <div class="gx-amt-in"><input type="text" id="tr-bb-lunc" inputmode="decimal" autocomplete="off" placeholder="0"><span class="gx-tok">LUNC</span></div>
+        <div class="gx-mkt" id="tr-bb-range" style="margin-top:6px"></div>
+      </div>
+      <div class="gx-sum" id="tr-bb-sum"></div>
+      <p class="gx-hint tr-refund-note">If the swap is refunded, your USDT and the Delfos fee come back; the TRX network fee does not, it pays for the refund.</p>
+      <button class="btn solid" id="tr-bb-pay" type="button">Pay with Tron wallet</button>
+      <p class="gx-hint">Your Tron wallet asks you to sign twice: once to let the swap contract take the USDT, once to lock it. Then Frontier checks the seller&rsquo;s LUNC lock and hands this swap&rsquo;s secret to the Delfos relayer, which claims your LUNC for you and pays the seller. Keep Frontier open until the purchase completes.</p>
+      <div class="gx-msg" id="tr-bb-msg"></div>
+    </div>
+
+    <div class="head gx-head" id="tr-buys-head" hidden><h2>Your buys</h2></div>
+    <div class="gx-list" id="tr-buys"></div>
     <div class="head gx-head"><h2>Offers</h2><span class="gx-rec" id="tr-book-n"></span></div>
     <div class="gx-list" id="tr-book"></div>
   </div>
@@ -1375,6 +1403,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 <script type="module" src="assets/js/p2p-watch.js"></script>
 <script type="module" src="assets/js/gram.js"></script>
 <script type="module" src="assets/js/tron-swap.js"></script>
+<script type="module" src="assets/js/tron-buy.js"></script>
 <script type="module" src="assets/js/incoming.js"></script>
 <script type="module" src="assets/js/token.js"></script>
 <script type="module" src="assets/js/defi.js"></script>
