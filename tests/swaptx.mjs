@@ -100,4 +100,24 @@ group('the swap card states what the receipt shows');
     /\(gotTxt \? 'You received ' \+ gotTxt : 'You received ' \+ bought\.sym\)/.test(h) && /'You received ' \+ \(gotTxt \|\| bought\.sym\)/.test(h) && !/fmt\(want\)/.test(h));
 }
 
+group('#96 review: one CW20 transfer in both event lists counts once');
+{
+  const recv = new Function(fnOf(swap, 'function receivedIn(res, me, t)') + '\nreturn receivedIn;')();
+  const ME = 'terra1me', TEST = { sym: 'TEST', contract: 'terra1test', dec: 6 };
+  const ev = (type, kv) => ({ type, attributes: Object.entries(kv).map(([key, value]) => ({ key, value })) });
+  const one = { _contract_address: 'terra1test', action: 'transfer', from: 'pair', to: ME, amount: '99500000' };
+  // the node puts msg_index only on the flat list
+  const both = { events: [ev('wasm', Object.assign({}, one, { msg_index: '0' }))], logs: [{ msg_index: 0, events: [ev('wasm', one)] }] };
+  ok('the same transfer in events and in logs: 99.5, not 199', recv(both, ME, TEST) === '99500000', recv(both, ME, TEST));
+  const two = { events: [ev('wasm', Object.assign({}, one, { msg_index: '0' })), ev('wasm', Object.assign({}, one, { msg_index: '1' }))],
+                logs: [{ events: [ev('wasm', one)] }, { events: [ev('wasm', one)] }] };
+  ok('two real transfers of the same amount: both counted (199)', recv(two, ME, TEST) === '199000000');
+  ok('logs only (an older node): read from the logs', recv({ logs: both.logs }, ME, TEST) === '99500000');
+  const coin = { events: [ev('coin_received', { receiver: ME, amount: '99500000uusd', msg_index: '0' })], logs: [{ events: [ev('coin_received', { receiver: ME, amount: '99500000uusd' })] }] };
+  ok('a coin in both lists: counted once', recv(coin, ME, { sym: 'USTC', denom: 'uusd' }) === '99500000');
+  // the confirmation: the card and the result line use this one figure
+  const h = swap.slice(swap.indexOf("$('#cf-go').addEventListener"));
+  ok('the card and the result both use that figure', /const got = done \? receivedIn\(done, me, bought\) : null;/.test(h) && (h.match(/gotTxt/g) || []).length >= 3);
+}
+
 report();

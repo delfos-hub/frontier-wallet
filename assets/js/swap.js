@@ -65,26 +65,26 @@ const keyOf = t => !t ? '' : (t.contract ? 'cw20:' + t.contract : 'native:' + t.
    (#96 review: the quote said 100 USTC, the swap filled 99.5). */
 function receivedIn(res, me, t){
   if (!res || !me || !t) return null;
-  const evs = [].concat(res.events || [], ...((res.logs || []).map(l => l.events || [])));
+  // One representation only: a node gives the flat events list (with msg_index
+  // on each event) and the per-message logs, and a transfer appears in both.
+  // The flat list when there is one, else the logs; within it, every event
+  // counts, so two real transfers of the same amount are both counted (#96).
+  const evs = res.events && res.events.length ? res.events : [].concat(...((res.logs || []).map(l => l.events || [])));
   const attrs = e => { const o = {}; (e.attributes || []).forEach(a => { (o[a.key] = o[a.key] || []).push(String(a.value)); }); return o; };
   let total = 0n, seen = false;
   if (t.contract) {
-    const done = new Set();
     for (const e of evs) {
       if (e.type !== 'wasm') continue;
       const a = attrs(e), n = (a._contract_address || []).length;
       for (let i = 0; i < n; i++) {
         if (a._contract_address[i] !== t.contract || !/^(transfer|send)$/.test((a.action || [])[i] || '')) continue;
         if (((a.to || a.recipient || [])[i]) !== me || !/^\d+$/.test((a.amount || [])[i] || '')) continue;
-        const id = i + ':' + a.amount[i] + ':' + JSON.stringify(e.attributes);
-        if (done.has(id)) continue;
-        done.add(id); total += BigInt(a.amount[i]); seen = true;
+        total += BigInt(a.amount[i]); seen = true;
       }
     }
   } else {
     const kind = evs.some(e => e.type === 'coin_received') ? 'coin_received' : 'transfer';
-    const where = res.events && res.events.length ? res.events : evs;   // the flat list, or the logs: not both
-    for (const e of where) {
+    for (const e of evs) {
       if (e.type !== kind) continue;
       const a = attrs(e), to = a.receiver || a.recipient || [], amt = a.amount || [];
       to.forEach((r, i) => {
