@@ -248,6 +248,16 @@ async function waitForRoom(me, m){
   if (addrOf() === me) showRoom(me);
 }
 
+// why the offers service did not register a buy, for the buyer
+function intentRefusal(e){
+  const code = e && e.code, m = e && e.message ? String(e.message) : String(e);
+  if (code === 'tron_paused') return 'New USDT buys are paused: ' + m + '.';
+  if (code === 'rate_limited') return 'Too many buys were registered from here just now. Try again in a minute.';
+  if (code === 'intents_full') return 'Too many buys are waiting on this offer right now. Try again in a few minutes.';
+  if (!e || !e.status) return 'The offers service could not be reached to register this buy. Try again in a moment.';
+  return m;
+}
+
 async function pay(){
   const q = buyTerms();
   if (!q || q.err) return;
@@ -270,6 +280,9 @@ async function pay(){
     try { fresh = await api('/tron/offers/' + encodeURIComponent(q.o.id)); }
     catch (e) { say('#tr-bb-msg', e.status === 404 ? 'This offer is no longer available.' : 'The offer could not be checked just now. Try again in a moment.', true); return; }
     if (!fresh.live) { say('#tr-bb-msg', 'This offer was cancelled or is no longer shown to buyers.', true); return; }
+    // the operator's Tron pause (widgets#90) or the burn-tax pause: new buys stop
+    // here; buys already registered go on to payment or refund (#86, item 4)
+    if (fresh.paused) { say('#tr-bb-msg', 'New USDT buys are paused: ' + String(fresh.paused) + '. Nothing was paid.', true); return; }
     if (fresh.price !== q.o.price || fresh.maker_tron !== q.o.maker_tron) { say('#tr-bb-msg', 'The seller changed this offer. Open it again before paying.', true); return; }
     if (BigInt(fresh.remaining_lunc) < q.lunc || BigInt(fresh.min_lunc) > q.lunc || Number(fresh.expires) < now() + p.answer_window_sec) {
       say('#tr-bb-msg', 'This offer cannot take ' + human(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); return;
@@ -283,6 +296,10 @@ async function pay(){
         new Date(Number(hold.hold_until) * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '.', true);
       return;
     }
+    // every buy is registered with the offers service before anything is paid
+    // (#86, item 4): the registration is signed with the Terra key, so the
+    // wallet must be open with its PIN
+    if (!S.MNEMONIC) { say('#tr-bb-msg', 'Open the wallet with your PIN first: each buy is registered with the offers service before anything is paid.', true); return; }
     const qt = await api('/tron/quote');
     const nf = BigInt(qt.network_fee);
     // the paying address must hold it all before anything is signed
@@ -301,26 +318,23 @@ async function pay(){
     if (!kept || kept.secret !== toHex(secret)) { say('#tr-bb-msg', 'This browser did not keep the swap’s data, so nothing was paid. Allow this site to store data (not a private window) and try again.', true); return; }
 
     // registered before paying: the seller is told when the lock shows up on
-    // Tron, even if this page is never opened again. Only a full cap or the
-    // rate limit lets the buy go on without it; any other refusal stops here.
-    if (S.MNEMONIC) {
-      say('#tr-bb-msg', 'Registering your buy…');
-      try {
-        const intent = JSON.stringify({ type: 'htlc-take-intent-tron', v: 1, network: NET.name, offer_id: fresh.id,
-          lock: id, taker_terra: me, lunc: String(q.lunc), ts: now() });
-        await api('/tron/intents', Object.assign(await signArbitrary(S.MNEMONIC, me, intent), { terms: bt.terms }));
-        saveBuyOf(me, id, { intent: true, intentAt: now() });
-      } catch (e) {
-        if (!(e && (e.code === 'intents_full' || e.code === 'rate_limited'))) {
-          saveBuyOf(me, id, { stage: 'cancelled' });
-          const m = e && e.message ? e.message : String(e);
-          // each Pay registers the buy before paying; one that was then not paid
-          // still counts until it ends on its own
-          if (/takes per buyer can wait/.test(m)) await waitForRoom(me, m);
-          else say('#tr-bb-msg', m + ' Nothing was paid.', true);
-          return;
-        }
-      }
+    // Tron, even if this page is never opened again, and the relayer can
+    // refund it. A buy the offers service did not register is not paid, for
+    // any reason: a full cap, the rate limit, a pause (#86, item 4).
+    say('#tr-bb-msg', 'Registering your buy…');
+    try {
+      const intent = JSON.stringify({ type: 'htlc-take-intent-tron', v: 1, network: NET.name, offer_id: fresh.id,
+        lock: id, taker_terra: me, lunc: String(q.lunc), ts: now() });
+      await api('/tron/intents', Object.assign(await signArbitrary(S.MNEMONIC, me, intent), { terms: bt.terms }));
+      saveBuyOf(me, id, { intent: true, intentAt: now() });
+    } catch (e) {
+      saveBuyOf(me, id, { stage: 'cancelled' });
+      const m = e && e.message ? e.message : String(e);
+      // each Pay registers the buy before paying; one that was then not paid
+      // still counts until it ends on its own
+      if (/takes per buyer can wait/.test(m)) await waitForRoom(me, m);
+      else say('#tr-bb-msg', intentRefusal(e) + ' Nothing was paid.', true);
+      return;
     }
     const need = bt.amount + bt.fee;
     // the approve asks for whole USDT, rounded up: the TronLink extension shows a

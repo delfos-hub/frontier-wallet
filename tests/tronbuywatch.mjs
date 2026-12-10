@@ -44,6 +44,7 @@ function load(env){
     broadcast: env.broadcast || (async (net, s) => { calls.push(['broadcast']); return s.txID; }),
     waitReceipt: env.waitReceipt || (async () => ({ ok: true, result: 'SUCCESS' })),
     receipt: env.receipt || (async () => null),
+    usdtBalance: async () => 10n ** 12n, trxBalance: async () => 10n ** 12n, usdtAllowance: async () => 0n,
   });
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
     sign: async tx => Object.assign({}, tx, { signature: ['s'] }) };
@@ -53,18 +54,18 @@ function load(env){
       tron: { api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' } },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
-    sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: () => '0', notify: n => { notes.push(n); if (env.notify) env.notify(n); },
+    sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => '0'), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
     currentLang: () => 'en', formatRaw: r => String(r),
     api: env.api, consent: async () => null, say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: r => String(r), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
     PAUSED_MSG: '', LABS: false, clockProblem: async () => '', feeFor: async () => null, feeLine: () => [],
-    pinTronPolicy: () => ({}), lockState: env.lockState, usdtFor: () => 0n, tronFeeFor: () => 0n, tronHexOf: async () => null,
+    pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, usdtFor: () => 0n, tronFeeFor: () => 0n, tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
     localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: () => 0,
     navigator: {}, crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf, showRoom };';
+    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, setBuying: o => { BUYING = o; } };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
@@ -415,6 +416,52 @@ for (const [name, found] of [['an open reservation', true], ['no open reservatio
 ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{ PAYING\.delete\(me\); paintPay\(\); drawBuys\(\); \}/.test(src)
   && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = PAYING\.has\(a\) \|\| !!roomLeft\(a\); \}/.test(src));
 ok('every wallet change shows that wallet’s countdown, or none', /document\.addEventListener\('frontier:wallet', \(\) => \{ showRoom\(addrOf\(\)\);/.test(src));
+
+group('#86 item 4: no Tron payment without a registered buy, and the pause read first');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (over = {}) => Object.assign({ id: 'o1', price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const run = async ({ mnemonic = 'm', fresh = offer(), intents = async () => ({}) } = {}) => {
+    const asked = [];
+    const E = load({ buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: mnemonic }, toRaw: () => '10000000', pin: () => POLICY,
+      lockState: async () => 'none',
+      api: async (p, body) => {
+        asked.push(p);
+        if (p === '/tron/policy') return {};
+        if (p.startsWith('/tron/offers/')) return fresh;
+        if (p.startsWith('/tron/holds/')) return {};
+        if (p === '/tron/quote') return { network_fee: '13960000' };
+        if (p === '/tron/intents') return intents(body);
+        return {};
+      } });
+    E.M.setBuying(offer());
+    await E.M.pay(); await flush();
+    return { E, asked, signed: E.calls.filter(c => c[0] === 'build'), msg: E.el('tr-bb-msg').textContent };
+  };
+  const refuse = (code, message, status = 503) => async () => { throw Object.assign(new Error(message), { code, status }); };
+
+  let r = await run({ fresh: offer({ paused: 'new USDT deals are paused for now; deals already started finish as usual' }) });
+  ok('the Tron pause on the offer: stopped before registering or signing', !r.asked.includes('/tron/intents') && !r.signed.length && /New USDT buys are paused: new USDT deals are paused for now/.test(r.msg) && /Nothing was paid/.test(r.msg), r.msg);
+
+  r = await run({ mnemonic: null });
+  ok('no recovery phrase open: no buy registered, nothing signed', !r.asked.includes('/tron/intents') && !r.signed.length && /Open the wallet with your PIN first/.test(r.msg), r.msg);
+
+  for (const [code, msg, re] of [['rate_limited', 'too many registrations, try again in a minute', /Too many buys were registered from here/],
+      ['intents_full', 'too many open intents on this offer', /Too many buys are waiting on this offer/],
+      ['tron_paused', 'new USDT deals are paused for now', /New USDT buys are paused: new USDT deals are paused for now/]]) {
+    r = await run({ intents: refuse(code, msg, code === 'rate_limited' ? 429 : 503) });
+    const b = Object.values(r.E.M.buysOf(A))[0] || {};
+    ok('registration refused (' + code + '): nothing signed, the buy cancelled', !r.signed.length && b.stage === 'cancelled' && re.test(r.msg) && /Nothing was paid/.test(r.msg), r.msg);
+  }
+  r = await run({ intents: async () => { throw new Error('Failed to fetch'); } });
+  ok('the offers service not reached: nothing signed', !r.signed.length && /could not be reached to register this buy/.test(r.msg), r.msg);
+
+  r = await run();
+  ok('registered: the approve is the next thing signed', r.asked.includes('/tron/intents') && r.signed.length >= 1 && /approve/.test(r.signed[0][1]), JSON.stringify(r.signed));
+  ok('and the buy keeps when it was registered', (Object.values(r.E.M.buysOf(A))[0] || {}).intent === true);
+}
 
 group('refundOutcome');
 const RO = REAL_TX.refundOutcome, n = t0();
