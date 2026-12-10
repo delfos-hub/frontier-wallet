@@ -247,7 +247,7 @@ group('#95 review 5: a manual LUNC refund stays with the seller who started it')
 {
   let release; const held = new Promise(r => { release = r; });
   const signers = [], lines = [];
-  const E = load({ feeFor: () => held, lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, sender: A } }),
+  const E = load({ feeFor: () => held, lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, refund_to: A } }),
     sendSwap: async (who) => { signers.push(who); return { hash: 'AA'.repeat(32), wait: async () => ({ height: '1' }) }; } });
   const btn = { dataset: { id: '9', lock: 'L9' }, disabled: false };
   const going = E.M.refund(btn); await flush();          // the fee estimate is pending
@@ -259,7 +259,7 @@ group('#95 review 5: a manual LUNC refund stays with the seller who started it')
 {
   let land; const landing = new Promise(r => { land = r; });
   const signers = [], lines = [];
-  const E = load({ lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, sender: A } }),
+  const E = load({ lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, refund_to: A } }),
     sendSwap: async (who) => { signers.push(who); return { hash: 'BB'.repeat(32), wait: () => landing }; } });
   const btn = { dataset: { id: '9', lock: 'L9' }, disabled: false };
   const going = E.M.refund(btn); await flush();          // broadcast, waiting for the block
@@ -271,6 +271,34 @@ group('#95 review 5: a manual LUNC refund stays with the seller who started it')
   land({ height: '2' }); await going; await flush();
   const fin = w => JSON.parse(E.store.get('fw:tron:final:testnet:' + w) || '{}');
   ok('B opened after the broadcast: the refund is recorded under A', fin(A).L9 === 'refunded' && !fin(B).L9, JSON.stringify({ a: fin(A), b: fin(B) }));
+}
+
+group('#95 review 6: the refund confirmation shows the lock’s refund_to');
+{
+  const C = 'terra1' + 'c'.repeat(38);
+  const signers = [], lines = [], dones = [];
+  const E = load({ lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, refund_to: C, sender: A } }),
+    sendSwap: async (who) => { signers.push(who); return { hash: 'CC'.repeat(32), wait: async () => ({ height: '3' }) }; } });
+  await E.M.refund({ dataset: { id: '11', lock: 'L11' }, disabled: false }); await flush();
+  const shown = Object.fromEntries((lines[0] || []).map(l => [l[0], l[1]]));
+  ok('A signs a lock whose refund_to is C: Goes back to C, Signed by A', shown['Goes back to'] === C && shown['Signed by'] === A, JSON.stringify(shown));
+  ok('A signs', signers.join() === A);
+}
+{
+  const lines = [], signers = [];
+  const E = load({ lines, getJSON: async () => { throw new Error('timeout'); }, sendSwap: async w => { signers.push(w); return {}; } });
+  await E.M.refund({ dataset: { id: '12', lock: 'L12' }, disabled: false }); await flush();
+  ok('the lock cannot be read: no confirmation, nothing sent', lines.length === 0 && signers.length === 0);
+}
+{
+  const lines = [];
+  const E = load({ lines, getJSON: async () => ({ data: { status: 'open', timeout: 1 } }) });
+  await E.M.refund({ dataset: { id: '13', lock: 'L13' }, disabled: false }); await flush();
+  ok('a lock without refund_to: no confirmation either', lines.length === 0);
+}
+{
+  const src2 = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
+  ok('the completion message names refund_to too', /'The LUNC from lock #' \+ id \+ ' went back to ' \+ back/.test(src2));
 }
 
 report();

@@ -812,14 +812,16 @@ async function refund(r){
   // The seller who pressed Refund: the one asked to sign, the one whose
   // records it ends in. If another wallet is opened before signing, nothing
   // is sent; the confirmation names who the contract pays back, read from the
-  // lock itself (#95 review).
+  // lock itself: its refund_to, which may be another address than the signer
+  // (#95 review). A lock that cannot be read is not refunded from here.
   const who = addrOf(), id = r.dataset.id, lock = r.dataset.lock;
   const MOVED = 'Another wallet was opened, so the refund was not sent. Open the wallet that made this lock and press Refund again.';
   r.disabled = true;
   const step = { contract: NET.htlc, msg: { refund: { id: Number(id) } }, funds: [] };
   try {
-    let back = who;
-    try { const l = await terraLockRead(id); back = (l && (l.sender || l.creator || l.owner)) || who; } catch (e) {}
+    let back = null;
+    try { const l = await terraLockRead(id); back = l && typeof l.refund_to === 'string' && /^terra1[0-9a-z]{38,58}$/.test(l.refund_to) ? l.refund_to : null; } catch (e) {}
+    if (!back) throw new Error('Lock #' + id + ' could not be read, so where its LUNC goes back to is not known. Nothing was sent; try again in a minute.');
     const fee = await feeFor([step]);
     if (addrOf() !== who) throw new Error(MOVED);
     await consent('Refund your LUNC lock', [['Terra lock', '#' + id], ['Goes back to', back], ['Signed by', who], feeLine(fee)],
@@ -834,7 +836,7 @@ async function refund(r){
         document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: s2.hash, addr: who } }));
       }, 'A transaction: it returns your locked LUNC from the swap contract, now that the lock has expired, ' + backNote() + '.', {
         steps: ['Sending the refund', 'Waiting for the block'],
-        done: () => ({ title: 'LUNC returned', text: 'The LUNC from lock #' + id + ' is back on ' + short(back) + ', ' + backNote() + '.' })
+        done: () => ({ title: 'LUNC returned', text: 'The LUNC from lock #' + id + ' went back to ' + back + (back === who ? ' (this wallet)' : '') + ', ' + backNote() + '.' })
       });
     setFinal(lock, 'refunded', who);
     if (addrOf() === who) load();
