@@ -29,7 +29,7 @@ ok('the last book is kept per network, painted at once and classified for the wa
 ok('kept figures are a day old at most and painted as text', /now\(\) - Number\(m\.at\) < 86400/.test(gram) && !/innerHTML/.test(gram.slice(gram.indexOf('function paintMarket('), gram.indexOf('async function homeMarket('))));
 // "at once" = as soon as the move onto Home has finished (later(), #77), not on the 30 s tick
 ok('home shown reads the market at once (not only a click or the 30 s tick)', /new MutationObserver\(\(\) => \{ if \(onHome\(\) && card && !card\.hidden\) \{ homeDeal\(\); later\(\(\) => homeCard\(false\)\); \} \}\)/.test(gram) && /const later = fn => setTimeout\(fn, [^;]*\? 280 : 460\);/.test(gram));
-ok('a failed read does not hold the next one back 2 minutes', /catch \(e\) \{ HOME_AT = 0; return; \}/.test(gram));
+ok('a failed read does not hold the next one back 2 minutes', /catch \(e\) \{ HOME_AT = 0; paintBook\(\); return; \}/.test(gram));
 ok('Worker numbers reach the card as text only', !/innerHTML/.test(gram.slice(gram.indexOf('function homeDeal('), gram.indexOf('function homeCard('))));
 
 group('Favorites');

@@ -409,4 +409,82 @@ group('#100 review 2, case 4: a kept offer past its expiry is not shown as live'
   ok('the copy from before #100 counts as no copy: dashes, not 0 offers', homeOf(E4).n === '\u2014', JSON.stringify(homeOf(E4)));
 }
 
+group('#100 review 3: expiries and answer windows while the app stays open, reads failing');
+{
+  // Home open: my offer and one to buy, both ending in a minute; two minutes on, the read fails
+  const t0 = Math.floor(Date.now() / 1000);
+  let down = false, reads = 0;
+  const E = load({ api: async p => {
+    if (p === '/tron/offers') { reads++; if (down) throw Object.assign(new Error('503'), { status: 503 }); return { offers: [off(A, 38000000, 20000000, t0 + 60), off(B, 40000000, 50000000, t0 + 60)] }; }
+    return p === '/tron/policy' ? {} : takesNone;
+  } });
+  await E.M.homeMarket(true); await flush();
+  const before = reads;
+  ok('while they last: my line and one offer to buy', homeOf(E).mine && /Your offer is live/.test(homeOf(E).line) && homeOf(E).n === '1', JSON.stringify(homeOf(E)));
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 130e3; down = true;
+    await E.M.homeMarket(false); await flush();
+    ok('the read was made, and it failed', reads === before + 1, String(reads - before));
+    ok('past the expiry, read failed: no "Your offer is live"', !(homeOf(E).mine && /offers? (is|are) live/.test(homeOf(E).line)), JSON.stringify(homeOf(E)));
+    ok('and nothing to buy is counted', homeOf(E).n === '0', JSON.stringify(homeOf(E)));
+    Date.now = () => real() + 86400e3;
+    await E.M.homeMarket(false); await flush();
+    ok('the next day, still down: the same', !(homeOf(E).mine && /offers? (is|are) live/.test(homeOf(E).line)) && homeOf(E).n === '0');
+  } finally { Date.now = real; }
+}
+{
+  // a tick with no read due (30 s tick, last read under 2 min ago): the repaint alone drops them
+  const t0 = Math.floor(Date.now() / 1000);
+  let reads = 0;
+  const E = load({ api: async p => { if (p === '/tron/offers') { reads++; return { offers: [off(A, 38000000, 20000000, t0 + 60), off(B, 40000000, 50000000, t0 + 60)] }; } return p === '/tron/policy' ? {} : takesNone; } });
+  await E.M.homeMarket(true); await flush();
+  const before = reads;
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 90e3;
+    await E.M.homeMarket(false); await flush();
+    ok('no read due: expired offers leave the card anyway', reads === before && !(homeOf(E).mine && /offers? (is|are) live/.test(homeOf(E).line)) && homeOf(E).n === '0', JSON.stringify(homeOf(E)));
+  } finally { Date.now = real; }
+}
+{
+  // A has a buyer waiting; switch away, the answer window closes, back to A with the takes read failing
+  const pending = { lock_id: 'cd'.repeat(32), status: 'pending', created: Math.floor(Date.now() / 1000), lunc: '10000000', usdt: '381', terms: { amount: '381' } };
+  let downT = false;
+  const E = load({ api: async p => {
+    if (p === '/tron/offers') return { offers: [] };
+    if (p.startsWith('/tron/takes?maker=')) { if (downT) throw new Error('503'); return p.includes(encodeURIComponent(A)) ? { takes: [pending], stats: {} } : takesNone; }
+    return {};
+  } });
+  await E.M.homeMarket(true); await E.M.watchTakes(); await flush();
+  ok('A: Answer prompt and badge 1', homeOf(E).mine && /A buyer is waiting for your answer/.test(homeOf(E).line) && E.P.el('xc-tron-n').textContent === '1' && !E.P.el('xc-tron-n').hidden);
+  E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); await flush();
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 901e3; downT = true;      // the 900 s answer window has closed
+    E.S.ADDR = A; E.P.fire('frontier:wallet', { addr: A }); await flush();
+    await E.M.watchTakes(); await flush();
+    ok('back to A after the window, takes read 503: no badge', E.P.el('xc-tron-n').hidden, E.P.el('xc-tron-n').textContent);
+    ok('and no Answer prompt', !(homeOf(E).mine && /waiting for your answer/.test(homeOf(E).line)), JSON.stringify(homeOf(E)));
+  } finally { Date.now = real; }
+}
+{
+  // the window closes while A stays open and reads fail: the 30 s repaint clears it
+  const pending = { lock_id: 'ef'.repeat(32), status: 'pending', created: Math.floor(Date.now() / 1000), lunc: '10000000', usdt: '381', terms: { amount: '381' } };
+  let downT = false;
+  const E = load({ api: async p => {
+    if (p === '/tron/offers') { if (downT) throw new Error('503'); return { offers: [] }; }
+    if (p.startsWith('/tron/takes?maker=')) { if (downT) throw new Error('503'); return { takes: [pending], stats: {} }; }
+    return {};
+  } });
+  await E.M.homeMarket(true); await E.M.watchTakes(); await flush();
+  ok('A open: badge 1', E.P.el('xc-tron-n').textContent === '1');
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 901e3; downT = true;
+    await E.M.watchTakes(); await E.M.homeMarket(false); await flush();
+    ok('A still open, window closed, reads failing: badge and prompt gone', E.P.el('xc-tron-n').hidden && !(homeOf(E).mine && /waiting for your answer/.test(homeOf(E).line)));
+  } finally { Date.now = real; }
+}
+
 report();

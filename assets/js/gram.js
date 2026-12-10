@@ -424,11 +424,15 @@ function paintBook(){
 }
 async function homeMarket(force){
   if (!card || card.hidden || document.hidden || !onHome()) return;
+  // the book on screen is painted again on every refresh (every 30 s), read or
+  // not, so an offer past its expiry leaves both my line and the market
+  // figures while the app stays open, a failed read included (#100 review 3)
+  paintBook();
   if (!force && now() - HOME_AT < 120) return;
   HOME_AT = now();
   const seq = askBook();
   let book;
-  try { book = await api('/offers'); } catch (e) { HOME_AT = 0; return; }
+  try { book = await api('/offers'); } catch (e) { HOME_AT = 0; paintBook(); return; }
   takeBook(seq, book);
 }
 function homeCard(force){ if (!card || card.hidden) return; homeDeal(); homeMarket(force); }

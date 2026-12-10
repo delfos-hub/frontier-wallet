@@ -124,6 +124,55 @@ const goff = (maker, exp) => ({ maker, price: '50000000000', live: true, remaini
   ok('the copy from before #100 counts as no copy: dashes, not "No offers yet"', E4.el('xc-gram-live').hidden && E4.el('xc-gram-price').textContent === '\u2014');
 }
 
+group('#100 review 3: expiries while the app stays open, reads failing');
+{
+  // Home stays open: my offer and one to buy, both ending in a minute
+  const el = page();
+  const store = new Map();
+  let me = A, t = Math.floor(Date.now() / 1000), fail = false, reads = 0;
+  const ls = { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) };
+  const body = 'let MINE_GRAM = { addr: \'\', list: [] };\nlet HOME_AT = 0;\n'
+    + src.match(/const mineNow = [^\n]+\n/)[0] + lift('function homeMine(free){') + '\n'
+    + src.slice(src.indexOf("const HOME_KEY = 'fw:gram:home:'"), src.indexOf('function homeCard('))
+    + '\nreturn { takeBook, askBook, paintBook, homeMarket };';
+  const api = async () => { reads++; if (fail) throw Object.assign(new Error('503'), { status: 503 }); return gbook(goff(A, t0 + 60), goff(B, t0 + 60)); };
+  const M = new Function('$', 'addrOf', 'human', 'now', 'localStorage', 'NET', 'card', 'api', 'document', 'onHome', body)(
+    q => el(q.replace('#', '')), () => me, r => String(Number(r) / 1e6), () => t, ls, { name: 'testnet' }, { hidden: false },
+    api, { hidden: false }, () => true);
+  el('xc-gram-deal').hidden = true;
+  const t0 = t;
+  await M.homeMarket(true);
+  ok('while they last: my line and one offer to buy', !el('xc-gram-mine').hidden && el('xc-gram-live').textContent === '1 offer live');
+  // two minutes later the next read fails
+  t = t0 + 130; fail = true;
+  await M.homeMarket(false);
+  ok('the read was made, and it failed', reads === 2);
+  ok('past the expiry, read failed: no "Your offer is live"', el('xc-gram-mine').hidden, el('xc-gram-mine-t').textContent);
+  ok('and nothing to buy is counted', el('xc-gram-live').textContent === 'No offers yet', el('xc-gram-live').textContent);
+  // the 30 s tick between reads, a day later, service still down
+  t = t0 + 86400;
+  await M.homeMarket(false);
+  ok('the next day, still down: the same', el('xc-gram-mine').hidden && el('xc-gram-live').textContent === 'No offers yet');
+}
+{
+  // between two reads (no read on this tick): the 30 s repaint alone drops the expired offers
+  const el = page();
+  let t = Math.floor(Date.now() / 1000), reads = 0;
+  const body = 'let MINE_GRAM = { addr: \'\', list: [] };\nlet HOME_AT = 0;\n'
+    + src.match(/const mineNow = [^\n]+\n/)[0] + lift('function homeMine(free){') + '\n'
+    + src.slice(src.indexOf("const HOME_KEY = 'fw:gram:home:'"), src.indexOf('function homeCard('))
+    + '\nreturn { homeMarket };';
+  const t0 = t;
+  const M = new Function('$', 'addrOf', 'human', 'now', 'localStorage', 'NET', 'card', 'api', 'document', 'onHome', body)(
+    q => el(q.replace('#', '')), () => A, r => String(Number(r) / 1e6), () => t, { getItem: () => null, setItem(){} }, { name: 'testnet' }, { hidden: false },
+    async () => { reads++; return gbook(goff(A, t0 + 60), goff(B, t0 + 60)); }, { hidden: false }, () => true);
+  el('xc-gram-deal').hidden = true;
+  await M.homeMarket(true);
+  t = t0 + 90;
+  await M.homeMarket(false);
+  ok('a tick with no read due: expired offers leave the card anyway', reads === 1 && el('xc-gram-mine').hidden && el('xc-gram-live').textContent === 'No offers yet');
+}
+
 group('wiring');
 ok('the line is in index.html with its Open button to the Sell tab', /id="xc-gram-mine"[\s\S]{0,400}id="xc-gram-mine-go" data-tab="sell"/.test(html));
 ok('the book is classified for the wallet open now: mine apart, the others to buy', /MINE_GRAM = \{ addr: me, list: all\.filter\(o => o\.maker === me\) \};/.test(src)

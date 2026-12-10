@@ -59,7 +59,9 @@ function start(){
   });
   wire();
   homeMarket();
-  setInterval(() => { if (onHome() && !document.hidden) homeMarket(); }, 120000);
+  // every 30 s: the card painted again from what it holds (expired offers and
+  // closed answer windows leave it, #100 review 3); a read every 2 minutes
+  setInterval(() => { if (onHome() && !document.hidden) homeMarket(); }, 30000);
   setInterval(watchTakes, 15000);
   setTimeout(watchTakes, 4000);
 }
@@ -220,21 +222,26 @@ function paintBook(){
 }
 async function homeMarket(force){
   if (!card || card.hidden) return;
+  // painted again on every refresh, read or not: offers past their expiry and
+  // answer windows that have closed leave the card while the app stays open,
+  // a failed read included (#100 review 3)
+  paintBook();
   if (!force && now() - HOME_AT < 120) return;
   HOME_AT = now();
-  if (!BOOK_HOME) paintBook();
   const seq = askBook();
   let book;
-  try { book = await api('/tron/offers'); } catch (e) { HOME_AT = 0; return; }
+  try { book = await api('/tron/offers'); } catch (e) { HOME_AT = 0; paintBook(); return; }
   takeBook(seq, book);
 }
 // Buyers waiting for an answer, per wallet: the count read for one wallet is
-// never shown for another (#100 review). Each wallet's last count comes back
-// with it until its next read.
+// never shown for another (#100 review). Each wallet keeps the deadlines of
+// its waiting buyers' answer windows, not a count, so the count is worked out
+// again at each paint and a window that closed while reads fail drops out
+// of the badge and the prompt (#100 review 3).
 const WAITING = new Map();
-const waitingNow = () => WAITING.get(addrOf()) || 0;
-function setWaiting(n, who){
-  WAITING.set(who, n);
+const waitingNow = () => (WAITING.get(addrOf()) || []).filter(d => d > now()).length;
+function setWaiting(deadlines, who){
+  WAITING.set(who, deadlines);
   paintWaiting();
 }
 function paintWaiting(){
@@ -916,7 +923,7 @@ async function watchTakes(){
     if (addrOf() !== me || !d || !Array.isArray(d.takes)) return;
     TAKES = d.takes; TAKES_FOR = me; STATS = d.stats || STATS;
     const waiting = TAKES.filter(t => t.status === 'pending' && windowLeftOf(t) > 0 && !mineFor(t.lock_id).id);
-    setWaiting(waiting.length, me);
+    setWaiting(waiting.map(t => now() + windowLeftOf(t)), me);
     const gone = [...ALERTED.keys()].filter(id => !waiting.some(t => t.lock_id === id));
     if (gone.length) { dismiss(gone.map(id => 'tron:take:' + id), me); gone.forEach(id => ALERTED.delete(id)); }
     for (const t of waiting) {
