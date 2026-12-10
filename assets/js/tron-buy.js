@@ -385,7 +385,7 @@ async function watchBuys(){
             // the LUNC is here (Terra says so); the seller's USDT is reported
             // only once Tron says the lock was claimed (#97 review 3)
             saveBuyOf(me, id, { stage: 'received', problem: null });
-            notify({ key: 'tron:bought:' + id, kind: 'success', icon: 'LUNC', label: 'Buy done · USDT',
+            notify({ key: 'tron:bought:' + id, wallet: me, kind: 'success', icon: 'LUNC', label: 'Buy done · USDT',
               title: 'Received ' + human(b.lunc, 6) + ' LUNC', text: 'It is on your Frontier address.' });
             document.dispatchEvent(new CustomEvent('frontier:tx', { detail: {} }));
             await sellerPaid(me, id);
@@ -412,7 +412,7 @@ async function watchBuys(){
             expiration: b.refundExp || (sentAt + 120) * 1000 });
           if (o.next === 'refunded') {
             saveBuyOf(me, id, { stage: 'refunded', problem: null });
-            notify({ key: 'tron:refunded:' + id, kind: 'info', icon: 'USDT', label: 'Buy · USDT', title: 'Your USDT is back',
+            notify({ key: 'tron:refunded:' + id, wallet: me, kind: 'info', icon: 'USDT', label: 'Buy · USDT', title: 'Your USDT is back',
               text: usdtTxt(BigInt(b.usdt) + BigInt(b.fee)) + ' USDT went back to ' + short(b.terms.refund_to) + '.' });
           } else if (o.next === 'claimed') saveBuyOf(me, id, b.terraLockId ? { stage: 'claiming', since: now() } : { stage: 'done', problem: null });
           else if (o.next === 'retry') saveBuyOf(me, id, refundAgain(o.why));

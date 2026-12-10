@@ -51,8 +51,8 @@ function load(env){
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
       tron: { api: 'https://nile.test', htlc: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' } },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
-    S: { ADDR: A, SAVED: { blob: 'x', addr: A } },
-    sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: () => '0', notify: n => notes.push(n),
+    S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
+    sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: () => '0', notify: n => { notes.push(n); if (env.notify) env.notify(n); },
     currentLang: () => 'en', formatRaw: r => String(r),
     api: env.api, consent: async () => null, say: () => {}, human: r => String(r), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
@@ -228,6 +228,46 @@ group('#97 review 3, case 3: the seller’s USDT is reported only once Tron conf
   const E = load({ buys: record('received', t0() - 60), api: down(503), lockState: async () => 'open' });
   await E.M.watchBuys(); await flush();
   ok('received, the Tron lock past its timeout and open: still no refund', E.buy().stage === 'received' && !hasRefund(E.html()));
+}
+
+group('#97 review 4: the receipt and refund cards belong to the wallet that made the purchase');
+// the real notification queue (notify.js), on a small stand-in page
+const notifySrc = fs.readFileSync(path.join(SRC, 'notify.js'), 'utf8');
+function cardsPage(){
+  const els = {}, L = {};
+  const el = id => (els[id] = els[id] || { id, innerHTML: '', textContent: '', hidden: true, className: '', appendChild(){},
+    classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, querySelectorAll: () => [] });
+  const doc = { getElementById: el, addEventListener: (t, f) => { (L[t] = L[t] || []).push(f); }, querySelector: () => null,
+    createElement: () => ({ addEventListener(){}, set textContent(v){}, set className(v){}, set type(v){} }),
+    documentElement: { classList: { contains: () => false } }, hidden: false };
+  const NT = new Function('document', '$', 'iconHTML', 'paintIcons', 'buzz', 'setInterval', 'clearInterval', 'window',
+    notifySrc.replace(/^import .*$/mg, '').replace(/^export .*$/mg, '') + '\nreturn { notify };')(
+    doc, q => el(q.replace('#', '')), () => '', () => {}, () => {}, () => 0, () => {}, {});
+  const fire = (t, detail) => (L[t] || []).forEach(f => f({ detail }));
+  return { NT, fire, shown: () => !el('nt-card').hidden ? el('nt-title').textContent : null };
+}
+const B_ = 'terra1' + 'b'.repeat(38);
+for (const what of ['the LUNC receipt', 'the USDT refund']) {
+  const P = cardsPage();
+  P.fire('frontier:wallet', { addr: A });
+  const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
+  // the node's answer is held until B is open
+  let answer;
+  const held = v => new Promise(r => { answer = () => r(v); });
+  const E = what === 'the LUNC receipt'
+    ? load({ buys: record('claiming', t0() + 3000, { terraLockId: 33, since: t0() }), api: down(503), S, notify: P.NT.notify,
+        lockState: async () => 'open', getJSON: () => held({ data: { status: 'claimed' } }) })
+    : load({ buys: record('refunding', t0() - 600, { refundTx: 'bb'.repeat(32), refundAt: t0() - 30 }), api: down(503), S, notify: P.NT.notify,
+        lockState: () => held('refunded') });
+  const run = E.M.watchBuys(); await flush();
+  S.ADDR = B_; P.fire('frontier:wallet', { addr: B_ });      // B opens before the node replies
+  answer(); await run; await flush();
+  const rec = JSON.parse(E.store.get(KEY))[ID];
+  ok(what + ': the purchase is saved under A', /received|done|refunded/.test(rec.stage), rec.stage);
+  ok(what + ': the card carries A', E.notes.length === 1 && E.notes[0].wallet === A, JSON.stringify(E.notes.map(n => n.wallet)));
+  ok(what + ': hidden while B is open', P.shown() === null, P.shown());
+  P.fire('frontier:wallet', { addr: A });
+  ok(what + ': shown when A reopens', (what === 'the LUNC receipt' ? /Received/ : /USDT is back/).test(P.shown() || ''), P.shown());
 }
 
 group('refundOutcome');
