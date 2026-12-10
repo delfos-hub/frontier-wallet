@@ -50,14 +50,14 @@ function load(env){
     lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
     relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
     checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
-    pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: null, max_deal: null }), lockState: env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
+    pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: null, max_deal: null }), lockState: env.lockState || (async () => 'open'), solidLockState: env.solidLockState || env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
     usdtFor: (l, p) => BigInt(l) * BigInt(p) / 1000000000000n,
     localStorage, document: P.document, setInterval: () => 0, setTimeout: (f) => 0, CSS: { escape: x => x },
     fetch: env.fetch || (async () => ({ ok: false, status: 404 })), crypto: globalThis.crypto, TextEncoder, location: { search: '' }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund,
+    + `\nreturn { tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund,
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
@@ -323,5 +323,13 @@ group('#101 review: an old Nile sale is read on the contract it was made in');
   ok('a sale that kept its contract is read there directly', reads.includes(OLD + ':OLDSALE2') && !reads.includes(NEW + ':OLDSALE2'), reads.join(' '));
 }
 ok('a sale answered from here keeps the contract', /offer_id: t\.offer_id, htlc: TRON\.htlc \}, who\)/.test(src));
+
+group('#86 item 2: the seller’s answer reads the solidified state');
+for (const [solid, head, want] of [['open', 'open', 'open'], ['none', 'open', 'unconfirmed'], ['none', 'none', 'none'], ['claimed', 'claimed', 'claimed']]) {
+  const reads = [];
+  const E = load({ solidLockState: async () => { reads.push('solid'); return solid; }, lockState: async () => { reads.push('head'); return head; } });
+  ok('solidified ' + solid + ', latest ' + head + ': ' + want, (await E.M.tronStateForAnswer('ab'.repeat(32))) === want && reads[0] === 'solid', reads.join(','));
+}
+ok('the answer check uses it', /state: tronStateForAnswer, clockProblem/.test(src));
 
 report();

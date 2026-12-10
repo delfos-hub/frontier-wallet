@@ -134,9 +134,14 @@ export async function takeRefOf(taker, offerId, lunc){
 
 /* ---------- reading the chain ---------- */
 export const STATE = ['none', 'open', 'claimed', 'refunded'];
-// state(id) of the pinned HtlcTron, read from TronGrid by this device
-export async function lockState(net, id, fetchImpl = fetch){
-  const r = await fetchImpl(net.api + '/wallet/triggerconstantcontract', {
+// state(id) of the pinned HtlcTron, read from TronGrid by this device: the
+// latest block (lockState), or the latest solidified one (solidLockState,
+// about a minute behind, never undone). A decision that cannot be taken back
+// (the seller locking LUNC) is taken on the solidified state (#86, item 2).
+export const lockState = (net, id, fetchImpl = fetch) => readState(net, id, '/wallet/triggerconstantcontract', fetchImpl);
+export const solidLockState = (net, id, fetchImpl = fetch) => readState(net, id, '/walletsolidity/triggerconstantcontract', fetchImpl);
+async function readState(net, id, path, fetchImpl){
+  const r = await fetchImpl(net.api + path, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
     body: JSON.stringify({ owner_address: net.htlc, contract_address: net.htlc, function_selector: 'state(bytes32)',
@@ -226,7 +231,8 @@ export async function checkTronTake(env, t){
   if (!problems.length) {
     let st;
     try { st = await env.state(t.lock_id); } catch (e) { problems.push(String(e.message || e)); }
-    if (st && st !== 'open') problems.push(st === 'none' ? 'the buyer’s USDT lock is not on Tron (yet)' : 'the Tron lock is ' + st);
+    if (st && st !== 'open') problems.push(st === 'none' ? 'the buyer’s USDT lock is not on Tron (yet)'
+      : st === 'unconfirmed' ? 'the buyer’s USDT lock is on Tron but not confirmed yet: try again in a minute' : 'the Tron lock is ' + st);
   }
   const timeout = terraTimeoutFor(p, terms.timeout || 0, now);
   if (!problems.length) { const clk = await env.clockProblem(); if (clk) problems.push(clk); }

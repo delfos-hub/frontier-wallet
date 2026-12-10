@@ -27,7 +27,7 @@ import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
 import { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS } from './gram.js';
-import { checkTronTake, isTron, lockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor } from './tron-htlc.js';
+import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor } from './tron-htlc.js';
 
 const NET = GRAM_NET;
 const TRON = NET.tron || null;
@@ -697,6 +697,15 @@ async function cancel(e){
    (audit #34, A2). The checks run before the PIN and the timeout and the
    answer window again after it. */
 function lockIdOfTx(res){ return lockIdOf(res); }
+// The seller locks LUNC only on a buyer's lock that is in a solidified block
+// (#86, item 2). Open in the latest block but not solidified yet: unconfirmed,
+// and the answer waits.
+async function tronStateForAnswer(id){
+  const solid = await solidLockState(TRON, id);
+  if (solid === 'open') return 'open';
+  if (solid === 'none' && (await lockState(TRON, id)) === 'open') return 'unconfirmed';
+  return solid;
+}
 async function check(t){
   const p = await tronPolicy();
   const terra = await terraPolicy();
@@ -704,7 +713,7 @@ async function check(t){
     policy: p, offer: signedOffer(t.offer_id), me: addrOf(), mine: mineAll(), now: now,
     // a Tron buy's registration lives longer than a TON one, and is promoted
     // up to 1800 s after its time (widgets, #101 review): believed that long
-    intentTtl: p.intent_ttl_sec ? p.intent_ttl_sec + 1800 : terra.intent_ttl_sec, state: id => lockState(TRON, id), clockProblem: () => clockProblem(true)
+    intentTtl: p.intent_ttl_sec ? p.intent_ttl_sec + 1800 : terra.intent_ttl_sec, state: tronStateForAnswer, clockProblem: () => clockProblem(true)
   }, t);
   let taxBps = Number(terra.tax_bps);
   try { taxBps = await taxBpsFor(terra); } catch (e) { c.problems.push(e.message); }
