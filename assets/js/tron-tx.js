@@ -144,7 +144,9 @@ export async function broadcast(net, signed, fetchImpl = fetch){
   if (!j || j.result !== true) {
     // sent twice (a retry after a lost answer): already on its way
     if (j && /DUP_TRANSACTION/.test(j.code || '')) return signed.txID;
-    throw new Error('Tron refused the transaction: ' + ((j && j.code) || '') + ' ' + hexMsg(j && j.message));
+    // a node's answer that it will not take it: definitive, nothing moved
+    // (a network error, thrown by post, is not: the outcome is unknown)
+    throw Object.assign(new Error('Tron refused the transaction: ' + ((j && j.code) || '') + ' ' + hexMsg(j && j.message)), { refused: true });
   }
   return j.txid || signed.txID;
 }
@@ -157,6 +159,26 @@ export async function receipt(net, txid, fetchImpl = fetch){
   const res = j.receipt && j.receipt.result;
   return { ok: !j.result && (!res || res === 'SUCCESS'), result: res || j.result || '', info: j };
 }
+/* ---------- a refund sent earlier, read back from the chain ----------
+   Never from the offers service. state: the Tron lock's state; receipt: the
+   refund's receipt or null; expiration: the refund transaction's expiration
+   (ms, from its raw_data), after which it can no longer reach a block.
+     refunded  the USDT is back
+     claimed   the lock was claimed: no refund, the swap went through
+     retry     the refund failed or can never land: the lock is still open,
+               a new refund is safe
+     wait      not known yet */
+export const LANDING_GRACE_MS = 60000;
+export function refundOutcome({ state, receipt, expiration, now }){
+  if (state === 'refunded') return { next: 'refunded' };
+  if (state === 'claimed') return { next: 'claimed' };
+  if (state !== 'open') return { next: 'wait' };
+  if (receipt && !receipt.ok) return { next: 'retry', why: 'it failed on Tron (' + (receipt.result || 'failed') + ')' };
+  if (receipt) return { next: 'wait' };                 // in a block and fine: the state read is behind
+  if (expiration && now * 1000 > Number(expiration) + LANDING_GRACE_MS) return { next: 'retry', why: 'it never reached a block and has expired' };
+  return { next: 'wait' };
+}
+
 export async function waitReceipt(net, txid, { tries = 30, pause = 3000, sleep = ms => new Promise(r => setTimeout(r, ms)), fetchImpl = fetch } = {}){
   for (let i = 0; i < tries; i++) {
     let r = null;

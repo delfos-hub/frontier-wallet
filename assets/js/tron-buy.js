@@ -173,11 +173,11 @@ async function call(w, spec, onSigned){
   const signed = await w.sign(tx);
   if (!signed || !signed.signature) throw new Error('the Tron wallet returned no signature; nothing was sent');
   if (signed.txID !== tx.txID && !(spec.another && await spec.another(signed))) throw new Error('the Tron wallet returned another transaction than the one built here; nothing was sent');
-  if (onSigned) onSigned(signed.txID);
+  if (onSigned) onSigned(signed.txID, signed);
   const txid = await TX.broadcast(TRON, signed);
   const r = await TX.waitReceipt(TRON, txid);
   if (!r) throw Object.assign(new Error('the transaction is not in a block yet (' + txid.slice(0, 10) + '…); this wallet keeps checking'), { pending: txid });
-  if (!r.ok) throw new Error('the transaction failed on Tron (' + r.result + ', ' + txid.slice(0, 10) + '…)');
+  if (!r.ok) throw Object.assign(new Error('the transaction failed on Tron (' + r.result + ', ' + txid.slice(0, 10) + '…)'), { failed: true });
   return txid;
 }
 
@@ -342,7 +342,17 @@ async function watchBuys(){
           else if (st === 'refunded') saveBuyOf(me, id, { stage: 'refunded' });
           else if (st === 'claimed') saveBuyOf(me, id, { stage: 'claiming' });
           else if (now() - Number(b.sentAt || b.created) > 600) saveBuyOf(me, id, { stage: 'cancelled', problem: null });     // the lock never landed: nothing moved
-        } else if (b.stage === 'announced' || (b.stage === 'unanswered' && now() < Number(b.terms.timeout))) {
+        } else if ((b.stage === 'announced' || b.stage === 'unanswered') && now() >= Number(b.terms.timeout)) {
+          // the Tron lock has ended: whether the USDT can come back is read
+          // from Tron with the saved terms, not from the offers service
+          // (#97 review: a 503 or 404 there must not hide the refund)
+          if (b.stage === 'unanswered' && b.refundable && b.lookedAt && now() - b.lookedAt < 60) continue;
+          const st = await lockState(TRON, id);
+          if (st === 'open') saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(),
+            problem: b.stage === 'announced' ? 'Your Tron lock has ended without the seller’s LUNC reaching you. Your USDT can come back now.' : (b.problem || null) });
+          else if (st === 'refunded') saveBuyOf(me, id, { stage: 'refunded', problem: null });
+          else if (st === 'claimed') saveBuyOf(me, id, b.terraLockId ? { stage: 'claiming', since: now() } : { stage: 'done', problem: null });
+        } else if (b.stage === 'announced' || b.stage === 'unanswered') {
           if (b.stage === 'unanswered') { if (b.lookedAt && now() - b.lookedAt < 60) continue; saveBuyOf(me, id, { lookedAt: now() }); }
           const t = await api('/tron/takes/' + encodeURIComponent(id));
           if (t.taker_terra && t.taker_terra !== me) continue;
@@ -369,12 +379,18 @@ async function watchBuys(){
             await handToRelayer(me, id, buysOf(me)[id]);
           }
         } else if (b.stage === 'refunding') {
+          // the refund sent from here, reconciled with the chain: done, still
+          // on its way, or failed / dropped, and then offered again
           const st = await lockState(TRON, id);
-          if (st === 'refunded') {
+          const rc = st === 'open' && b.refundTx ? await TX.receipt(TRON, b.refundTx) : null;
+          const o = TX.refundOutcome({ state: st, receipt: rc, now: now(),
+            expiration: b.refundExp || (b.refundAt ? (Number(b.refundAt) + 120) * 1000 : 0) });
+          if (o.next === 'refunded') {
             saveBuyOf(me, id, { stage: 'refunded', problem: null });
             notify({ key: 'tron:refunded:' + id, kind: 'info', icon: 'USDT', label: 'Buy · USDT', title: 'Your USDT is back',
               text: usdtTxt(BigInt(b.usdt) + BigInt(b.fee)) + ' USDT went back to ' + short(b.terms.refund_to) + '.' });
-          }
+          } else if (o.next === 'claimed') saveBuyOf(me, id, b.terraLockId ? { stage: 'claiming', since: now() } : { stage: 'done', problem: null });
+          else if (o.next === 'retry') saveBuyOf(me, id, refundAgain(o.why));
         }
       } catch (e) { /* the next round reads again */ }
     }
@@ -410,7 +426,7 @@ function drawBuys(){
     const step = STEP[b.stage];
     const steps = step === undefined ? '' : '<div class="gx-steps">' + STEP_NAMES.map((n, k) => '<span class="' + (k < step ? 'ok' : k === step ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
     let btn = '';
-    if (b.stage === 'unanswered' && now() >= Number(b.terms.timeout)) btn = '<button class="btn solid gx-answer tr-refund-buy" type="button" data-id="' + esc(id) + '">Get my USDT back</button>';
+    if (b.stage === 'unanswered' && b.refundable && now() >= Number(b.terms.timeout)) btn = '<button class="btn solid gx-answer tr-refund-buy" type="button" data-id="' + esc(id) + '">Get my USDT back</button>';
     else if (b.stage === 'claiming' && canSign() && b.terraTimeout && now() - (b.since || now()) > 180 && b.terraTimeout - now() > CLAIM_MARGIN / 2)
       btn = '<button class="btn solid gx-answer tr-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>';
     else if (FINAL[b.stage]) btn = '<button class="gx-link tr-close-buy" type="button" data-id="' + esc(id) + '">close</button>';
@@ -443,11 +459,20 @@ async function refund(me, id, btn){
   try {
     say('#tr-status', 'Sign the refund in ' + w.name + '…');
     await call(w, { contract: TRON.htlc, sig: TX.SIG.refund, param: await TX.encodeTerms(b.terms), feeLimit: REFUND_LIMIT },
-      txid => saveBuyOf(me, id, { stage: 'refunding', refundTx: txid }));
+      (txid, signed) => saveBuyOf(me, id, { stage: 'refunding', refundTx: txid, refundAt: now(), problem: null,
+        refundExp: Number(signed && signed.raw_data && signed.raw_data.expiration) || 0 }));
     say('#tr-status', '');
-  } catch (e) { say('#tr-status', 'Refund: ' + String(e && e.message || e), true); }
-  finally { btn.disabled = false; watchBuys(); }
+  } catch (e) {
+    // refused by the node or failed in its block: the lock is still open and a
+    // new refund is safe. Not in a block yet, or no answer: the watcher
+    // reconciles the saved transaction with the chain.
+    if ((e && (e.refused || e.failed)) && (buysOf(me)[id] || {}).stage === 'refunding') saveBuyOf(me, id, refundAgain(String(e.message || e)));
+    say('#tr-status', 'Refund: ' + String(e && e.message || e), true);
+  }
+  finally { btn.disabled = false; drawBuys(); watchBuys(); }
 }
+const refundAgain = why => ({ stage: 'unanswered', refundable: true, refundTx: null, refundExp: 0, lookedAt: 0,
+  problem: 'The refund did not go through: ' + why + '. Nothing moved: send it again.' });
 
 // the relayer is late: claim the LUNC with this wallet's own Terra key. The
 // claim makes the secret public on Terra; the relayer, which watches the
