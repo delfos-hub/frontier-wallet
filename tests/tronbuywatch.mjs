@@ -64,7 +64,7 @@ function load(env){
     navigator: {}, crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf };';
+    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf, showRoom };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
@@ -345,7 +345,52 @@ group('#101 review 2: a purchase keeps the contract it locked in');
   ok('a refund on its way is reconciled on its own contract too', /lockState\(netOf\(b\), id\)/.test(src) && !/lockState\(TRON, /.test(src));
 }
 ok('a purchase is saved with the contract it locks in', /payer: w\.address, htlc: TRON\.htlc, stage: 'paying'/.test(src));
-ok('the lock is not signed when the approve left too little time for the announcement', /if \(!TX\.lockTimeLeftOk\(p, bt\.terms\.timeout, now\(\)\)\)[\s\S]{0,120}stage: 'cancelled'[\s\S]{0,400}sig: TX\.SIG\.lock/.test(src));
+ok('the lock is not signed when the approve left too little time for the announcement', /if \(!TX\.lockTimeLeftOk\(p, bt\.terms\.timeout, now\(\)\) \|\| !TX\.intentCoversLock\(p\.intent_ttl_sec, kept2\.intentAt, now\(\)\)\)[\s\S]{0,120}stage: 'cancelled'[\s\S]{0,400}sig: TX\.SIG\.lock/.test(src));
+
+group('#101 review 3: the countdown belongs to its wallet');
+{
+  const B = 'terra1' + 'b'.repeat(38);
+  const t = t0();
+  const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
+  let tick = null;
+  const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
+  const E = load({ buys, S, setInterval: f => { tick = f; return 1; },
+    api: async p => ({ state: 'open', expires: t + 10 }), lockState: async () => 'none' });
+  E.store.set(KEY, JSON.stringify(buys));
+  await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
+  const msg = () => E.el('tr-bb-msg').textContent, pay = () => E.el('tr-bb-pay').disabled;
+  ok('A at its limit, ten seconds left: counting down, Pay off', /Pay again in 0:1\d/.test(msg()) && pay() === true, msg());
+  // switch to B (the wallet handler)
+  S.ADDR = B; S.SAVED.addr = B;
+  E.M.showRoom(B);
+  ok('B: Pay on, and A’s countdown is not on B’s screen', pay() === false && !/Pay again in/.test(msg()), msg());
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 20000;
+    if (tick) tick();
+    ok('A’s old timer ticking while B is open changes nothing on B', pay() === false && !/Pay again in/.test(msg()));
+    S.ADDR = A; S.SAVED.addr = A;
+    E.M.showRoom(A);
+    ok('back to A after its countdown ended: Pay on, no ten seconds left', pay() === false && !/Pay again in/.test(msg()), msg());
+  } finally { Date.now = real; }
+}
+{
+  const B = 'terra1' + 'b'.repeat(38);
+  const t = t0();
+  const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
+  const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
+  const E = load({ buys, S, setInterval: () => 1, api: async () => ({ state: 'open', expires: t + 60 }), lockState: async () => 'none' });
+  E.store.set(KEY, JSON.stringify(buys));
+  await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
+  S.ADDR = B; S.SAVED.addr = B; E.M.showRoom(B);
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 20000;
+    S.ADDR = A; S.SAVED.addr = A; E.M.showRoom(A);
+    ok('back to A while its countdown runs: resumed at the time left (about 40 s)', /Pay again in 0:[34]\d/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-pay').disabled === true, E.el('tr-bb-msg').textContent);
+  } finally { Date.now = real; }
+}
+ok('every wallet change shows that wallet’s countdown, or none', /document\.addEventListener\('frontier:wallet', \(\) => \{ showRoom\(addrOf\(\)\);/.test(src));
 
 group('refundOutcome');
 const RO = REAL_TX.refundOutcome, n = t0();

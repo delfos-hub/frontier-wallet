@@ -41,6 +41,13 @@ ok('testnet: answer + Terra lock + gap + slack (70 min) after the signing budget
 ok('mainnet: about 31 h after the signing budget', T.tronTimeoutFor(MAIN, 0) === 1320 + 111000);
 ok('never less than the Worker’s min_tron_left plus room to announce, after the signing budget', T.tronTimeoutFor({ ...TEST, t_terra_sec: 0, terra_gap_sec: 0, answer_window_sec: 0 }, 0) === 1320 + 3900);
 
+group('#101 review 2: the registration is still open when the lock lands');
+ok('the Worker’s 1800 s registration: a nine-minute approve leaves room for the lock', T.intentCoversLock(1800, 1000, 1000 + 540));
+ok('and two full windows', T.intentCoversLock(1800, 1000, 1000 + 600) && T.intentCoversLock(1800, 1000, 1000 + 1800 - 720));
+ok('a registration ending before the lock could land: not signed', !T.intentCoversLock(1800, 1000, 1000 + 1800 - 719));
+ok('the old 1200 s life after a nine-minute approve would not have covered it', !T.intentCoversLock(1200, 1000, 1000 + 540));
+ok('no registration (rate limited) or an older Worker without intent_ttl_sec: not held back here', T.intentCoversLock(null, 1000, 99999) && T.intentCoversLock(1800, 0, 99999));
+
 group('#101 review 1: two slow signatures still leave the Worker’s minimum at announcement');
 for (const [name, P] of [['testnet', TEST], ['mainnet', MAIN], ['floor', { ...TEST, t_terra_sec: 0, terra_gap_sec: 0, answer_window_sec: 0 }]]) {
   const pay = 1000, timeout = T.tronTimeoutFor(P, pay);

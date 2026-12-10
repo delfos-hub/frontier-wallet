@@ -73,6 +73,12 @@ export function tronTimeoutFor(p, now){
 }
 // the lock may still be signed only if, once it lands, the Worker will take
 // the announcement: min_tron_left, one signing window and the broadcast left
+// the buy's registration (intent) must still be open when the lock lands: the
+// Worker then reads that lock in a run, even past the intent's time, and makes
+// the take and tells the seller if the buyer has closed the page (#101 review)
+export function intentCoversLock(ttl, at, now){
+  return !ttl || !at || at + Number(ttl) - now >= SIGN_WINDOW_MS / 1000 + BROADCAST_SEC;
+}
 export function lockTimeLeftOk(p, timeout, now){
   return Number(timeout) - now >= p.min_tron_left_sec + SIGN_WINDOW_MS / 1000 + BROADCAST_SEC;
 }

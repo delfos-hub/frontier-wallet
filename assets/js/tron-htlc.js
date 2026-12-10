@@ -170,6 +170,8 @@ export function pinTronPolicy(pin, terra, w){
     fee_bps: Number(pin.fee_bps), min_fee: String(pin.min_fee),
     min_deal: w.min_deal == null ? null : String(w.min_deal), max_deal: w.max_deal == null ? null : String(w.max_deal),
     min_tron_left_sec: Number(w.min_tron_left_sec),
+    // a registered buy's life on the Worker (widgets: 1800 s at least, #101 review); null from an older Worker
+    intent_ttl_sec: Number(w.intent_ttl_sec) || null,
     t_terra_sec: terra.policy.t_terra_sec, terra_gap_sec: terra.policy.terra_gap_sec,
     min_terra_left_sec: terra.policy.min_terra_left_sec, report_slack_sec: terra.policy.report_slack_sec,
     answer_window_sec: terra.policy.answer_window_sec

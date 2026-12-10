@@ -195,8 +195,32 @@ async function call(w, spec, onSigned){
    paid (cancelled, expired) still counts until its intent ends. With the count
    full, the screen reads when the first of this wallet's unpaid intents ends
    and counts down to it, Pay disabled meanwhile. */
-const ROOM = { me: '', at: 0, timer: 0 };
+// The started-buys countdown, per wallet (#101 review): each wallet keeps the
+// end of its own countdown; a wallet change shows the new wallet's, or none.
+const ROOM = { at: new Map(), head: new Map(), timer: 0, shown: false };
 const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+const roomLeft = me => Math.max(0, (ROOM.at.get(me) || 0) - now());
+function showRoom(me){
+  clearInterval(ROOM.timer); ROOM.timer = 0;
+  const btn = $('#tr-bb-pay');
+  if (!roomLeft(me)) {
+    ROOM.at.delete(me);
+    // another wallet's countdown leaves the screen with it; any other message stays
+    if (ROOM.shown) { say('#tr-bb-msg', ''); ROOM.shown = false; }
+    if (btn) btn.disabled = false;
+    return;
+  }
+  const head = ROOM.head.get(me) || '';
+  const tick = () => {
+    if (addrOf() !== me) { clearInterval(ROOM.timer); return; }
+    const left = roomLeft(me);
+    if (left <= 0) { clearInterval(ROOM.timer); ROOM.at.delete(me); ROOM.shown = false; btn.disabled = false; say('#tr-bb-msg', 'You can press Pay again now.'); return; }
+    btn.disabled = true; ROOM.shown = true;
+    say('#tr-bb-msg', head + ' You can press Pay again in ' + mmss(left) + '. Nothing was paid.', true);
+  };
+  tick();
+  ROOM.timer = setInterval(tick, 1000);
+}
 async function waitForRoom(me, m){
   const max = (String(m).match(/at most (\d+)/) || [, ''])[1];
   const all = buysOf(me);
@@ -206,19 +230,14 @@ async function waitForRoom(me, m){
     try { const i = await api('/tron/intents/' + k); if (i && i.state === 'open' && Number(i.expires) > now()) ends.push(Number(i.expires)); } catch (e) {}
   }));
   const head = 'You already have ' + (max || 'the most') + ' buys started and not finished: each Pay registers one before paying, and one that was not paid still counts until it ends.';
-  clearInterval(ROOM.timer);
-  ROOM.me = me; ROOM.at = ends.length ? Math.min.apply(null, ends) : 0;
-  const btn = $('#tr-bb-pay');
-  if (!ROOM.at) { say('#tr-bb-msg', head + ' Finish the ones under Your buys or wait for them to end, then press Pay again. Nothing was paid.', true); return; }
-  const tick = () => {
-    const left = ROOM.at - now();
-    if (addrOf() !== me) { clearInterval(ROOM.timer); return; }
-    if (left <= 0) { clearInterval(ROOM.timer); ROOM.at = 0; btn.disabled = false; say('#tr-bb-msg', 'You can press Pay again now.'); return; }
-    btn.disabled = true;
-    say('#tr-bb-msg', head + ' You can press Pay again in ' + mmss(left) + '. Nothing was paid.', true);
-  };
-  tick();
-  ROOM.timer = setInterval(tick, 1000);
+  const at = ends.length ? Math.min.apply(null, ends) : 0;
+  if (!at) {
+    ROOM.at.delete(me); showRoom(me);
+    say('#tr-bb-msg', head + ' Finish the ones under Your buys or wait for them to end, then press Pay again. Nothing was paid.', true);
+    return;
+  }
+  ROOM.at.set(me, at); ROOM.head.set(me, head);
+  if (addrOf() === me) showRoom(me);
 }
 
 async function pay(){
@@ -230,7 +249,7 @@ async function pay(){
   if (!me) { say('#tr-bb-msg', 'Open a wallet first.', true); return; }
   if (!w) { say('#tr-bb-msg', 'Connect a Tron wallet first.', true); return; }
   if (!(await needTerms())) { say('#tr-bb-msg', 'Accept the Terms of Use to buy.', true); return; }
-  if (ROOM.me === me && ROOM.at > now()) return;          // the countdown below is running
+  if (roomLeft(me)) return;          // this wallet's countdown is running
   btn.disabled = true;
   let id = null;
   try {
@@ -282,7 +301,7 @@ async function pay(){
         const intent = JSON.stringify({ type: 'htlc-take-intent-tron', v: 1, network: NET.name, offer_id: fresh.id,
           lock: id, taker_terra: me, lunc: String(q.lunc), ts: now() });
         await api('/tron/intents', Object.assign(await signArbitrary(S.MNEMONIC, me, intent), { terms: bt.terms }));
-        saveBuyOf(me, id, { intent: true });
+        saveBuyOf(me, id, { intent: true, intentAt: now() });
       } catch (e) {
         if (!(e && (e.code === 'intents_full' || e.code === 'rate_limited'))) {
           saveBuyOf(me, id, { stage: 'cancelled' });
@@ -319,7 +338,8 @@ async function pay(){
     }
     // the approve may have taken its whole window: the lock is signed only if
     // the offers service will still take it once it lands (#101 review)
-    if (!TX.lockTimeLeftOk(p, bt.terms.timeout, now())) {
+    const kept2 = buysOf(me)[id] || {};
+    if (!TX.lockTimeLeftOk(p, bt.terms.timeout, now()) || !TX.intentCoversLock(p.intent_ttl_sec, kept2.intentAt, now())) {
       saveBuyOf(me, id, { stage: 'cancelled' });
       say('#tr-bb-msg', 'The approval took too long for this lock to reach the seller in time. Nothing was locked: press Pay again.', true);
       return;
@@ -341,7 +361,7 @@ async function pay(){
     say('#tr-bb-msg', b && b.stage === 'sent' ? 'Your lock was sent; this wallet follows it on Tron (see Your buys).'
       : rejected ? 'Cancelled in the Tron wallet. Nothing was locked.' : m + (b && b.stage !== 'sent' ? ' Nothing was locked.' : ''), !(b && b.stage === 'sent'));
     if (!e || !e.pending) report_('tron-buy', e);
-  } finally { btn.disabled = ROOM.me === me && ROOM.at > now(); drawBuys(); }
+  } finally { btn.disabled = !!roomLeft(me); drawBuys(); }
 }
 
 // the take, told to the Worker (the intent may have done it already: 200)
@@ -608,7 +628,7 @@ function start(){
   $('#tr-bb-lunc').addEventListener('input', quote);
   $('#tr-bb-pay').addEventListener('click', pay);
   $('#tr-buys').addEventListener('click', onBuys);
-  document.addEventListener('frontier:wallet', () => { drawBuys(); watchBuys(); });
+  document.addEventListener('frontier:wallet', () => { showRoom(addrOf()); drawBuys(); watchBuys(); });
   TW.restoreWalletConnect(TRON.walletconnect, NET.name).catch(() => {});
   drawBuys();
   setInterval(watchBuys, 10000);
