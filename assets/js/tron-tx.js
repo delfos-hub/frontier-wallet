@@ -59,11 +59,22 @@ export async function approveOf(tx){
    The Tron lock must outlast everything after it: the seller's answer
    window, a full Terra lock, the gap the seller needs to claim the USDT
    after the buyer's claim shows the secret on Terra, and some slack. Never
-   less than the Worker's min_tron_left plus room to announce. */
+   less than the Worker's min_tron_left plus room to announce. All of it
+   counted from the moment the lock lands, not from Pay: the terms are fixed
+   before the two signatures (approve, lock), each with its own signing
+   window, and the broadcast (#101 review). */
 export const SLACK = 1200;
+export const BROADCAST_SEC = 120;
+export const SIGN_BUDGET_SEC = 2 * (10 * 60) + BROADCAST_SEC;  // two SIGN_WINDOW_MS, and the broadcast
+export const ANNOUNCE_ROOM_SEC = 600;
 export function tronTimeoutFor(p, now){
   const need = p.answer_window_sec + p.t_terra_sec + p.terra_gap_sec + SLACK;
-  return now + Math.max(need, p.min_tron_left_sec + 600);
+  return now + SIGN_BUDGET_SEC + Math.max(need, p.min_tron_left_sec + ANNOUNCE_ROOM_SEC);
+}
+// the lock may still be signed only if, once it lands, the Worker will take
+// the announcement: min_tron_left, one signing window and the broadcast left
+export function lockTimeLeftOk(p, timeout, now){
+  return Number(timeout) - now >= p.min_tron_left_sec + SIGN_WINDOW_MS / 1000 + BROADCAST_SEC;
 }
 export async function buyerTerms({ policy, offer, me, lunc, refundTo, networkFee, hash, now }){
   const amount = usdtFor(lunc, offer.price);

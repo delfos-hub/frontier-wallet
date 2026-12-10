@@ -18,7 +18,7 @@ const src = fs.readFileSync(path.join(SRC, 'tron-buy.js'), 'utf8');
 const REAL_TX = await import(pathToFileURL(path.join(SRC, 'tron-tx.js')).href);
 const A = 'terra1' + 'a'.repeat(38);
 const BUYER_TRON = 'TLJpMBDgaXN7XufujoNFEwB4kjfKQgoM4N', MY_TRON = 'TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWD';
-const FEE_TO = 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp', RELAYER = 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp', HTLC = 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1';
+const FEE_TO = 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp', RELAYER = 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp', HTLC = 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1', HTLC_NEW = 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j';
 const ID = 'f8e4f2127e39875b9d8b96151dbdee8742c065a67d7a7afbaa512bfc5b19ff84';
 const t0 = () => Math.floor(Date.now() / 1000);
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
@@ -40,7 +40,7 @@ function load(env){
   const calls = [], notes = [];
   const TX = Object.assign({}, REAL_TX, {
     // a node-built transaction (TronWeb-encoded raw data); the screen moves its expiration
-    buildCall: async (net, spec) => { calls.push(['build', spec.sig]); return { txID: 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722', raw_data: { expiration: 1796914000000 }, raw_data_hex: '0a021a2b22080123456789abcdef4080e1ae83a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347' }; },
+    buildCall: async (net, spec) => { calls.push(['build', spec.sig, spec.contract]); return { txID: 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722', raw_data: { expiration: 1796914000000 }, raw_data_hex: '0a021a2b22080123456789abcdef4080e1ae83a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347' }; },
     broadcast: env.broadcast || (async (net, s) => { calls.push(['broadcast']); return s.txID; }),
     waitReceipt: env.waitReceipt || (async () => ({ ok: true, result: 'SUCCESS' })),
     receipt: env.receipt || (async () => null),
@@ -50,7 +50,7 @@ function load(env){
   const deps = {
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
-      tron: { api: 'https://nile.test', htlc: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' } },
+      tron: { api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' } },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
     sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: () => '0', notify: n => { notes.push(n); if (env.notify) env.notify(n); },
@@ -64,7 +64,7 @@ function load(env){
     navigator: {}, crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom };';
+    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
@@ -308,6 +308,44 @@ ok('the approve asks for whole USDT, rounded up (the extension shows and signs 1
   /const cap = \(need \+ 999999n\) \/ 1000000n \* 1000000n;/.test(src) && /TX\.encodeApprove\(TRON\.htlc, cap\)/.test(src) && !/encodeApprove\(TRON\.htlc, need\)/.test(src));
 ok('a full count of started buys goes to the countdown', /if \(\/takes per buyer can wait\/\.test\(m\)\) await waitForRoom\(me, m\);/.test(src));
 ok('a buy is not given up as unpaid inside the two signing windows', /> 2 \* TX\.SIGN_WINDOW_MS \/ 1000 \+ 300\) saveBuyOf\(me, id, \{ stage: 'cancelled'/.test(src));
+
+group('#101 review 2: a purchase keeps the contract it locked in');
+{
+  // the old purchase was saved by main (no htlc field); its lock is open on the
+  // first deploy only. The new one is open on the redeployed contract only.
+  const NEW_ID = '11'.repeat(32);
+  const seen = [];
+  const chain = { [HTLC + ':' + ID]: 'open', [HTLC_NEW + ':' + NEW_ID]: 'open' };
+  const lockState = async (net, id) => { seen.push(net.htlc + ':' + id); return chain[net.htlc + ':' + id] || 'none'; };
+  const old = record('sent', t0() + 3000, { sentAt: t0() - 3000 });
+  const fresh = Object.assign({}, record('sent', t0() + 3000, { sentAt: t0() - 3000, htlc: HTLC_NEW })[ID], { terms: Object.assign(terms(t0() + 3000), { hash: 'cd'.repeat(32) }) });
+  let announced = 0;
+  const E = load({ buys: Object.assign(old, { [NEW_ID]: fresh }), api: async p => { if (p === '/tron/takes') { announced++; return {}; } throw Object.assign(new Error('404'), { status: 404 }); }, lockState });
+  ok('a record without the field belongs to the first deploy', E.M.htlcOf(E.buy()) === HTLC);
+  ok('a new record keeps the contract it was made with', E.M.htlcOf(E.M.buysOf(A)[NEW_ID]) === HTLC_NEW);
+  await E.M.watchBuys(); await flush();
+  ok('the old purchase is read on its own contract, not the new one', seen.includes(HTLC + ':' + ID) && !seen.includes(HTLC_NEW + ':' + ID), seen.join(' '));
+  ok('so a sent purchase is announced, not cancelled', E.buy().stage === 'announced', JSON.stringify(E.buy()));
+  ok('and the new purchase is read on the new contract', seen.includes(HTLC_NEW + ':' + NEW_ID) && E.M.buysOf(A)[NEW_ID].stage === 'announced' && announced === 2);
+}
+{
+  // both announced, both expired: each refund goes to its own contract
+  const NEW_ID = '11'.repeat(32);
+  const chain = { [HTLC + ':' + ID]: 'open', [HTLC_NEW + ':' + NEW_ID]: 'open' };
+  const lockState = async (net, id) => chain[net.htlc + ':' + id] || 'none';
+  const buys = Object.assign(record('announced', t0() - 60), { [NEW_ID]: Object.assign({}, record('announced', t0() - 60, { htlc: HTLC_NEW })[ID]) });
+  const E = load({ buys, api: down(503), lockState, waitReceipt: async () => null });
+  await E.M.watchBuys(); await flush();
+  ok('the old purchase offers its refund at expiry', E.buy().stage === 'unanswered' && E.buy().refundable, JSON.stringify(E.buy()));
+  ok('and so does the new one', E.M.buysOf(A)[NEW_ID].stage === 'unanswered' && E.M.buysOf(A)[NEW_ID].refundable);
+  await E.press();
+  await E.M.refund(A, NEW_ID, { disabled: false }); await flush();
+  const refunds = E.calls.filter(c => c[0] === 'build' && /^refund/.test(c[1])).map(c => c[2]);
+  ok('the old refund is sent to the first deploy, the new one to the new contract', refunds.length === 2 && refunds[0] === HTLC && refunds[1] === HTLC_NEW, refunds.join(','));
+  ok('a refund on its way is reconciled on its own contract too', /lockState\(netOf\(b\), id\)/.test(src) && !/lockState\(TRON, /.test(src));
+}
+ok('a purchase is saved with the contract it locks in', /payer: w\.address, htlc: TRON\.htlc, stage: 'paying'/.test(src));
+ok('the lock is not signed when the approve left too little time for the announcement', /if \(!TX\.lockTimeLeftOk\(p, bt\.terms\.timeout, now\(\)\)\)[\s\S]{0,120}stage: 'cancelled'[\s\S]{0,400}sig: TX\.SIG\.lock/.test(src));
 
 group('refundOutcome');
 const RO = REAL_TX.refundOutcome, n = t0();

@@ -36,9 +36,27 @@ ok('the call signatures are HtlcTron’s', T.SIG.lock === 'lock((bytes32,uint256
 group('the buyer’s terms');
 const TEST = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300 };
 const MAIN = { answer_window_sec: 1800, t_terra_sec: 21600, terra_gap_sec: 86400, min_tron_left_sec: 3300 };
-ok('testnet: the Tron lock outlasts answer + Terra lock + gap + slack (70 min)', T.tronTimeoutFor(TEST, 0) === 4200);
-ok('mainnet: about 31 h, like the GRAM side’s 30 h', T.tronTimeoutFor(MAIN, 0) === 111000);
-ok('never less than the Worker’s min_tron_left plus room to announce', T.tronTimeoutFor({ ...TEST, t_terra_sec: 0, terra_gap_sec: 0, answer_window_sec: 0 }, 0) === 3900);
+ok('the signing budget: two ten-minute windows and the broadcast', T.SIGN_BUDGET_SEC === 2 * T.SIGN_WINDOW_MS / 1000 + T.BROADCAST_SEC && T.SIGN_BUDGET_SEC === 1320);
+ok('testnet: answer + Terra lock + gap + slack (70 min) after the signing budget (92 min)', T.tronTimeoutFor(TEST, 0) === 1320 + 4200);
+ok('mainnet: about 31 h after the signing budget', T.tronTimeoutFor(MAIN, 0) === 1320 + 111000);
+ok('never less than the Worker’s min_tron_left plus room to announce, after the signing budget', T.tronTimeoutFor({ ...TEST, t_terra_sec: 0, terra_gap_sec: 0, answer_window_sec: 0 }, 0) === 1320 + 3900);
+
+group('#101 review 1: two slow signatures still leave the Worker’s minimum at announcement');
+for (const [name, P] of [['testnet', TEST], ['mainnet', MAIN], ['floor', { ...TEST, t_terra_sec: 0, terra_gap_sec: 0, answer_window_sec: 0 }]]) {
+  const pay = 1000, timeout = T.tronTimeoutFor(P, pay);
+  // approve signed after 9 min, lock signed 9 min later, a minute to land
+  const approved = pay + 540, signed = approved + 540, announced = signed + 60;
+  ok(name + ': the lock may still be signed after a nine-minute approve', T.lockTimeLeftOk(P, timeout, approved));
+  ok(name + ': at announcement, at least min_tron_left is left (' + (timeout - announced) + ' s)', timeout - announced >= P.min_tron_left_sec);
+  ok(name + ': and the whole answer + Terra lock + gap + slack after the lock lands', timeout - announced >= P.answer_window_sec + P.t_terra_sec + P.terra_gap_sec + T.SLACK);
+  // both windows used to the end and the broadcast budget: still within the Worker's minimum
+  ok(name + ': two full windows and the broadcast still leave min_tron_left', timeout - (pay + T.SIGN_BUDGET_SEC) >= P.min_tron_left_sec);
+}
+{
+  const pay = 1000, timeout = T.tronTimeoutFor(TEST, pay);
+  ok('an approve that took far longer than its window (30 min): the lock is not signed', !T.lockTimeLeftOk(TEST, timeout, pay + 1800));
+  ok('the limit is the Worker’s minimum plus one window and the broadcast', T.lockTimeLeftOk(TEST, timeout, timeout - 3300 - 720) && !T.lockTimeLeftOk(TEST, timeout, timeout - 3300 - 719));
+}
 // the seller's Terra lock at the end of the answer window still leaves the gap
 const p = { ...TEST, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER };
 ok('a seller answering at the window’s end still gets a full Terra lock', Math.min(900 + 1200, T.tronTimeoutFor(TEST, 0) - 900 - H.MARGIN) === 2100);

@@ -36,6 +36,12 @@ import * as TW from './tron-wallet.js';
 
 const NET = GRAM_NET;
 const TRON = NET.tron || null;
+// The Tron contract a purchase locked in. Each purchase keeps it (htlc) from
+// the moment it is made, so a redeploy never sends an old purchase's checks or
+// refund to the new contract. Purchases saved before that field existed were
+// all made with the contract net.tron.htlc_before names (#101 review).
+const htlcOf = b => (b && b.htlc) || (TRON && (TRON.htlc_before || TRON.htlc));
+const netOf = b => { const h = htlcOf(b); return !TRON || h === TRON.htlc ? TRON : Object.assign({}, TRON, { htlc: h }); };
 const addrOf = () => S.ADDR || (S.SAVED && S.SAVED.addr) || '';
 const canSign = () => !!(S.SAVED && S.SAVED.blob);
 const now = () => Math.floor(Date.now() / 1000);
@@ -263,7 +269,7 @@ async function pay(){
     id = bt.id;
     // the secret is kept BEFORE any USDT moves: without it the LUNC could not be claimed
     saveBuyOf(me, id, { offerId: fresh.id, lunc: String(q.lunc), usdt: String(bt.amount), fee: String(bt.fee), terms: bt.terms,
-      secret: toHex(secret), hash: hash, payer: w.address, stage: 'paying', created: now() });
+      secret: toHex(secret), hash: hash, payer: w.address, htlc: TRON.htlc, stage: 'paying', created: now() });
     const kept = buysOf(me)[id];
     if (!kept || kept.secret !== toHex(secret)) { say('#tr-bb-msg', 'This browser did not keep the swap’s data, so nothing was paid. Allow this site to store data (not a private window) and try again.', true); return; }
 
@@ -310,6 +316,13 @@ async function pay(){
         say('#tr-bb-msg', 'The spending cap set in ' + w.name + ' is ' + usdtTxt(now2) + ' USDT, below the ' + usdtTxt(need) + ' this buy needs. Nothing was locked: press Pay again and keep a cap of ' + usdtTxt(cap) + ' USDT or more.', true);
         return;
       }
+    }
+    // the approve may have taken its whole window: the lock is signed only if
+    // the offers service will still take it once it lands (#101 review)
+    if (!TX.lockTimeLeftOk(p, bt.terms.timeout, now())) {
+      saveBuyOf(me, id, { stage: 'cancelled' });
+      say('#tr-bb-msg', 'The approval took too long for this lock to reach the seller in time. Nothing was locked: press Pay again.', true);
+      return;
     }
     say('#tr-bb-msg', 'Sign ' + (allowed < need ? '2 of 2' : 'in ' + w.name) + ': lock ' + usdtTxt(need) + ' USDT and ' + trxTxt(nf) + ' TRX…');
     await call(w, { contract: TRON.htlc, sig: TX.SIG.lock, param: await TX.encodeTerms(bt.terms), callValue: nf, feeLimit: LOCK_LIMIT },
@@ -376,7 +389,7 @@ const LIVE = ['paying', 'sent', 'announced', 'claiming', 'received', 'unanswered
 // secret. Reported as paid only once Tron says so. Never a refund from here:
 // the buyer has the LUNC.
 async function sellerPaid(me, id){
-  const st = await lockState(TRON, id);
+  const st = await lockState(netOf(buysOf(me)[id]), id);
   if (st === 'claimed') saveBuyOf(me, id, { stage: 'done', sellerPaid: true });
   else if (st === 'refunded') saveBuyOf(me, id, { stage: 'done', sellerPaid: false });
 }
@@ -393,7 +406,7 @@ async function watchBuys(){
       const b = all[id];
       try {
         if (b.stage === 'paying' || b.stage === 'sent') {
-          const st = await lockState(TRON, id);
+          const st = await lockState(netOf(b), id);
           if (st === 'open' && now() >= Number(b.terms.timeout)) {
             // never announced (the offers service down), and now expired: the
             // chain says the USDT can come back; announcing is pointless (#97 review 3)
@@ -411,7 +424,7 @@ async function watchBuys(){
           // from Tron with the saved terms, not from the offers service
           // (#97 review: a 503 or 404 there must not hide the refund)
           if (b.stage === 'unanswered' && b.refundable && b.lookedAt && now() - b.lookedAt < 60) continue;
-          const st = await lockState(TRON, id);
+          const st = await lockState(netOf(b), id);
           if (st === 'open') saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(),
             problem: b.stage === 'announced' ? 'Your Tron lock has ended without the seller’s LUNC reaching you. Your USDT can come back now.' : (b.problem || null) });
           else if (st === 'refunded') saveBuyOf(me, id, { stage: 'refunded', problem: null });
@@ -450,8 +463,8 @@ async function watchBuys(){
         } else if (b.stage === 'refunding') {
           // the refund sent from here, reconciled with the chain: done, still
           // on its way, or failed / dropped, and then offered again
-          const st = await lockState(TRON, id);
-          const rc = st === 'open' && b.refundTx ? await TX.receipt(TRON, b.refundTx) : null;
+          const st = await lockState(netOf(b), id);
+          const rc = st === 'open' && b.refundTx ? await TX.receipt(netOf(b), b.refundTx) : null;
           // the refund transaction's expiration; a record from the previous
           // version kept only the hash: it was signed before this wallet first
           // saw the record, so that moment stands in for the time it was sent
@@ -534,7 +547,7 @@ async function refund(me, id, btn){
   btn.disabled = true;
   try {
     say('#tr-status', 'Sign the refund in ' + w.name + '…');
-    await call(w, { contract: TRON.htlc, sig: TX.SIG.refund, param: await TX.encodeTerms(b.terms), feeLimit: REFUND_LIMIT },
+    await call(w, { contract: htlcOf(b), sig: TX.SIG.refund, param: await TX.encodeTerms(b.terms), feeLimit: REFUND_LIMIT },
       (txid, signed) => saveBuyOf(me, id, { stage: 'refunding', refundTx: txid, refundAt: now(), problem: null,
         refundExp: Number(signed && signed.raw_data && signed.raw_data.expiration) || 0 }));
     say('#tr-status', '');
