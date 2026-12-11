@@ -650,6 +650,67 @@ group('#102 review 3: Pay off while another offer loads, and stale allowance rea
   }
 }
 
+group('#102 review 4: the total seen at the click, and a pending check kept off the next offer');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const Q = fee => ({ network_fee: String(fee), energy_price: 100, trx_usd: 0.271 });
+  const mk = (env = {}) => load(Object.assign({ usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+    pin: () => POLICY, lockState: async () => 'none', toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return '10000000'; } }, env));
+
+  // 1. B shown at 20.06 (A's allowance still on screen), Pay pressed; B's own allowance read comes back short during the checks
+  {
+    let intents = 0, bRead = null;
+    let readAllowance = async () => 10n ** 12n;
+    const E = mk({ allowance: (...a) => readAllowance(...a), api: async p => {
+      if (p === '/tron/policy') return {};
+      if (p.startsWith('/tron/offers/')) return offer(p.split('/').pop());
+      if (p.startsWith('/tron/holds/')) { if (bRead) { const r = bRead; bRead = null; r(0n); await flush(); } return {}; }   // B's read lands mid-checks
+      if (p.startsWith('/tron/quote')) return Q(10360000);
+      if (p === '/tron/intents') { intents++; return {}; }
+      return {};
+    } });
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.openBuy('A'); await flush();                                     // A: enough approved
+    readAllowance = () => new Promise(r => { bRead = r; });                   // B's read will be held
+    const b = E.M.openBuy('B'); await flush();
+    E.M.quote();                                                               // the amount entered after B's quote
+    ok('B on screen at 20060000, Pay on', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX') && E.el('tr-bb-pay').disabled === false, E.el('tr-bb-sum').innerHTML.match(/at least [^<]*/));
+    readAllowance = async () => 0n;                                           // what Pay's own read sees
+    await E.M.pay(); await b; await flush();
+    ok('first click: nothing registered, nothing to sign, the higher total shown', intents === 0 && !E.calls.some(c => c[0] === 'build')
+      && /now needs at least 22360000 TRX \(it was 20060000\)/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+    await E.M.pay(); await flush();
+    ok('second click on the total now shown: registered, then the approve', intents === 1 && E.calls.some(c => c[0] === 'build' && /approve/.test(c[1])));
+  }
+  // 2. Pay for A, its check held; B opened and shown at 13.96; then A's check finishes
+  {
+    let intents = 0, releaseA = null;
+    const E = mk({ allowance: async () => 10n ** 12n, api: (p, body) => {
+      if (p === '/tron/policy') return Promise.resolve({});
+      if (p === '/tron/offers/A' && releaseA === undefined) return new Promise(r => { releaseA = () => r(offer('A')); });
+      if (p.startsWith('/tron/offers/')) return Promise.resolve(offer(p.split('/').pop()));
+      if (p.startsWith('/tron/holds/')) return Promise.resolve({});
+      if (p === '/tron/quote?offer=A') return Promise.resolve(Q(10360000));
+      if (p === '/tron/quote?offer=B') return Promise.resolve(Q(13960000));
+      if (p === '/tron/intents') { intents++; return Promise.resolve({}); }
+      return Promise.resolve({});
+    } });
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.openBuy('A'); await flush();
+    releaseA = undefined;                                                      // Pay's fresh read of A will be held
+    const pa = E.M.pay(); await flush();
+    await E.M.openBuy('B'); await flush();
+    ok('B shows its own 13960000', E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer'));
+    const msgB = E.el('tr-bb-msg').textContent;
+    releaseA(); await pa; await flush();
+    ok('A’s check finishing changes nothing on B: its fee stays', E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer') && E.M.getQuote().offer === 'B' && E.M.getQuote().network_fee === '13960000');
+    ok('no message of A’s on B, and nothing registered', E.el('tr-bb-msg').textContent === msgB && !/10360000/.test(E.el('tr-bb-msg').textContent) && intents === 0, E.el('tr-bb-msg').textContent);
+  }
+}
+
 group('refundOutcome');
 const RO = REAL_TX.refundOutcome, n = t0();
 ok('refunded', RO({ state: 'refunded', now: n }).next === 'refunded');
