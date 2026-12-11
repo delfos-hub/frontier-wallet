@@ -64,9 +64,19 @@ ok('Get my USDT back is described', /"Get my USDT back"/.test(page));
 ok('launch range 100 to 500 USDT', /each USDT swap must be between 100 and 500 USDT/.test(page));
 ok('1.1 stays available and the page links to it', fs.existsSync(path.join(ROOT, 'terms-1.1.html')) && page.includes('href="terms-1.1.html"'));
 ok('the sheet mentions the TRX network fee', html2().includes('TRX network fee is not returned'));
+ok('the sheet says USDT comes back on its own', /USDT automatically, GRAM when you ask for it in Frontier/.test(html2()) && /which it sends on its own/.test(html2()));
 ok('a refund sent by the buyer costs TRX energy on top: in the sheet and in section 5',
   /If you send the refund yourself from your Tron wallet, that wallet also pays its energy in TRX/.test(html2()) &&
   /that wallet also pays the\s+refund transaction’s energy in TRX, in addition to the network fee\s+already paid/.test(page));
+// what the USDT pair does since widgets #90-#95 and frontier #101
+ok('the relayer refunds every expired USDT lock, answered or not', /the relayer\s+refunds every expired USDT lock recorded by the offers service, including\s+when the seller never answered/.test(page) && /on the USDT pair, for every USDT lock recorded by the offers\s+service, whether the seller answered or not/.test(page));
+ok('a USDT buy is registered before any Tron signature, and not paid otherwise', /registers each buy with the offers service/.test(page) && /stops before anything is paid/.test(page));
+ok('unpaid registrations count toward the 3 waiting acceptances', /a registered buy that has not been\s+paid counts toward that limit/.test(page));
+ok('the seller and the relayer act on a confirmed Tron block', /confirmed \(solidified\) Tron\s+block/.test(page));
+ok('the USDT pair can be paused; open swaps go on', /Pause of the USDT pair/.test(page) && /buys already registered or locked continue to payment or refund/.test(page));
+ok('a frozen recipient still receives; a frozen contract or a USDT pause blocks claims and refunds', /still receives its payout/.test(page) && /freezes the swap contract\s+or pauses USDT, no claim or refund can be made/.test(page) && !/A claim to a frozen address fails/.test(page));
+ok('a failed fee transfer never blocks the seller', /the seller is still paid and the fee stays in the contract/.test(page));
+ok('the network fee depends on whether the receivers hold USDT, and a rise is shown first', /already hold USDT, and shown before signing; if it rises before the\s+buyer signs, the new amount is shown again first/.test(page));
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 ok('the sheet, its accept button and the link are in index.html', ['id="gx-terms"', 'id="gx-terms-ok"', 'id="gx-terms-link"', 'id="gx-terms-full"'].every(x => html.includes(x)));
 ok('both the offer and the buy wait for the terms', (src.match(/await needTerms\(\)/g) || []).length === 2);
