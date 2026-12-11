@@ -1174,7 +1174,14 @@ document.addEventListener('frontier:wallet', function () {
 document.addEventListener('frontier:locked', function () { FOUND = {}; SEQ++; });
 // balances and prices move on their own schedule; redraw what is on screen so
 // dollar values follow them (the list holds token keys, not frozen prices)
-document.addEventListener('frontier:tx', () => draw());
+// Only when the positions were read in this session. Before that, Home shows
+// the total kept from the last visit, and drawing an empty list over it set
+// the DeFi part to zero after any transaction (Dec 11: $139.50 -> $1.43 after
+// a transfer, back only on a manual refresh); a fresh scan follows.
+document.addEventListener('frontier:tx', () => {
+  if (Object.keys(FOUND).length) draw();
+  else if (me()) setTimeout(() => { if (me()) scan(false); }, 6000);
+});
 document.addEventListener('frontier:refresh', () => { if (me()) scan(false); });
 setInterval(function () {
   const e = document.getElementById('st-earn');
