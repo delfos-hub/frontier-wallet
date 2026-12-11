@@ -123,7 +123,26 @@ let BUYING = null;
 // the last offer the buyer picked wins: an answer for an earlier pick that
 // arrives later changes neither the form nor the quote (#102 review 2)
 let OPEN_SEQ = 0;
+// The buy being paid, from its registration until the wallet has answered and
+// the payment has ended: its offer, amount and fee stay on screen through the
+// wallet's prompts, and no other offer can be opened or this one closed
+// meanwhile (#102 review 5)
+let SIGNING = null;
+const SIGNING_MSG = 'A buy is being paid: confirm or reject it in your Tron wallet first.';
+function holdForSigning(){
+  if (!SIGNING) return false;
+  say('#tr-status', SIGNING_MSG, true);
+  $('#tr-buybox').hidden = false;
+  $('#tr-buybox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return true;
+}
+function unhold(){
+  SIGNING = null;
+  $('#tr-bb-lunc').readOnly = false;
+  if ($('#tr-status').textContent === SIGNING_MSG) say('#tr-status', '');
+}
 async function openBuy(id){
+  if (holdForSigning()) return;
   const seq = ++OPEN_SEQ;
   // the offer on screen stops being a payment target at once: Pay comes back
   // only with the new offer's details and quote (#102 review 3)
@@ -187,6 +206,7 @@ function buyTerms(){
   return { o: o, lunc: lunc, usdt: usdt, fee: fee, err: err };
 }
 function quote(){
+  if (SIGNING) return;                       // the form shows what is being signed
   const q = buyTerms();
   if (!q) return;
   const live = QUOTE && BUYING && QUOTE.offer === BUYING.id ? QUOTE : null;
@@ -321,7 +341,7 @@ async function pay(){
   if (!(await needTerms())) { sayHere('#tr-bb-msg', 'Accept the Terms of Use to buy.', true); return; }
   if (roomLeft(me) || PAYING.has(me)) return;          // this wallet's countdown is running, or its buy is under way
   PAYING.add(me); paintPay();
-  let id = null;
+  let id = null, signing = false;
   try {
     sayHere('#tr-bb-msg', 'Checking the offer and the rules…');
     const p = await rules();
@@ -377,6 +397,11 @@ async function pay(){
     }
     if (usdt < q.usdt + q.fee) { sayHere('#tr-bb-msg', w.name + ' holds ' + usdtTxt(usdt) + ' USDT; this buy needs ' + usdtTxt(q.usdt + q.fee) + '.', true); return; }
     if (trx < cost.trxSun) { sayHere('#tr-bb-msg', w.name + ' holds ' + trxTxt(trx) + ' TRX; keep at least ' + trxTxt(cost.trxSun) + ' TRX for the network fee and the energy of ' + (allowed >= q.usdt + q.fee ? 'locking' : 'approving and locking') + '.', true); return; }
+
+    // from here on this offer's form stays as it is until the payment ends:
+    // set with no wait since the check above that it is still on screen
+    SIGNING = { offer: fresh.id }; signing = true;
+    $('#tr-bb-lunc').readOnly = true;
 
     const secret = crypto.getRandomValues(new Uint8Array(32));
     const hash = await sha256hex(secret);
@@ -441,7 +466,9 @@ async function pay(){
     await call(w, { contract: TRON.htlc, sig: TX.SIG.lock, param: await TX.encodeTerms(bt.terms), callValue: nf, feeLimit: LOCK_LIMIT },
       txid => saveBuyOf(me, id, { stage: 'sent', lockTx: txid, sentAt: now() }));
     sayHere('#tr-bb-msg', '');
+    // the form closed is this buy's own: nothing else could be opened meanwhile
     $('#tr-buybox').hidden = true; BUYING = null;
+    unhold(); signing = false;
     buzz('success');
     await announce(me, id);
   } catch (e) {
@@ -454,7 +481,10 @@ async function pay(){
     sayHere('#tr-bb-msg', b && b.stage === 'sent' ? 'Your lock was sent; this wallet follows it on Tron (see Your buys).'
       : rejected ? 'Cancelled in the Tron wallet. Nothing was locked.' : m + (b && b.stage !== 'sent' ? ' Nothing was locked.' : ''), !(b && b.stage === 'sent'));
     if (!e || !e.pending) report_('tron-buy', e);
-  } finally { PAYING.delete(me); paintPay(); drawBuys(); }
+  } finally {
+    if (signing) unhold();
+    PAYING.delete(me); paintPay(); drawBuys();
+  }
 }
 
 // the take, told to the Worker (the intent may have done it already: 200)
@@ -716,8 +746,8 @@ function start(){
     try { await navigator.clipboard.writeText(WC_URI); e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy WalletConnect link'; }, 1500); } catch (x) {}
   });
   $('#tr-book').addEventListener('click', e => { const b = e.target.closest('.tr-buy-btn'); if (b) openBuy(b.dataset.id); });
-  $('#tr-bb-x').addEventListener('click', () => { $('#tr-buybox').hidden = true; BUYING = null; });
-  $('#tr-bb-max').addEventListener('click', () => { if (BUYING) { $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
+  $('#tr-bb-x').addEventListener('click', () => { if (holdForSigning()) return; $('#tr-buybox').hidden = true; BUYING = null; });
+  $('#tr-bb-max').addEventListener('click', () => { if (BUYING && !SIGNING) { $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
   $('#tr-bb-lunc').addEventListener('input', quote);
   $('#tr-bb-pay').addEventListener('click', pay);
   $('#tr-buys').addEventListener('click', onBuys);

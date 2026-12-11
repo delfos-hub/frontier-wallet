@@ -47,7 +47,7 @@ function load(env){
     usdtBalance: async () => 10n ** 12n, trxBalance: env.trxBalance || (async () => 10n ** 12n), usdtAllowance: env.allowance || (async () => 0n),
   });
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
-    sign: async tx => Object.assign({}, tx, { signature: ['s'] }) };
+    sign: async tx => { if (env.sign) await env.sign(tx); return Object.assign({}, tx, { signature: ['s'] }); } };
   const deps = {
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
@@ -413,7 +413,7 @@ for (const [name, found] of [['an open reservation', true], ['no open reservatio
     ok('the answer is kept with A: back to A, its countdown', /Pay again in (0:[45]\d|1:00)/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-pay').disabled === true, E.el('tr-bb-msg').textContent);
   }
 }
-ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{ PAYING\.delete\(me\); paintPay\(\); drawBuys\(\); \}/.test(src)
+ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{\s*if \(signing\) unhold\(\);\s*PAYING\.delete\(me\); paintPay\(\); drawBuys\(\);\s*\}/.test(src)
   && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = PAYING\.has\(a\) \|\| !!roomLeft\(a\); \}/.test(src));
 ok('every wallet change shows that wallet’s countdown, or none', /document\.addEventListener\('frontier:wallet', \(\) => \{ showRoom\(addrOf\(\)\);/.test(src));
 
@@ -708,6 +708,75 @@ group('#102 review 4: the total seen at the click, and a pending check kept off 
     releaseA(); await pa; await flush();
     ok('A’s check finishing changes nothing on B: its fee stays', E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer') && E.M.getQuote().offer === 'B' && E.M.getQuote().network_fee === '13960000');
     ok('no message of A’s on B, and nothing registered', E.el('tr-bb-msg').textContent === msgB && !/10360000/.test(E.el('tr-bb-msg').textContent) && intents === 0, E.el('tr-bb-msg').textContent);
+  }
+}
+
+group('#102 review 5: the offer being paid stays on screen through the wallet prompt');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const Q = fee => ({ network_fee: String(fee), energy_price: 100, trx_usd: 0.271 });
+  const mk = (env = {}) => load(Object.assign({ usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+    pin: () => POLICY, lockState: async () => 'none', allowance: async () => 10n ** 12n,
+    toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return '10000000'; } }, env));
+  // the registration comes after a hash (crypto.subtle answers off the event loop): wait for it, up to 3 s
+  const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 10)); await flush(); };
+  const api = (hold, intents) => (p, body) => {
+    if (p === '/tron/policy') return Promise.resolve({});
+    if (p.startsWith('/tron/offers/')) return Promise.resolve(offer(p.split('/').pop()));
+    if (p.startsWith('/tron/holds/')) return Promise.resolve({});
+    if (p === '/tron/quote?offer=A') return Promise.resolve(Q(13960000));
+    if (p === '/tron/quote?offer=B') return Promise.resolve(Q(10360000));
+    if (p === '/tron/intents') { intents.push(body); return new Promise(r => { hold.release = () => r({}); }); }
+    return Promise.resolve({});
+  };
+
+  // 1. Pay for A (13.96 TRX), its registration held; B opened and Pay pressed; then A's registration answers
+  {
+    const hold = {}, intents = [], seen = [];
+    let E;
+    E = mk({ api: api(hold, intents), sign: async () => {
+      // what the buyer sees while the wallet asks for the signature
+      seen.push({ offer: E.M.getBuying() && E.M.getBuying().id, sum: E.el('tr-bb-sum').innerHTML, msg: E.el('tr-bb-msg').textContent,
+        open: !E.el('tr-buybox').hidden, pay: E.el('tr-bb-pay').disabled, ro: E.el('tr-bb-lunc').readOnly });
+    } });
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.openBuy('A'); await flush();
+    ok('A on screen at 13960000, Pay on', E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer') && E.el('tr-bb-pay').disabled === false);
+    const pa = E.M.pay(); await until(() => hold.release);
+    ok('A’s registration is out, held', intents.length === 1 && typeof hold.release === 'function');
+    await E.M.openBuy('B'); await flush();
+    ok('B cannot be opened meanwhile: A stays on screen with its fee', E.M.getBuying().id === 'A' && E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer')
+      && !E.el('tr-bb-sum').innerHTML.includes('10360000') && !E.el('tr-buybox').hidden);
+    ok('the buyer is told why', /being paid: confirm or reject it in your Tron wallet/.test(E.el('tr-status').textContent), E.el('tr-status').textContent);
+    ok('Pay stays off and the amount cannot be changed', E.el('tr-bb-pay').disabled === true && E.el('tr-bb-lunc').readOnly === true);
+    E.M.quote();                                             // an amount typed, or a late quote, redraws nothing
+    ok('the form is not redrawn while A is paid', E.el('tr-bb-pay').disabled === true && E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer'));
+    await E.M.pay(); await flush();
+    ok('Pay pressed again: nothing more registered', intents.length === 1);
+    hold.release(); await pa; await flush();
+    ok('one signature asked, for A', seen.length === 1 && seen[0].offer === 'A', JSON.stringify(seen));
+    ok('at the prompt: A’s form open with its 13960000 fee, B’s fee nowhere', seen[0].open && seen[0].sum.includes('13960000 TRX to the relayer') && !seen[0].sum.includes('10360000'));
+    ok('at the prompt: the message names the lock and its 13960000 TRX', /Sign in TronLink: lock .* USDT and 13960000 TRX/.test(seen[0].msg), seen[0].msg);
+    ok('at the prompt: Pay off, amount fixed', seen[0].pay === true && seen[0].ro === true);
+    ok('A done: its own form closed, the hold lifted', E.el('tr-buybox').hidden === true && E.M.getBuying() === null && E.el('tr-bb-lunc').readOnly === false && E.el('tr-status').textContent === '');
+    await E.M.openBuy('B'); await flush();
+    ok('then B opens, with its own 10360000', E.M.getBuying().id === 'B' && E.el('tr-bb-sum').innerHTML.includes('10360000 TRX to the relayer') && E.el('tr-bb-pay').disabled === false);
+  }
+  // 2. the lock rejected in the wallet: A's form stays with the reason, and B can be opened after
+  {
+    const hold = {}, intents = [];
+    const E = mk({ api: api(hold, intents), sign: async () => { throw new Error('User rejected the request'); } });
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.openBuy('A'); await flush();
+    const pa = E.M.pay(); await until(() => hold.release);
+    hold.release(); await pa; await flush();
+    ok('rejected: A still on screen, told nothing was locked', E.M.getBuying().id === 'A' && !E.el('tr-buybox').hidden && /Cancelled in the Tron wallet/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+    ok('the hold is lifted', E.el('tr-bb-lunc').readOnly === false);
+    await E.M.openBuy('B'); await flush();
+    ok('B opens', E.M.getBuying().id === 'B' && E.el('tr-bb-sum').innerHTML.includes('10360000 TRX to the relayer'));
   }
 }
 
