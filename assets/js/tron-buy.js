@@ -266,9 +266,11 @@ const ROOM = { at: new Map(), head: new Map(), timer: 0, shown: false };
 const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 const roomLeft = me => Math.max(0, (ROOM.at.get(me) || 0) - now());
 // Pay is off for the wallet open now while its own buy is going through or its
-// countdown runs, never because of another wallet's (#101 review 3)
+// countdown runs, never because of another wallet's countdown (#101 review 3);
+// and off for every wallet while a buy is being signed, whichever Terra
+// account started it: one Tron wallet, one prompt at a time (#102 review 6)
 const PAYING = new Set();
-function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = PAYING.has(a) || !!roomLeft(a); }
+function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
 function showRoom(me){
   clearInterval(ROOM.timer); ROOM.timer = 0;
   const btn = $('#tr-bb-pay');
@@ -324,6 +326,7 @@ function intentRefusal(e){
 }
 
 async function pay(){
+  if (holdForSigning()) return;              // another buy is being signed, from this account or another
   const q = buyTerms();
   if (!q || q.err) return;
   // The offer and the total the buyer saw when they pressed Pay. Checks that
@@ -382,6 +385,17 @@ async function pay(){
     // The whole TRX requirement is compared, not only the relayer's fee: an
     // allowance lowered since the screen was drawn adds the approve (#102 review 2)
     if (!here()) return;                     // another offer is on screen now: nothing registered, its form untouched
+    // another buy started meanwhile (from another Terra account on this page)
+    // is being signed: this one stops before registering (#102 review 6)
+    if (SIGNING) { sayHere('#tr-bb-msg', SIGNING_MSG + ' Nothing was paid for this one.', true); return; }
+    // the amount on screen is the amount signed: one changed since the click
+    // stops here, and Pay is pressed again on the new total (#102 review 6)
+    const nowTerms = buyTerms();
+    if (!nowTerms || nowTerms.lunc !== q.lunc) {
+      quote();
+      sayHere('#tr-bb-msg', 'The amount changed after Pay was pressed. Check the total above and press Pay again. Nothing was paid.', true);
+      return;
+    }
     const seen = saw && saw.offer === fresh.id ? saw : null;
     const shown = seen ? seen.fee : null;
     const shownCost = seen ? { trxSun: seen.trxSun } : null;
