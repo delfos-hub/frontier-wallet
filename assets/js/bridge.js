@@ -4,17 +4,22 @@
    (deployments/warp_routes/LUNC and /USTC): coins are locked in the route's
    contract here and the same amount is minted on BSC, Ethereum or Solana.
 
-   This first part is read-only. It draws the section, takes the form
-   (network, token, amount, recipient), and quotes the real fee from the
-   chain; the button that signs comes in the next part. Nothing here signs.
+   The form takes the network, token, amount and recipient and quotes the
+   real fee from the chain. Sending is the wallet's usual contract path
+   (tx.js dryRunSwap / sendSwap): the transfer is simulated first, the review
+   shows every cost, and a second press signs. Delivery on the other network
+   is followed in the next part; here a sent transfer shows as in flight.
 
    Why the fee is always a live quote: the registry's fixed numbers are stale
    (1,400 LUNC to Ethereum there, 3,644 on Dec 11 2026), and the mailbox does
    not refund what is paid above the quote. So the form shows exactly what
    the mailbox asks, read again whenever the amount, token or network change. */
 import { LCD, esc } from './chain.js';
-import { $ } from './shell.js';
+import { $, buzz } from './shell.js';
 import { S } from './state.js';
+import { refreshBalances } from './tokens.js';
+import { dryRunSwap, sendSwap } from './tx.js';
+import { notify } from './notify.js';
 
 const MAILBOX = 'terra1fwg35n5esjgny7d8pxnz8usjpwsvpguk0txsy6cnqxy58x9fdlksjpx3p9';
 const PROTOCOL_FEE = 283215;          // uluna, the mailbox's required hook
@@ -40,7 +45,7 @@ const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 function b58hex(s){
   let n = 0n;
   for (const c of s) { const i = B58.indexOf(c); if (i < 0) return null; n = n * 58n + BigInt(i); }
-  let h = n.toString(16); if (h.length % 2) h = '0' + h;
+  let h = n === 0n ? '' : n.toString(16); if (h.length % 2) h = '0' + h;
   for (const c of s) { if (c === '1') h = '00' + h; else break; }
   return h;
 }
@@ -135,14 +140,16 @@ function init(){
             '<div class="br-tile"><span class="br-lb">Bridge fee</span><b class="br-v" id="br-fee">—</b></div>' +
             '<div class="br-tile"><span class="br-lb">Arrives in</span><b class="br-v" id="br-eta"></b></div></div>' +
           '<p class="br-cost" id="br-cost"></p>' +
-          '<div class="br-acts"><button type="button" class="br-go" id="br-go" disabled><b>Review transfer</b><small>Signing arrives in the next update</small></button>' +
+          '<div class="br-review" id="br-review" hidden></div>' +
+          '<p class="br-err" id="br-err" hidden></p>' +
+          '<div class="br-acts"><button type="button" class="br-go" id="br-go"><b id="br-go-t">Review transfer</b><small id="br-go-s"></small></button>' +
             '<a class="br-alt" href="https://explorer.hyperlane.xyz" target="_blank" rel="noopener"><b>Hyperlane Explorer</b><small>track any message</small></a></div>' +
         '</div>' +
         '<h3 class="br-h r">In transit</h3>' +
-        '<div class="br-card br-empty r">' + bridgeIcon(44, '3.2s') + '<div><b>Nothing in flight</b><span>A transfer you send shows here until it lands on the other network.</span></div></div>' +
+        '<div id="br-flight" class="r"></div>' +
       '</div>' +
       '<aside class="br-side">' +
-        '<div class="br-card br-act r">' + bridgeIcon(38, '2.4s') + '<div><b>Bridge activity</b><span>No transfers yet from this wallet</span></div></div>' +
+        '<div class="br-card br-act r">' + bridgeIcon(38, '2.4s') + '<div><b>Bridge activity</b><span id="br-act-s">No transfers yet from this wallet</span></div></div>' +
         '<div class="br-ads r" id="br-ads"></div>' +
         '<div class="br-h2 r"><span>Routes</span><em>2</em></div>' +
         '<div id="br-routes"></div>' +
@@ -151,10 +158,11 @@ function init(){
     '</div>';
   sec.querySelectorAll('.r').forEach((el, i) => el.style.setProperty('--i', i));
 
-  sec.querySelectorAll('.br-net').forEach(b => b.addEventListener('click', () => { F.chain = b.dataset.chain; draw(); requote(); }));
-  sec.querySelectorAll('.br-seg button').forEach(b => b.addEventListener('click', () => { F.tok = b.dataset.tok; F.bal = null; draw(); loadBal(); requote(); }));
-  $('#br-amount').addEventListener('input', e => { F.amount = e.target.value; drawNums(); requote(); });
-  $('#br-rcpt').addEventListener('input', e => { F.rcpt = e.target.value; drawRcpt(); });
+  sec.querySelectorAll('.br-net').forEach(b => b.addEventListener('click', () => { if (SEND.busy) return; F.chain = b.dataset.chain; drop(); draw(); requote(); }));
+  sec.querySelectorAll('.br-seg button').forEach(b => b.addEventListener('click', () => { if (SEND.busy) return; F.tok = b.dataset.tok; F.bal = null; drop(); draw(); loadBal(); requote(); }));
+  $('#br-amount').addEventListener('input', e => { F.amount = e.target.value; drop(); drawNums(); requote(); });
+  $('#br-rcpt').addEventListener('input', e => { F.rcpt = e.target.value; drop(); drawRcpt(); drawGo(); });
+  $('#br-go').addEventListener('click', press);
   $('#br-max').addEventListener('click', () => {
     if (F.bal == null) return;
     // LUNC pays the fee and the gas too, so MAX leaves room for both
@@ -162,10 +170,11 @@ function init(){
     if (F.tok === 'LUNC') m -= (F.fee || 0n) + BigInt(GAS_EST * 2) * 1000000n;
     if (m < 0n) m = 0n;
     F.amount = (Number(m) / 1e6).toFixed(6).replace(/\.?0+$/, '');
-    $('#br-amount').value = F.amount; drawNums(); requote();
+    $('#br-amount').value = F.amount; drop(); drawNums(); requote();
   });
   draw();
   routes();
+  drawFlight();
   // only a change of 'on' counts: enter() itself sets classes on the section,
   // and reacting to those would loop forever
   let was = sec.classList.contains('on');
@@ -193,7 +202,7 @@ function draw(){
   $('#br-eta').textContent = C.eta;
   drawRcpt(); drawNums(); drawBal();
 }
-function drawBal(){ $('#br-bal').textContent = F.bal == null ? '—' : fromMicro(F.bal, 2) + ' ' + F.tok; }
+function drawBal(){ $('#br-bal').textContent = F.bal == null ? '—' : fromMicro(F.bal, 2) + ' ' + F.tok; drawGo(); }
 function drawRcpt(){
   const box = $('#br-rcpt-ok'); const C = CHAINS[F.chain];
   if (!F.rcpt.trim()) { box.innerHTML = ''; return; }
@@ -209,6 +218,7 @@ function drawNums(){
   else fee.textContent = F.feeErr ? 'Unavailable' : '…';
   const cost = $('#br-cost');
   cost.textContent = F.fee != null ? 'Plus network gas on Terra Classic, about ' + GAS_EST + ' LUNC. Paid above the quote is not refunded, so the transfer attaches exactly this fee.' : '';
+  drawGo();
 }
 
 /* ---------- live data ---------- */
@@ -225,6 +235,7 @@ function requote(){
 async function loadBal(){
   const a = addrOf(); if (!a) return;
   try { F.bal = await bankOf(a, ROUTES[F.tok].denom); } catch (e) { F.bal = null; }
+  try { F.lunc = F.tok === 'LUNC' ? F.bal : await bankOf(a, 'uluna'); } catch (e) { F.lunc = null; }
   drawBal();
 }
 async function routes(){
@@ -236,6 +247,162 @@ async function routes(){
   const [a, b] = await Promise.all(['LUNC', 'USTC'].map(t => bankOf(ROUTES[t].warp, ROUTES[t].denom).catch(() => null)));
   box.innerHTML = row('LUNC', a) + row('USTC', b);
   box.querySelectorAll('.r').forEach(el => el.style.setProperty('--i', 6));
+}
+
+/* ---------- sending ----------
+   Press 1 (Review): a fresh quote, the exact message, a simulation, and every
+   cost on screen. Press 2 arms (8 s), press 3 signs - the wallet's usual
+   double press. Anything typed meanwhile drops the review, so what is signed
+   is always what was shown. */
+const SEND = { plan: null, steps: null, fee: null, armed: false, busy: '' };
+const GAS_ROOM = 150000000n;   // 150 LUNC kept back for gas when checking the balance
+function steps(fee){
+  const R = ROUTES[F.tok], m = toMicro(F.amount);
+  // coins in a message are sorted by denom: uluna before uusd
+  const funds = F.tok === 'LUNC'
+    ? [{ denom: 'uluna', amount: String(m + fee) }]
+    : [{ denom: 'uluna', amount: String(fee) }, { denom: R.denom, amount: String(m) }];
+  return [{ contract: R.warp, funds,
+    msg: { transfer_remote: { dest_domain: CHAINS[F.chain].domain, recipient: to32(F.chain, F.rcpt), amount: String(m) } } }];
+}
+// why the button cannot go yet, or '' when it can
+function blocker(){
+  const m = toMicro(F.amount);
+  if (!addrOf()) return 'Open a wallet first';
+  if (!S.MNEMONIC) return 'Unlock the wallet to send (a watched address cannot)';
+  if (!m || m <= 0n) return 'Enter an amount';
+  if (!to32(F.chain, F.rcpt)) return 'Enter the recipient on ' + CHAINS[F.chain].short;
+  if (F.fee == null) return F.feeErr ? 'The fee quote is unavailable' : 'Getting the fee…';
+  if (F.bal != null && F.tok === 'LUNC' && m + F.fee + GAS_ROOM > F.bal) return 'Not enough LUNC for the amount, fee and gas';
+  if (F.bal != null && F.tok !== 'LUNC' && m > F.bal) return 'Not enough ' + F.tok;
+  if (F.lunc != null && F.tok !== 'LUNC' && F.fee + GAS_ROOM > F.lunc) return 'Not enough LUNC for the fee and gas';
+  return '';
+}
+function drawGo(){
+  const b = $('#br-go'); if (!b) return;
+  const why = blocker();
+  let t = 'Review transfer', sub = why || 'simulated before anything is signed';
+  if (SEND.busy) { t = SEND.busy; sub = 'keep this screen open'; }
+  else if (SEND.plan && SEND.armed) { t = 'Press again to send'; sub = 'signs with this wallet'; }
+  else if (SEND.plan) { t = 'Confirm and send'; sub = F.tok + ' to ' + CHAINS[F.chain].name; }
+  $('#br-go-t').textContent = t; $('#br-go-s').textContent = sub;
+  b.disabled = !!SEND.busy || (!SEND.plan && !!why);
+  b.classList.toggle('armed', !!SEND.armed);
+}
+function err(t){ const e = $('#br-err'); e.textContent = t || ''; e.hidden = !t; }
+function drop(){
+  if (SEND.busy) return;
+  SEND.plan = SEND.steps = SEND.fee = null; SEND.armed = false;
+  $('#br-review').hidden = true; err(''); drawGo();
+}
+function drawReview(){
+  const C = CHAINS[F.chain], m = toMicro(F.amount), p = SEND.plan;
+  const gas = BigInt(p.gasFee);
+  const totalLunc = (F.tok === 'LUNC' ? m : 0n) + SEND.fee + gas;
+  const row = (k, v, strong) => '<div class="br-rv-row' + (strong ? ' strong' : '') + '"><span>' + k + '</span><b>' + v + '</b></div>';
+  const r = $('#br-review');
+  r.innerHTML = '<div class="br-rv-h">' + pill(dot + 'Simulated') + '<span>Check it before you send</span></div>' +
+    row('You send', esc(fromMicro(m, 6)) + ' ' + F.tok) +
+    row('Arrives on ' + esc(C.name), esc(fromMicro(m, 6)) + ' ' + F.tok) +
+    row('To', '<code>' + esc(F.rcpt.trim()) + '</code>') +
+    row('Delivery fee', esc(fromMicro(SEND.fee, 6)) + ' LUNC') +
+    row('Network gas', esc(fromMicro(gas, 2)) + ' LUNC') +
+    row('Total from this wallet', esc(fromMicro(totalLunc, 2)) + ' LUNC' + (F.tok !== 'LUNC' ? ' + ' + esc(fromMicro(m, 6)) + ' ' + F.tok : ''), true) +
+    '<p class="br-rv-n">The recipient needs ' + C.gas + ' on ' + esc(C.name) + ' to move the tokens later. A transfer cannot be called back once it is sent.</p>';
+  r.hidden = false;
+}
+async function review(){
+  err('');
+  SEND.busy = 'Checking…'; drawGo();
+  try {
+    const fee = await quote(F.tok, F.chain, toMicro(F.amount));     // fresh, not the one on screen
+    const st = steps(fee);
+    const plan = await dryRunSwap(addrOf(), st, S.MNEMONIC);
+    SEND.fee = fee; SEND.steps = st; SEND.plan = plan;
+    F.fee = fee;
+    drawReview();
+  } catch (e) { SEND.plan = null; err('Not possible right now: ' + String(e.message || e)); buzz('error'); }
+  SEND.busy = ''; drawNums();
+}
+async function press(){
+  if (SEND.busy) return;
+  if (!SEND.plan) { await review(); return; }
+  if (!SEND.armed) {
+    SEND.armed = true; drawGo();
+    const mine = SEND.plan;
+    setTimeout(() => { if (SEND.plan === mine && SEND.armed && !SEND.busy) { SEND.armed = false; drawGo(); } }, 8000);
+    return;
+  }
+  SEND.busy = 'Signing and sending…'; SEND.armed = false; drawGo();
+  const signer = addrOf();
+  const t = { tok: F.tok, chain: F.chain, amount: String(toMicro(F.amount)), rcpt: F.rcpt.trim(), fee: String(SEND.fee), at: Date.now(), wallet: signer, state: 'signing' };
+  let sent;
+  try {
+    // the price of delivery can move while the review was open: asked again,
+    // and a higher one goes back to the review instead of being signed
+    const now = await quote(F.tok, F.chain, toMicro(F.amount));
+    if (now > SEND.fee) {
+      SEND.busy = ''; SEND.plan = null; F.fee = now; $('#br-review').hidden = true;
+      err('The delivery fee went up to ' + fromMicro(now, 2) + ' LUNC. Review again.'); drawNums(); return;
+    }
+    sent = await sendSwap(signer, SEND.steps, S.MNEMONIC, undefined, '', SEND.plan.gasFee,
+      hash => { t.hash = hash; t.state = 'sent'; save(t); drawFlight(); });
+  } catch (e) {
+    SEND.busy = ''; SEND.plan = null; $('#br-review').hidden = true;
+    if (t.hash) { t.state = 'failed'; t.error = String(e.message || e).slice(0, 200); save(t); drawFlight(); }
+    err('Not sent: ' + String(e.message || e)); buzz('error'); drawGo(); return;
+  }
+  buzz('success');
+  SEND.busy = 'Waiting for the block…'; drawGo();
+  let res = null, bad = null;
+  try { res = await sent.wait(); } catch (e) { bad = e; }
+  if (bad) { t.state = 'failed'; t.error = String(bad.message || bad).replace(/^failed on chain \(code \d+\):\s*/, '').slice(0, 200); }
+  else if (res) { t.state = 'dispatched'; t.height = res.height; }
+  save(t); drawFlight();
+  const C = CHAINS[t.chain];
+  notify({ key: 'bridge:' + sent.hash, wallet: signer, kind: bad ? 'warn' : (res ? 'success' : 'info'), label: 'Bridge',
+    title: bad ? 'Not sent: ' + t.tok + ' to ' + C.name : fromMicro(BigInt(t.amount), 6) + ' ' + t.tok + ' on its way to ' + C.name,
+    text: bad ? t.error : (res ? 'Left Terra Classic in block ' + res.height + '. It lands on ' + C.name + ' in about a minute.' : 'Accepted by the network, not in a block yet.') });
+  document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash, addr: signer } }));
+  try { refreshBalances(true, ['native:uluna', 'native:uusd']); } catch (e) {}
+  SEND.busy = ''; SEND.plan = SEND.steps = SEND.fee = null; SEND.armed = false;
+  $('#br-review').hidden = true;
+  if (!bad) { F.amount = ''; $('#br-amount').value = ''; }
+  drawNums(); loadBal();
+}
+
+/* ---------- transfers in flight, per wallet, kept on this device ---------- */
+const KEY = 'fw:bridge:tx';
+function all(){ try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+function save(t){
+  const list = all().filter(x => !(x.hash && x.hash === t.hash));
+  list.unshift(t);
+  try { localStorage.setItem(KEY, JSON.stringify(list.slice(0, 30))); } catch (e) {}
+}
+function drawFlight(){
+  const box = $('#br-flight'); if (!box) return;
+  const me = addrOf();
+  const mine = all().filter(t => t.wallet === me && t.hash);
+  const live = mine.filter(t => t.state === 'sent' || t.state === 'dispatched').slice(0, 3);
+  const s = $('#br-act-s');
+  if (s) s.textContent = mine.length ? mine.length + ' sent from this wallet' + (live.length ? ' · ' + live.length + ' in flight' : '') : 'No transfers yet from this wallet';
+  if (!live.length) {
+    box.innerHTML = '<div class="br-card br-empty">' + bridgeIcon(44, '3.2s') + '<div><b>Nothing in flight</b><span>A transfer you send shows here until it lands on the other network.</span></div></div>';
+    return;
+  }
+  box.innerHTML = live.map(t => {
+    const C = CHAINS[t.chain], left = t.state === 'dispatched', at = left ? 62.5 : 37.5;
+    const step = (txt, cls) => '<div class="br-st' + (cls ? ' ' + cls : '') + '"><i></i><span>' + txt + '</span></div>';
+    return '<div class="br-card br-fl">' +
+      '<div class="br-fl-h"><b>' + esc(fromMicro(BigInt(t.amount), 6)) + ' ' + t.tok + ' → ' + esc(C.name) + '</b>' +
+      pill(dot + (left ? 'Crossing networks' : 'Waiting for the block')) + '</div>' +
+      '<div class="br-track"><img src="' + ROUTES[t.tok].icon + '" alt="" width="34" height="34"><div class="br-line"><div class="br-flow"></div>' +
+        '<div class="br-fill" style="width:' + at + '%"></div><div class="br-pkt" style="--to:' + at + '%"></div></div>' + chainSvg(t.chain, 34) + '</div>' +
+      '<div class="br-steps">' + step('Signed', 'done') + step(left ? 'Left Terra Classic' : 'In the block', left ? 'done' : 'now') +
+        step('Validators signing · relaying', left ? 'now' : '') + step('Delivered on ' + esc(C.name), '') + '</div>' +
+      '<a class="br-fl-a" href="https://explorer.hyperlane.xyz/?search=' + encodeURIComponent(t.hash) + '" target="_blank" rel="noopener">Track on Hyperlane Explorer ↗</a>' +
+    '</div>';
+  }).join('');
 }
 
 /* ---------- the banner carousel joins the section, then goes back home ---------- */
@@ -258,7 +425,7 @@ function adsOut(){
 let seen = false;
 function enter(){
   adsIn();
-  loadBal(); requote();
+  loadBal(); requote(); drawFlight();
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   sec.classList.remove('br-play', 'br-quick');
   void sec.offsetWidth;

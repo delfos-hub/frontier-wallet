@@ -3744,6 +3744,43 @@ html.dk .br-net{width:66px;flex:none}
 .br-empty{display:flex;align-items:center;gap:14px}
 .br-empty b{display:block}.br-empty span{display:block;font-size:12px;color:#7F93B8;margin-top:2px}
 
+/* the review: every cost before signing */
+.br-review{border-radius:14px;padding:14px 16px;border:1px solid transparent;
+  background:linear-gradient(#0d1430,#0d1430) padding-box,linear-gradient(120deg,rgba(34,211,238,.45),rgba(139,92,246,.45)) border-box}
+.br-rv-h{display:flex;align-items:center;gap:10px;margin-bottom:8px}.br-rv-h>span:last-child{font-size:12px;color:#7F93B8}
+.br-rv-row{display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px solid rgba(90,115,170,.16);font-size:13px}
+.br-rv-row span{color:#8C9AC0}.br-rv-row b{text-align:right;font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere}
+.br-rv-row code{font:12px ui-monospace,monospace;color:#DFE6FF}
+.br-rv-row.strong{border-bottom:0}.br-rv-row.strong b{font-size:15px;color:#fff}
+.br-rv-n{font-size:11.5px;line-height:1.5;color:#7F93B8;margin-top:6px}
+.br-err{font-size:12.5px;line-height:1.5;color:#FDE7C2;padding:10px 14px;border-radius:12px;border:1px solid transparent;
+  background:linear-gradient(#1c1530,#1c1530) padding-box,linear-gradient(90deg,#f59e0b,#ec4899) border-box}
+.br-go.armed{background:linear-gradient(90deg,#0ea5c6,#7c5cff);box-shadow:0 0 22px rgba(34,211,238,.45)}
+
+/* a transfer in flight: the packet runs from Terra to the other network */
+#br-flight{display:flex;flex-direction:column;gap:12px}
+.br-fl-h{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.br-fl-h b{font-size:15px}
+.br-track{display:flex;align-items:center;gap:12px;margin-top:18px}
+.br-track>img{width:34px;height:34px;border-radius:50%;box-shadow:0 0 0 3px rgba(34,211,238,.35),0 0 16px rgba(34,211,238,.45)}
+.br-track>.br-chain{opacity:.8;box-shadow:0 0 0 3px rgba(232,121,249,.3)}
+.br-line{position:relative;flex:1;height:16px}
+.br-flow{position:absolute;left:0;right:0;top:6px;height:4px;border-radius:4px;
+  background:repeating-linear-gradient(90deg,rgba(139,123,255,.55) 0 4px,transparent 4px 9px);animation:br-flow .6s linear infinite}
+.br-fill{position:absolute;left:0;top:6px;height:4px;border-radius:4px;background:linear-gradient(90deg,#22d3ee,#8b5cf6);box-shadow:0 0 10px rgba(124,92,255,.7)}
+.br-pkt{position:absolute;top:0;width:16px;height:16px;margin-left:-8px;border-radius:50%;
+  background:radial-gradient(circle,#fff 0 30%,#a5f3fc 45%,rgba(139,92,246,0) 70%);box-shadow:0 0 14px 4px rgba(34,211,238,.55);
+  animation:br-travel 1.8s cubic-bezier(.45,0,.3,1) infinite}
+.br-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px;font-size:12px;text-align:center;color:#6B7A99}
+.br-st{display:flex;flex-direction:column;align-items:center;gap:6px}
+.br-st i{width:12px;height:12px;border-radius:50%;border:2px solid #34406a;background:#0d1526}
+.br-st.done{color:#C9D2EA}.br-st.done i{border:0;background:linear-gradient(135deg,#22d3ee,#8b5cf6);box-shadow:0 0 8px rgba(124,92,255,.6)}
+.br-st.now{color:#67E8F9}.br-st.now i{border-color:#22d3ee;box-shadow:0 0 10px #22d3ee}
+.br-fl-a{display:inline-block;margin-top:12px;font-size:12.5px;color:#9D8CFF;text-decoration:none}
+@keyframes br-flow{to{background-position:-18px 0}}
+@keyframes br-travel{0%{left:0;opacity:0}12%{opacity:1}85%{opacity:1}100%{left:var(--to,60%);opacity:0}}
+@media (prefers-reduced-motion:reduce){.br-flow,.br-pkt{animation:none!important}}
+
 /* the side: activity, the banners, routes */
 .br-act{display:flex;align-items:center;gap:14px;padding:14px 18px}
 .br-act b{display:block;font-size:14px}.br-act span{display:block;font-size:11px;color:#7F93B8;margin-top:2px}
@@ -3790,3 +3827,5 @@ html.dk .br-net{width:66px;flex:none}
 @keyframes br-rise{from{opacity:0;transform:translateY(14px) scale(.985);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
 @keyframes br-land{0%{opacity:0;transform:scale(.6)}60%{opacity:1;transform:scale(1.12)}100%{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){#st-bridge .r,#st-bridge .br-land{animation:none!important}#st-bridge .br-hero{display:none!important}#st-bridge::before{display:none!important}}
+/* the form's own fields: no frame of their own, the tile is the frame */
+#st-bridge .br-tile input{border:0!important;box-shadow:none!important;background:transparent!important;border-radius:0!important;padding:0!important;height:auto!important}
