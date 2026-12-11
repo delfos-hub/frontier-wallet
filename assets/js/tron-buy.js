@@ -120,9 +120,14 @@ async function connectWC(){
 
 /* ---------------- the buy box ---------------- */
 let BUYING = null;
+// the last offer the buyer picked wins: an answer for an earlier pick that
+// arrives later changes neither the form nor the quote (#102 review 2)
+let OPEN_SEQ = 0;
 async function openBuy(id){
+  const seq = ++OPEN_SEQ;
   let o;
-  try { o = await api('/tron/offers/' + encodeURIComponent(id)); } catch (e) { say('#tr-status', 'This offer could not be read just now.', true); return; }
+  try { o = await api('/tron/offers/' + encodeURIComponent(id)); } catch (e) { if (seq === OPEN_SEQ) say('#tr-status', 'This offer could not be read just now.', true); return; }
+  if (seq !== OPEN_SEQ) return;
   if (!o || !o.live) { say('#tr-status', 'This offer is no longer available.', true); return; }
   BUYING = o;
   $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
@@ -335,15 +340,21 @@ async function pay(){
     // the buyer signs only a cost they have seen: a network fee above the one
     // on screen (or one for another offer) is shown first, and Pay pressed again
     // (#102 review). A lower one is simply taken.
-    const shown = QUOTE && QUOTE.offer === fresh.id ? BigInt(QUOTE.network_fee) : null;
+    // The whole TRX requirement is compared, not only the relayer's fee: an
+    // allowance lowered since the screen was drawn adds the approve (#102 review 2)
+    const shownQ = QUOTE && QUOTE.offer === fresh.id ? QUOTE : null;
+    const shown = shownQ ? BigInt(shownQ.network_fee) : null;
+    const shownCost = shownQ ? costOf(q, shownQ, ALLOW && ALLOW.addr === w.address ? ALLOW.v : null) : null;
+    const cost = costOf(q, qt, allowed);
     QUOTE = Object.assign({}, qt, { offer: fresh.id });
     ALLOW = { addr: w.address, v: allowed };
-    if (shown === null || nf > shown) {
+    if (!shownCost || nf > shown || cost.trxSun > shownCost.trxSun) {
       quote();
-      say('#tr-bb-msg', 'The network fee is now ' + trxTxt(nf) + ' TRX' + (shown !== null ? ' (it was ' + trxTxt(shown) + ')' : '') + '. Check the new total above and press Pay again. Nothing was paid.', true);
+      say('#tr-bb-msg', (shown !== null && nf > shown ? 'The network fee is now ' + trxTxt(nf) + ' TRX (it was ' + trxTxt(shown) + '). '
+        : shownCost && cost.trxSun > shownCost.trxSun ? 'This buy now needs at least ' + trxTxt(cost.trxSun) + ' TRX (it was ' + trxTxt(shownCost.trxSun) + '): the USDT approved for the swap is no longer enough, so an approve comes first. '
+        : 'The network fee is ' + trxTxt(nf) + ' TRX. ') + 'Check the new total above and press Pay again. Nothing was paid.', true);
       return;
     }
-    const cost = costOf(q, qt, allowed);
     if (usdt < q.usdt + q.fee) { say('#tr-bb-msg', w.name + ' holds ' + usdtTxt(usdt) + ' USDT; this buy needs ' + usdtTxt(q.usdt + q.fee) + '.', true); return; }
     if (trx < cost.trxSun) { say('#tr-bb-msg', w.name + ' holds ' + trxTxt(trx) + ' TRX; keep at least ' + trxTxt(cost.trxSun) + ' TRX for the network fee and the energy of ' + (allowed >= q.usdt + q.fee ? 'locking' : 'approving and locking') + '.', true); return; }
 
