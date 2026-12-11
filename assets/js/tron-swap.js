@@ -27,7 +27,7 @@ import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
 import { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS } from './gram.js';
-import { checkTronTake, isTron, lockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor } from './tron-htlc.js';
+import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor } from './tron-htlc.js';
 
 const NET = GRAM_NET;
 const TRON = NET.tron || null;
@@ -110,6 +110,21 @@ function keepSigned(id, payload, who){
 function mineAll(who){ return readJ(tk('locks', who)); }
 function mineFor(id, who){ return mineAll(who)[id] || {}; }
 function remember(id, v, who){ const m = mineAll(who); m[id] = Object.assign(m[id] || {}, v); writeJ(tk('locks', who), m); }
+// The Tron contract a sale's lock is in (#101 review). A sale answered from
+// here keeps it (htlc). One without it (answered before that, or from another
+// device) is read on the contract in use, and if that contract has never seen
+// the lock, on the one before it (net.tron.htlc_before): a lock id names one
+// set of terms, so only the contract it was made in knows it.
+async function saleLockState(id, who){
+  const rec = mineFor(id, who);
+  const at = h => (h === TRON.htlc ? TRON : Object.assign({}, TRON, { htlc: h }));
+  if (rec.htlc) return lockState(at(rec.htlc), id);
+  const st = await lockState(TRON, id);
+  if (st !== 'none' || !TRON.htlc_before) return st;
+  const old = await lockState(at(TRON.htlc_before), id);
+  if (old !== 'none' && rec.id) remember(id, { htlc: TRON.htlc_before }, who);
+  return old;
+}
 function finals(who){ return readJ(tk('final', who)); }
 function setFinal(id, v, who){ const f = finals(who); f[id] = v; writeJ(tk('final', who), f); }
 
@@ -489,7 +504,7 @@ async function followDeals(){
       if (st !== 'claimed') continue;
       if (!s.since) s.since = now();
       let ts;
-      try { ts = await lockState(TRON, d.lock_id); } catch (e) { continue; }
+      try { ts = await saleLockState(d.lock_id, me); } catch (e) { continue; }
       if (ts === 'claimed') {
         setFinal(d.lock_id, 'claimed', me); changed = true;
         notify({ key: 'tron:done:' + d.lock_id, wallet: me, kind: 'success', icon: 'USDT', label: 'Deal done · USDT',
@@ -743,12 +758,23 @@ async function cancel(e){
    (audit #34, A2). The checks run before the PIN and the timeout and the
    answer window again after it. */
 function lockIdOfTx(res){ return lockIdOf(res); }
+// The seller locks LUNC only on a buyer's lock that is in a solidified block
+// (#86, item 2). Open in the latest block but not solidified yet: unconfirmed,
+// and the answer waits.
+async function tronStateForAnswer(id){
+  const solid = await solidLockState(TRON, id);
+  if (solid === 'open') return 'open';
+  if (solid === 'none' && (await lockState(TRON, id)) === 'open') return 'unconfirmed';
+  return solid;
+}
 async function check(t){
   const p = await tronPolicy();
   const terra = await terraPolicy();
   const c = await checkTronTake({
     policy: p, offer: signedOffer(t.offer_id), me: addrOf(), mine: mineAll(), now: now,
-    intentTtl: terra.intent_ttl_sec, state: id => lockState(TRON, id), clockProblem: () => clockProblem(true)
+    // a Tron buy's registration lives longer than a TON one, and is promoted
+    // up to 1800 s after its time (widgets, #101 review): believed that long
+    intentTtl: p.intent_ttl_sec ? p.intent_ttl_sec + 1800 : terra.intent_ttl_sec, state: tronStateForAnswer, clockProblem: () => clockProblem(true)
   }, t);
   let taxBps = Number(terra.tax_bps);
   try { taxBps = await taxBpsFor(terra); } catch (e) { c.problems.push(e.message); }
@@ -842,7 +868,7 @@ async function answerTake(t, b){
       step.msg.lock.timeout = terraTimeoutFor(p, t.terms.timeout, now());
       if (step.msg.lock.timeout < answerFloorFor(p, now())) throw new Error('too late to answer this take safely now. Nothing was locked.');
       if (t.status === 'pending' && windowLeftOf(t) < 60) throw new Error('the answer window for this take is closing. Nothing was locked.');
-      const rec = h => remember(t.lock_id, { tx: h, at: now(), timeout: step.msg.lock.timeout, lunc: t.lunc, usdt: t.terms.amount, offer_id: t.offer_id }, who);
+      const rec = h => remember(t.lock_id, { tx: h, at: now(), timeout: step.msg.lock.timeout, lunc: t.lunc, usdt: t.terms.amount, offer_id: t.offer_id, htlc: TRON.htlc }, who);
       let sent;
       try { sent = await sendSwap(who, [step], m, NET, '', fee, rec); }
       catch (e) { if (/^(rejected \(code|broadcast -> 4)/.test(String(e && e.message))) remember(t.lock_id, { tx: null }, who); throw e; }

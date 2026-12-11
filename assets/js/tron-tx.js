@@ -59,11 +59,28 @@ export async function approveOf(tx){
    The Tron lock must outlast everything after it: the seller's answer
    window, a full Terra lock, the gap the seller needs to claim the USDT
    after the buyer's claim shows the secret on Terra, and some slack. Never
-   less than the Worker's min_tron_left plus room to announce. */
+   less than the Worker's min_tron_left plus room to announce. All of it
+   counted from the moment the lock lands, not from Pay: the terms are fixed
+   before the two signatures (approve, lock), each with its own signing
+   window, and the broadcast (#101 review). */
 export const SLACK = 1200;
+export const BROADCAST_SEC = 120;
+export const SIGN_BUDGET_SEC = 2 * (10 * 60) + BROADCAST_SEC;  // two SIGN_WINDOW_MS, and the broadcast
+export const ANNOUNCE_ROOM_SEC = 600;
 export function tronTimeoutFor(p, now){
   const need = p.answer_window_sec + p.t_terra_sec + p.terra_gap_sec + SLACK;
-  return now + Math.max(need, p.min_tron_left_sec + 600);
+  return now + SIGN_BUDGET_SEC + Math.max(need, p.min_tron_left_sec + ANNOUNCE_ROOM_SEC);
+}
+// the lock may still be signed only if, once it lands, the Worker will take
+// the announcement: min_tron_left, one signing window and the broadcast left
+// the buy's registration (intent) must still be open when the lock lands: the
+// Worker then reads that lock in a run, even past the intent's time, and makes
+// the take and tells the seller if the buyer has closed the page (#101 review)
+export function intentCoversLock(ttl, at, now){
+  return !ttl || !at || at + Number(ttl) - now >= SIGN_WINDOW_MS / 1000 + BROADCAST_SEC;
+}
+export function lockTimeLeftOk(p, timeout, now){
+  return Number(timeout) - now >= p.min_tron_left_sec + SIGN_WINDOW_MS / 1000 + BROADCAST_SEC;
 }
 export async function buyerTerms({ policy, offer, me, lunc, refundTo, networkFee, hash, now }){
   const amount = usdtFor(lunc, offer.price);
@@ -119,6 +136,52 @@ export async function buildCall(net, { owner, contract, sig, param, callValue = 
   }
   return j.transaction;
 }
+/* ---------- the signing window ----------
+   A node builds a transaction that expires 60 s after its block reference:
+   too short for a phone wallet over WalletConnect, where reading and
+   confirming two screens can take a few minutes (the node then answers
+   TRANSACTION_EXPIRATION_ERROR). The expiration (raw_data field 8, a varint)
+   is moved forward in raw_data_hex and the txID recomputed (sha256 of
+   raw_data_hex), as TronWeb's extendExpiration does; nothing else changes.
+   A node takes an expiration up to 24 h ahead. */
+export const SIGN_WINDOW_MS = 10 * 60 * 1000;
+const fromHex = h => Uint8Array.from((String(h).match(/../g) || []).map(x => parseInt(x, 16)));
+const toHex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+function varintAt(b, i){
+  let v = 0n, shift = 0n;
+  for (;;) {
+    if (i >= b.length) throw new Error('raw_data: truncated');
+    const x = b[i++];
+    v |= BigInt(x & 0x7f) << shift;
+    if (!(x & 0x80)) return [v, i];
+    shift += 7n;
+    if (shift > 63n) throw new Error('raw_data: varint too long');
+  }
+}
+function varint(v){
+  const out = [];
+  v = BigInt(v);
+  do { let x = Number(v & 0x7fn); v >>= 7n; if (v) x |= 0x80; out.push(x); } while (v);
+  return out;
+}
+export async function withExpiration(tx, atMs){
+  const b = fromHex(tx.raw_data_hex);
+  let i = 0, at = -1, end = -1;
+  while (i < b.length) {
+    const [tag, j] = varintAt(b, i);
+    const field = Number(tag >> 3n), wt = Number(tag & 7n);
+    if (wt === 0) { const [, k] = varintAt(b, j); if (field === 8) { at = j; end = k; } i = k; }
+    else if (wt === 2) { const [len, k] = varintAt(b, j); i = k + Number(len); }
+    else if (wt === 1) i = j + 8;
+    else if (wt === 5) i = j + 4;
+    else throw new Error('raw_data: unexpected wire type ' + wt);
+  }
+  if (i !== b.length || at < 0) throw new Error('raw_data: no expiration to move');
+  const nb = Uint8Array.from([...b.slice(0, at), ...varint(atMs), ...b.slice(end)]);
+  const id = new Uint8Array(await crypto.subtle.digest('SHA-256', nb));
+  return Object.assign({}, tx, { raw_data: Object.assign({}, tx.raw_data, { expiration: Number(atMs) }), raw_data_hex: toHex(nb), txID: toHex(id) });
+}
+
 // a read-only call; the 32-byte words it returned, as hex
 export async function constant(net, { owner, contract, sig, param }, fetchImpl = fetch){
   const j = await post(net, '/wallet/triggerconstantcontract', { owner_address: owner || contract, contract_address: contract,

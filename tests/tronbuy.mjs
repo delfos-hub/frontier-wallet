@@ -36,9 +36,34 @@ ok('the call signatures are HtlcTron’s', T.SIG.lock === 'lock((bytes32,uint256
 group('the buyer’s terms');
 const TEST = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300 };
 const MAIN = { answer_window_sec: 1800, t_terra_sec: 21600, terra_gap_sec: 86400, min_tron_left_sec: 3300 };
-ok('testnet: the Tron lock outlasts answer + Terra lock + gap + slack (70 min)', T.tronTimeoutFor(TEST, 0) === 4200);
-ok('mainnet: about 31 h, like the GRAM side’s 30 h', T.tronTimeoutFor(MAIN, 0) === 111000);
-ok('never less than the Worker’s min_tron_left plus room to announce', T.tronTimeoutFor({ ...TEST, t_terra_sec: 0, terra_gap_sec: 0, answer_window_sec: 0 }, 0) === 3900);
+ok('the signing budget: two ten-minute windows and the broadcast', T.SIGN_BUDGET_SEC === 2 * T.SIGN_WINDOW_MS / 1000 + T.BROADCAST_SEC && T.SIGN_BUDGET_SEC === 1320);
+ok('testnet: answer + Terra lock + gap + slack (70 min) after the signing budget (92 min)', T.tronTimeoutFor(TEST, 0) === 1320 + 4200);
+ok('mainnet: about 31 h after the signing budget', T.tronTimeoutFor(MAIN, 0) === 1320 + 111000);
+ok('never less than the Worker’s min_tron_left plus room to announce, after the signing budget', T.tronTimeoutFor({ ...TEST, t_terra_sec: 0, terra_gap_sec: 0, answer_window_sec: 0 }, 0) === 1320 + 3900);
+
+group('#101 review 2: the registration is still open when the lock lands');
+ok('the Worker’s 1800 s registration: a nine-minute approve leaves room for the lock', T.intentCoversLock(1800, 1000, 1000 + 540));
+ok('and two full windows', T.intentCoversLock(1800, 1000, 1000 + 600) && T.intentCoversLock(1800, 1000, 1000 + 1800 - 720));
+ok('a registration ending before the lock could land: not signed', !T.intentCoversLock(1800, 1000, 1000 + 1800 - 719));
+ok('the old 1200 s life after a nine-minute approve would not have covered it', !T.intentCoversLock(1200, 1000, 1000 + 540));
+ok('no registration (rate limited) or an older Worker without intent_ttl_sec: not held back here', T.intentCoversLock(null, 1000, 99999) && T.intentCoversLock(1800, 0, 99999));
+
+group('#101 review 1: two slow signatures still leave the Worker’s minimum at announcement');
+for (const [name, P] of [['testnet', TEST], ['mainnet', MAIN], ['floor', { ...TEST, t_terra_sec: 0, terra_gap_sec: 0, answer_window_sec: 0 }]]) {
+  const pay = 1000, timeout = T.tronTimeoutFor(P, pay);
+  // approve signed after 9 min, lock signed 9 min later, a minute to land
+  const approved = pay + 540, signed = approved + 540, announced = signed + 60;
+  ok(name + ': the lock may still be signed after a nine-minute approve', T.lockTimeLeftOk(P, timeout, approved));
+  ok(name + ': at announcement, at least min_tron_left is left (' + (timeout - announced) + ' s)', timeout - announced >= P.min_tron_left_sec);
+  ok(name + ': and the whole answer + Terra lock + gap + slack after the lock lands', timeout - announced >= P.answer_window_sec + P.t_terra_sec + P.terra_gap_sec + T.SLACK);
+  // both windows used to the end and the broadcast budget: still within the Worker's minimum
+  ok(name + ': two full windows and the broadcast still leave min_tron_left', timeout - (pay + T.SIGN_BUDGET_SEC) >= P.min_tron_left_sec);
+}
+{
+  const pay = 1000, timeout = T.tronTimeoutFor(TEST, pay);
+  ok('an approve that took far longer than its window (30 min): the lock is not signed', !T.lockTimeLeftOk(TEST, timeout, pay + 1800));
+  ok('the limit is the Worker’s minimum plus one window and the broadcast', T.lockTimeLeftOk(TEST, timeout, timeout - 3300 - 720) && !T.lockTimeLeftOk(TEST, timeout, timeout - 3300 - 719));
+}
 // the seller's Terra lock at the end of the answer window still leaves the gap
 const p = { ...TEST, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER };
 ok('a seller answering at the window’s end still gets a full Terra lock', Math.min(900 + 1200, T.tronTimeoutFor(TEST, 0) - 900 - H.MARGIN) === 2100);
@@ -101,5 +126,22 @@ ok('an approve with TRX attached is not taken', (await T.approveOf(await apx(1n,
 ok('a spender other than the pinned contract shows', (await T.approveOf({ txID: 'y', raw_data: { contract: [{ type: 'TriggerSmartContract', parameter: { value: {
   owner_address: OWNER, contract_address: NET.usdt, data: T.APPROVE_SELECTOR + (await T.encodeApprove(MY_TRON, 1n)) } } }] } })).spender === await H.tronHex(MY_TRON));
 ok('the approve selector is keccak("approve(address,uint256)")', hex(H.keccak256(new TextEncoder().encode(T.SIG.approve))).slice(0, 8) === T.APPROVE_SELECTOR);
+
+group('the signing window (a phone over WalletConnect)');
+{
+  // a node-built transaction, and the same one with a later expiration, both encoded
+  // by TronWeb (utils.transaction.txJsonToPb / txPbToRawDataHex / txPbToTxID)
+  const raw = { contract: [{ type: 'TriggerSmartContract' }], expiration: 1796914000000 };
+  const tx = { visible: false, raw_data: raw, raw_data_hex: '0a021a2b22080123456789abcdef4080e1ae83a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347', txID: 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722' };
+  const out = await T.withExpiration(tx, 1796914600000);
+  ok('raw_data_hex is TronWeb\u2019s with the new expiration', out.raw_data_hex === '0a021a2b22080123456789abcdef40c0b0d383a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347');
+  ok('the txID is its sha256, as TronWeb computes it', out.txID === '3abdc56368eceabc9c5b29642522d4b663e5d508802930c0e883bd6ac72a14cb');
+  ok('raw_data.expiration follows, the rest of the transaction is kept', out.raw_data.expiration === 1796914600000 && out.raw_data.contract === raw.contract && out.visible === false);
+  ok('the original is not changed', tx.raw_data.expiration === 1796914000000 && tx.txID === 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722');
+  let bad = '';
+  try { await T.withExpiration({ raw_data: {}, raw_data_hex: '0a021a2b' }, 1); } catch (e) { bad = e.message; }
+  ok('raw data without an expiration is refused, not signed as is', /no expiration/.test(bad), bad);
+  ok('the window is ten minutes', T.SIGN_WINDOW_MS === 600000);
+}
 
 report();

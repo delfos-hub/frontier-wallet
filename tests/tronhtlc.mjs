@@ -117,4 +117,9 @@ let err = '';
 try { await H.lockState(NET, 'ab'.repeat(32), fake({ result: { result: false }, constant_result: [''] })); } catch (e) { err = e.message; }
 ok('a failed call is an error, not "none"', /no answer/.test(err));
 
+group('#86 item 2: the seller answers only a solidified lock');
+ok('the solidified read asks the walletsolidity endpoint, same call', (await H.solidLockState(NET, 'ab'.repeat(32), fake({ constant_result: ['0'.repeat(63) + '1'] }))) === 'open'
+  && fake.last.url === 'https://nile.test/walletsolidity/triggerconstantcontract' && fake.last.body.function_selector === 'state(bytes32)');
+r = await check(await take(), { state: async () => 'unconfirmed' });
+ok('open in the latest block only: refused for now, with a wait', r.problems.some(p => /not confirmed yet: try again in a minute/.test(p)), JSON.stringify(r.problems));
 report();

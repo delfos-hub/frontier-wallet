@@ -39,7 +39,7 @@ function load(env){
   const consented = [];
   const deps = {
     getJSON: env.getJSON || (async () => ({})), iconHTML: () => '', paintIcons: () => {},
-    GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
+    GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000', htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j', htlc_before: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
     S, sendSwap: env.sendSwap || (async () => ({})), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
     notify: env.notify || (() => {}), dismiss: () => {},
@@ -50,14 +50,14 @@ function load(env){
     lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
     relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
     checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
-    pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: null, max_deal: null }), lockState: env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
+    pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: null, max_deal: null }), lockState: env.lockState || (async () => 'open'), solidLockState: env.solidLockState || env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
     usdtFor: (l, p) => BigInt(l) * BigInt(p) / 1000000000000n,
     localStorage, document: P.document, setInterval: () => 0, setTimeout: (f) => 0, CSS: { escape: x => x },
     fetch: env.fetch || (async () => ({ ok: false, status: 404 })), crypto: globalThis.crypto, TextEncoder, location: { search: '' }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
+    + `\nreturn { tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
@@ -300,6 +300,37 @@ group('#95 review 6: the refund confirmation shows the lock’s refund_to');
   const src2 = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
   ok('the completion message names refund_to too', /'The LUNC from lock #' \+ id \+ ' went back to ' \+ back/.test(src2));
 }
+
+group('#101 review: an old Nile sale is read on the contract it was made in');
+{
+  const OLD = 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1', NEW = 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j';
+  const reads = [], cards = [];
+  // paid on the first deploy; the browser never recorded it. A new sale, open on the new contract.
+  const chain = { [OLD + ':OLDSALE']: 'claimed', [NEW + ':NEWSALE']: 'open' };
+  const E = load({ getJSON: async () => ({ data: { status: 'claimed', timeout: 1 } }), notify: n => cards.push(n),
+    lockState: async (net, id) => { reads.push(net.htlc + ':' + id); return chain[net.htlc + ':' + id] || 'none'; } });
+  E.M.remember('OLDSALE', { id: '40', lunc: '1600000', usdt: '1400000' });                  // saved before sales kept their contract
+  E.M.remember('NEWSALE', { id: '41', lunc: '1000000', usdt: '1000000', htlc: NEW });
+  await E.M.followDeals(); await flush();
+  const fin = JSON.parse(E.store.get('fw:tron:final:testnet:' + A) || '{}');
+  ok('reopened: the old sale is found settled on the first deploy', fin.OLDSALE === 'claimed', JSON.stringify(fin) + ' ' + reads.join(' '));
+  ok('and its completion card comes up', cards.some(c => c.key === 'tron:done:OLDSALE' && /1\.4 USDT/.test(c.text)));
+  ok('the contract is kept with the sale', E.M.mineAll().OLDSALE.htlc === OLD);
+  ok('the new sale is read on the new contract only, and is still in progress', reads.includes(NEW + ':NEWSALE') && !reads.includes(OLD + ':NEWSALE') && !fin.NEWSALE);
+  reads.length = 0;
+  E.M.remember('OLDSALE2', { id: '42', lunc: '1', usdt: '1', htlc: OLD });
+  await E.M.followDeals(); await flush();
+  ok('a sale that kept its contract is read there directly', reads.includes(OLD + ':OLDSALE2') && !reads.includes(NEW + ':OLDSALE2'), reads.join(' '));
+}
+ok('a sale answered from here keeps the contract', /offer_id: t\.offer_id, htlc: TRON\.htlc \}, who\)/.test(src));
+
+group('#86 item 2: the seller’s answer reads the solidified state');
+for (const [solid, head, want] of [['open', 'open', 'open'], ['none', 'open', 'unconfirmed'], ['none', 'none', 'none'], ['claimed', 'claimed', 'claimed']]) {
+  const reads = [];
+  const E = load({ solidLockState: async () => { reads.push('solid'); return solid; }, lockState: async () => { reads.push('head'); return head; } });
+  ok('solidified ' + solid + ', latest ' + head + ': ' + want, (await E.M.tronStateForAnswer('ab'.repeat(32))) === want && reads[0] === 'solid', reads.join(','));
+}
+ok('the answer check uses it', /state: tronStateForAnswer, clockProblem/.test(src));
 
 group('home card: my own offers apart from the market, for the wallet open now');
 const EXP = () => Math.floor(Date.now() / 1000) + 3600;

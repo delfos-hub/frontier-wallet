@@ -18,7 +18,7 @@ const src = fs.readFileSync(path.join(SRC, 'tron-buy.js'), 'utf8');
 const REAL_TX = await import(pathToFileURL(path.join(SRC, 'tron-tx.js')).href);
 const A = 'terra1' + 'a'.repeat(38);
 const BUYER_TRON = 'TLJpMBDgaXN7XufujoNFEwB4kjfKQgoM4N', MY_TRON = 'TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWD';
-const FEE_TO = 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp', RELAYER = 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp', HTLC = 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1';
+const FEE_TO = 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp', RELAYER = 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp', HTLC = 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1', HTLC_NEW = 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j';
 const ID = 'f8e4f2127e39875b9d8b96151dbdee8742c065a67d7a7afbaa512bfc5b19ff84';
 const t0 = () => Math.floor(Date.now() / 1000);
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
@@ -39,36 +39,38 @@ function load(env){
   };
   const calls = [], notes = [];
   const TX = Object.assign({}, REAL_TX, {
-    buildCall: async (net, spec) => { calls.push(['build', spec.sig]); return { txID: 'aa'.repeat(32), raw_data: { expiration: Date.now() + 60000 } }; },
+    // a node-built transaction (TronWeb-encoded raw data); the screen moves its expiration
+    buildCall: async (net, spec) => { calls.push(['build', spec.sig, spec.contract]); return { txID: 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722', raw_data: { expiration: 1796914000000 }, raw_data_hex: '0a021a2b22080123456789abcdef4080e1ae83a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347' }; },
     broadcast: env.broadcast || (async (net, s) => { calls.push(['broadcast']); return s.txID; }),
     waitReceipt: env.waitReceipt || (async () => ({ ok: true, result: 'SUCCESS' })),
     receipt: env.receipt || (async () => null),
+    usdtBalance: async () => 10n ** 12n, trxBalance: async () => 10n ** 12n, usdtAllowance: async () => 0n,
   });
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
     sign: async tx => Object.assign({}, tx, { signature: ['s'] }) };
   const deps = {
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
-      tron: { api: 'https://nile.test', htlc: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' } },
+      tron: { api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' } },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
-    sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: () => '0', notify: n => { notes.push(n); if (env.notify) env.notify(n); },
+    sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => '0'), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
     currentLang: () => 'en', formatRaw: r => String(r),
-    api: env.api, consent: async () => null, say: () => {}, human: r => String(r), left: s => s + 's', esc: x => String(x),
+    api: env.api, consent: async () => null, say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: r => String(r), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
     PAUSED_MSG: '', LABS: false, clockProblem: async () => '', feeFor: async () => null, feeLine: () => [],
-    pinTronPolicy: () => ({}), lockState: env.lockState, usdtFor: () => 0n, tronFeeFor: () => 0n, tronHexOf: async () => null,
+    pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, usdtFor: () => 0n, tronFeeFor: () => 0n, tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
-    localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: () => 0, setTimeout: () => 0,
+    localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: () => 0,
     navigator: {}, crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys };';
+    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, setBuying: o => { BUYING = o; } };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
   const press = async () => { await M.refund(A, ID, { disabled: false }); await flush(); };
-  return { M, buy, html, press, calls, store, notes };
+  return { M, buy, html, press, calls, store, notes, el };
 }
 const down = status => async () => { throw Object.assign(new Error('offers service: ' + status), { status }); };
 const hasRefund = h => /tr-refund-buy/.test(h);
@@ -130,6 +132,8 @@ group('#97 review 2: a refund that failed is offered again');
   const E = load({ buys: record('unanswered', t0() - 60, { refundable: true }), api: down(503), lockState: async () => 'open', waitReceipt: async () => null });
   await E.press();
   ok('not in a block yet: kept as sent, no second button', E.buy().stage === 'refunding' && !hasRefund(E.html()));
+  ok('the refund was signed with the ten-minute window, and its expiration is what the watcher waits for',
+    E.buy().refundExp > Date.now() + 9 * 60000 && E.buy().refundExp <= Date.now() + 10 * 60000, String(E.buy().refundExp - Date.now()));
 }
 
 group('#97 review 2: after a restart, the saved refund is reconciled with the chain');
@@ -268,6 +272,195 @@ for (const what of ['the LUNC receipt', 'the USDT refund']) {
   ok(what + ': hidden while B is open', P.shown() === null, P.shown());
   P.fire('frontier:wallet', { addr: A });
   ok(what + ': shown when A reopens', (what === 'the LUNC receipt' ? /Received/ : /USDT is back/).test(P.shown() || ''), P.shown());
+}
+
+group('messages');
+ok('a node refusing a transaction (expired, …) is not reported as cancelled in the wallet',
+  /const rejected = !\(e && e\.refused\) && \/reject\|declin\|cancel\|denied\|refus\/i\.test\(m\);/.test(src));
+ok('a WalletConnect wallet says it is on the phone', /' via WalletConnect \(on your phone\)'/.test(src));
+group('the count of started buys is full: a countdown to the first one that ends');
+{
+  const t = t0();
+  const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 }, a2: { intent: true, stage: 'cancelled', created: t - 600 },
+    a3: { intent: true, stage: 'paying', created: t - 60 }, paid: { intent: true, stage: 'announced', lockTx: 'x' } };
+  const asked = [];
+  let tick = null;
+  const E = load({ buys, setInterval: f => { tick = f; return 1; },
+    api: async p => { asked.push(p); const k = p.split('/').pop(); return { state: 'open', expires: { a1: t + 299, a2: t + 600, a3: t + 1140 }[k] }; },
+    lockState: async () => 'none' });
+  E.store.set(KEY, JSON.stringify(buys));
+  await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait, counting the ones registered and not paid yet');
+  const msg = () => E.el('tr-bb-msg').textContent;
+  ok('the unpaid intents of this wallet are read, not the paid one', asked.length === 3 && !asked.some(p => p.endsWith('/paid')), asked.join(','));
+  ok('the message counts down to the first that ends', /3 buys started and not finished/.test(msg()) && /Pay again in 4:5\d/.test(msg()), msg());
+  ok('Pay is off meanwhile', E.el('tr-bb-pay').disabled === true);
+  const real = Date.now;
+  Date.now = () => real() + 300000;
+  try { tick(); } finally { Date.now = real; }
+  ok('at zero: Pay is back, and the screen says so', E.el('tr-bb-pay').disabled === false && /You can press Pay again now/.test(msg()), msg());
+}
+{
+  const E = load({ buys: {}, api: async () => { throw new Error('404'); }, lockState: async () => 'none' });
+  await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
+  ok('no unpaid intent found here (another device): no countdown, a plain explanation', /Finish the ones under Your buys/.test(E.el('tr-bb-msg').textContent) && !E.el('tr-bb-pay').disabled);
+}
+
+ok('the approve asks for whole USDT, rounded up (the extension shows and signs 1.000386 as 1)',
+  /const cap = \(need \+ 999999n\) \/ 1000000n \* 1000000n;/.test(src) && /TX\.encodeApprove\(TRON\.htlc, cap\)/.test(src) && !/encodeApprove\(TRON\.htlc, need\)/.test(src));
+ok('a full count of started buys goes to the countdown', /if \(\/takes per buyer can wait\/\.test\(m\)\) await waitForRoom\(me, m\);/.test(src));
+ok('a buy is not given up as unpaid inside the two signing windows', /> 2 \* TX\.SIGN_WINDOW_MS \/ 1000 \+ 300\) saveBuyOf\(me, id, \{ stage: 'cancelled'/.test(src));
+
+group('#101 review 2: a purchase keeps the contract it locked in');
+{
+  // the old purchase was saved by main (no htlc field); its lock is open on the
+  // first deploy only. The new one is open on the redeployed contract only.
+  const NEW_ID = '11'.repeat(32);
+  const seen = [];
+  const chain = { [HTLC + ':' + ID]: 'open', [HTLC_NEW + ':' + NEW_ID]: 'open' };
+  const lockState = async (net, id) => { seen.push(net.htlc + ':' + id); return chain[net.htlc + ':' + id] || 'none'; };
+  const old = record('sent', t0() + 3000, { sentAt: t0() - 3000 });
+  const fresh = Object.assign({}, record('sent', t0() + 3000, { sentAt: t0() - 3000, htlc: HTLC_NEW })[ID], { terms: Object.assign(terms(t0() + 3000), { hash: 'cd'.repeat(32) }) });
+  let announced = 0;
+  const E = load({ buys: Object.assign(old, { [NEW_ID]: fresh }), api: async p => { if (p === '/tron/takes') { announced++; return {}; } throw Object.assign(new Error('404'), { status: 404 }); }, lockState });
+  ok('a record without the field belongs to the first deploy', E.M.htlcOf(E.buy()) === HTLC);
+  ok('a new record keeps the contract it was made with', E.M.htlcOf(E.M.buysOf(A)[NEW_ID]) === HTLC_NEW);
+  await E.M.watchBuys(); await flush();
+  ok('the old purchase is read on its own contract, not the new one', seen.includes(HTLC + ':' + ID) && !seen.includes(HTLC_NEW + ':' + ID), seen.join(' '));
+  ok('so a sent purchase is announced, not cancelled', E.buy().stage === 'announced', JSON.stringify(E.buy()));
+  ok('and the new purchase is read on the new contract', seen.includes(HTLC_NEW + ':' + NEW_ID) && E.M.buysOf(A)[NEW_ID].stage === 'announced' && announced === 2);
+}
+{
+  // both announced, both expired: each refund goes to its own contract
+  const NEW_ID = '11'.repeat(32);
+  const chain = { [HTLC + ':' + ID]: 'open', [HTLC_NEW + ':' + NEW_ID]: 'open' };
+  const lockState = async (net, id) => chain[net.htlc + ':' + id] || 'none';
+  const buys = Object.assign(record('announced', t0() - 60), { [NEW_ID]: Object.assign({}, record('announced', t0() - 60, { htlc: HTLC_NEW })[ID]) });
+  const E = load({ buys, api: down(503), lockState, waitReceipt: async () => null });
+  await E.M.watchBuys(); await flush();
+  ok('the old purchase offers its refund at expiry', E.buy().stage === 'unanswered' && E.buy().refundable, JSON.stringify(E.buy()));
+  ok('and so does the new one', E.M.buysOf(A)[NEW_ID].stage === 'unanswered' && E.M.buysOf(A)[NEW_ID].refundable);
+  await E.press();
+  await E.M.refund(A, NEW_ID, { disabled: false }); await flush();
+  const refunds = E.calls.filter(c => c[0] === 'build' && /^refund/.test(c[1])).map(c => c[2]);
+  ok('the old refund is sent to the first deploy, the new one to the new contract', refunds.length === 2 && refunds[0] === HTLC && refunds[1] === HTLC_NEW, refunds.join(','));
+  ok('a refund on its way is reconciled on its own contract too', /lockState\(netOf\(b\), id\)/.test(src) && !/lockState\(TRON, /.test(src));
+}
+ok('a purchase is saved with the contract it locks in', /payer: w\.address, htlc: TRON\.htlc, stage: 'paying'/.test(src));
+ok('the lock is not signed when the approve left too little time for the announcement', /if \(!TX\.lockTimeLeftOk\(p, bt\.terms\.timeout, now\(\)\) \|\| !TX\.intentCoversLock\(p\.intent_ttl_sec, kept2\.intentAt, now\(\)\)\)[\s\S]{0,120}stage: 'cancelled'[\s\S]{0,400}sig: TX\.SIG\.lock/.test(src));
+
+group('#101 review 3: the countdown belongs to its wallet');
+{
+  const B = 'terra1' + 'b'.repeat(38);
+  const t = t0();
+  const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
+  let tick = null;
+  const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
+  const E = load({ buys, S, setInterval: f => { tick = f; return 1; },
+    api: async p => ({ state: 'open', expires: t + 10 }), lockState: async () => 'none' });
+  E.store.set(KEY, JSON.stringify(buys));
+  await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
+  const msg = () => E.el('tr-bb-msg').textContent, pay = () => E.el('tr-bb-pay').disabled;
+  ok('A at its limit, ten seconds left: counting down, Pay off', /Pay again in 0:1\d/.test(msg()) && pay() === true, msg());
+  // switch to B (the wallet handler)
+  S.ADDR = B; S.SAVED.addr = B;
+  E.M.showRoom(B);
+  ok('B: Pay on, and A’s countdown is not on B’s screen', pay() === false && !/Pay again in/.test(msg()), msg());
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 20000;
+    if (tick) tick();
+    ok('A’s old timer ticking while B is open changes nothing on B', pay() === false && !/Pay again in/.test(msg()));
+    S.ADDR = A; S.SAVED.addr = A;
+    E.M.showRoom(A);
+    ok('back to A after its countdown ended: Pay on, no ten seconds left', pay() === false && !/Pay again in/.test(msg()), msg());
+  } finally { Date.now = real; }
+}
+{
+  const B = 'terra1' + 'b'.repeat(38);
+  const t = t0();
+  const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
+  const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
+  const E = load({ buys, S, setInterval: () => 1, api: async () => ({ state: 'open', expires: t + 60 }), lockState: async () => 'none' });
+  E.store.set(KEY, JSON.stringify(buys));
+  await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
+  S.ADDR = B; S.SAVED.addr = B; E.M.showRoom(B);
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 20000;
+    S.ADDR = A; S.SAVED.addr = A; E.M.showRoom(A);
+    ok('back to A while its countdown runs: resumed at the time left (about 40 s)', /Pay again in 0:[34]\d/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-pay').disabled === true, E.el('tr-bb-msg').textContent);
+  } finally { Date.now = real; }
+}
+for (const [name, found] of [['an open reservation', true], ['no open reservation', false]]) {
+  // A's limit lookup is still out when the wallet is switched to B
+  const B = 'terra1' + 'b'.repeat(38);
+  const t = t0();
+  const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
+  const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
+  let answer;
+  const held = new Promise(r => { answer = r; });
+  const E = load({ buys, S, setInterval: () => 1, api: () => held, lockState: async () => 'none' });
+  E.store.set(KEY, JSON.stringify(buys));
+  E.el('tr-bb-msg').textContent = 'B’s own message';
+  const lookup = E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
+  S.ADDR = B; S.SAVED.addr = B; E.M.showRoom(B);
+  answer(found ? { state: 'open', expires: t + 60 } : { state: 'expired', expires: t - 1 });
+  await lookup; await flush();
+  ok('switched to B before A’s lookup answered (' + name + '): Pay stays on for B', E.el('tr-bb-pay').disabled === false);
+  ok('and B does not get A’s limit message (' + name + ')', !/buys started and not finished/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+  if (found) {
+    S.ADDR = A; S.SAVED.addr = A; E.M.showRoom(A);
+    ok('the answer is kept with A: back to A, its countdown', /Pay again in (0:[45]\d|1:00)/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-pay').disabled === true, E.el('tr-bb-msg').textContent);
+  }
+}
+ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{ PAYING\.delete\(me\); paintPay\(\); drawBuys\(\); \}/.test(src)
+  && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = PAYING\.has\(a\) \|\| !!roomLeft\(a\); \}/.test(src));
+ok('every wallet change shows that wallet’s countdown, or none', /document\.addEventListener\('frontier:wallet', \(\) => \{ showRoom\(addrOf\(\)\);/.test(src));
+
+group('#86 item 4: no Tron payment without a registered buy, and the pause read first');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (over = {}) => Object.assign({ id: 'o1', price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const run = async ({ mnemonic = 'm', fresh = offer(), intents = async () => ({}) } = {}) => {
+    const asked = [];
+    const E = load({ buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: mnemonic }, toRaw: () => '10000000', pin: () => POLICY,
+      lockState: async () => 'none',
+      api: async (p, body) => {
+        asked.push(p);
+        if (p === '/tron/policy') return {};
+        if (p.startsWith('/tron/offers/')) return fresh;
+        if (p.startsWith('/tron/holds/')) return {};
+        if (p === '/tron/quote') return { network_fee: '13960000' };
+        if (p === '/tron/intents') return intents(body);
+        return {};
+      } });
+    E.M.setBuying(offer());
+    await E.M.pay(); await flush();
+    return { E, asked, signed: E.calls.filter(c => c[0] === 'build'), msg: E.el('tr-bb-msg').textContent };
+  };
+  const refuse = (code, message, status = 503) => async () => { throw Object.assign(new Error(message), { code, status }); };
+
+  let r = await run({ fresh: offer({ paused: 'new USDT deals are paused for now; deals already started finish as usual' }) });
+  ok('the Tron pause on the offer: stopped before registering or signing', !r.asked.includes('/tron/intents') && !r.signed.length && /New USDT buys are paused: new USDT deals are paused for now/.test(r.msg) && /Nothing was paid/.test(r.msg), r.msg);
+
+  r = await run({ mnemonic: null });
+  ok('no recovery phrase open: no buy registered, nothing signed', !r.asked.includes('/tron/intents') && !r.signed.length && /Open the wallet with your PIN first/.test(r.msg), r.msg);
+
+  for (const [code, msg, re] of [['rate_limited', 'too many registrations, try again in a minute', /Too many buys were registered from here/],
+      ['intents_full', 'too many open intents on this offer', /Too many buys are waiting on this offer/],
+      ['tron_paused', 'new USDT deals are paused for now', /New USDT buys are paused: new USDT deals are paused for now/]]) {
+    r = await run({ intents: refuse(code, msg, code === 'rate_limited' ? 429 : 503) });
+    const b = Object.values(r.E.M.buysOf(A))[0] || {};
+    ok('registration refused (' + code + '): nothing signed, the buy cancelled', !r.signed.length && b.stage === 'cancelled' && re.test(r.msg) && /Nothing was paid/.test(r.msg), r.msg);
+  }
+  r = await run({ intents: async () => { throw new Error('Failed to fetch'); } });
+  ok('the offers service not reached: nothing signed', !r.signed.length && /could not be reached to register this buy/.test(r.msg), r.msg);
+
+  r = await run();
+  ok('registered: the approve is the next thing signed', r.asked.includes('/tron/intents') && r.signed.length >= 1 && /approve/.test(r.signed[0][1]), JSON.stringify(r.signed));
+  ok('and the buy keeps when it was registered', (Object.values(r.E.M.buysOf(A))[0] || {}).intent === true);
 }
 
 group('refundOutcome');
