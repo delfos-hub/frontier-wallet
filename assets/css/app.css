@@ -2409,8 +2409,12 @@ html.dk .tabs .dk-bal-bar i{display:block;height:100%;transition:width .6s ease}
 html.dk .tabs .dk-bal-bar i:first-child{background:linear-gradient(90deg,#7B5CFF,#9C84FF)}
 html.dk .tabs .dk-bal-bar i:last-child{background:linear-gradient(90deg,#1798D6,#3BD8F5)}
 html.dk .tabs .dk-bal-l{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+/* the glow is a filter, not a text-shadow: overflow:hidden cut the shadow off at
+   the element's box, which drew a light rectangle behind the figure (Dec 11) */
 html.dk .tabs .dk-bal-v{margin-top:6px;font-family:'Rajdhani','Exo 2',sans-serif;font-weight:700;font-size:34px;line-height:1.05;
-  color:#fff;text-shadow:0 0 24px rgba(59,227,255,.25);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  color:#fff;background:linear-gradient(180deg,#fff 35%,#bfeeff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  filter:drop-shadow(0 0 12px rgba(59,227,255,.22));font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-bottom:2px}
+html.dk .tabs .dk-bal-v small{font-size:.6em;opacity:.7;margin-left:1px}
 html.dk .tabs .dk-bal-s{display:grid;gap:6px;margin-top:12px;font-size:11.5px;line-height:1.4;color:var(--muted)}
 /* the dot between wallet and DeFi becomes a line break: one figure per line */
 html.dk .tabs .dk-bal-s i{display:none}
@@ -3781,6 +3785,14 @@ html.dk .br-net{width:66px;flex:none}
 @keyframes br-travel{0%{left:0;opacity:0}12%{opacity:1}85%{opacity:1}100%{left:var(--to,60%);opacity:0}}
 @media (prefers-reduced-motion:reduce){.br-flow,.br-pkt{animation:none!important}}
 
+.br-rc-h{margin-top:14px}
+.br-rc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
+.br-rc-c{border-radius:14px;background:#111734;border:1px solid rgba(70,100,160,.18);padding:12px 14px;min-width:0}
+.br-rc-t{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.br-rc-m{display:block;font-size:11px;color:#6F84A8;margin-top:4px;overflow-wrap:anywhere}
+.br-rc-a{display:inline-block;margin-top:6px;font-size:11.5px;color:#9D8CFF;text-decoration:none}
+@media (max-width:600px){.br-rc{grid-template-columns:minmax(0,1fr)}}
+
 /* the side: activity, the banners, routes */
 .br-act{display:flex;align-items:center;gap:14px;padding:14px 18px}
 .br-act b{display:block;font-size:14px}.br-act span{display:block;font-size:11px;color:#7F93B8;margin-top:2px}
@@ -3829,3 +3841,18 @@ html.dk .br-net{width:66px;flex:none}
 @media (prefers-reduced-motion:reduce){#st-bridge .r,#st-bridge .br-land{animation:none!important}#st-bridge .br-hero{display:none!important}#st-bridge::before{display:none!important}}
 /* the form's own fields: no frame of their own, the tile is the frame */
 #st-bridge .br-tile input{border:0!important;box-shadow:none!important;background:transparent!important;border-radius:0!important;padding:0!important;height:auto!important}
+
+/* the balance card: the eye that hides amounts, and each part's share */
+html.dk .tabs .dk-eye{margin-left:auto;display:inline-flex;width:22px;height:22px;align-items:center;justify-content:center;border-radius:7px;color:#8C9AC0;cursor:pointer;transition:color .2s,background .2s}
+html.dk .tabs .dk-eye:hover{color:#fff;background:rgba(124,92,255,.22)}
+html.dk .tabs .dk-eye svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+html.dk .tabs .dk-eye .dk-eye-x{display:none}
+html.bal-hide .tabs .dk-eye .dk-eye-x{display:inline}
+html.dk .tabs .dk-bal-l .dk-bal-upd{margin-left:auto}
+html.dk .tabs .dk-bal-l .dk-bal-upd+.dk-eye{margin-left:6px}
+html.dk .tabs .dk-bal-s span em{font-style:normal;font-size:10px;color:#6F84A8;min-width:30px;text-align:right;font-variant-numeric:tabular-nums}
+html.dk .tabs .dk-bal-bar{gap:2px;background:transparent}
+html.dk .tabs .dk-bal-bar i{border-radius:2px;box-shadow:0 0 8px rgba(59,227,255,.25)}
+html.bal-hide :is(#bal-total,#bal-split b,.dk-bal-v,.dk-bal-s b){filter:blur(7px)!important;transition:filter .25s}
+html.dk .tabs .dk-bal-l{justify-content:flex-start}
+html.dk .tabs .dk-bal-l>span:first-child{white-space:nowrap}

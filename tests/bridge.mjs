@@ -25,8 +25,8 @@ function lift(start){
   for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && !--d) break; }
   return src.slice(i, j + 1) + (start.startsWith('const') ? ';' : '');
 }
-const code = [lift('const CHAINS = {'), lift('const ROUTES = {'), src.match(/const B58 = '[^']+';/)[0], lift('function b58hex('), lift('function to32('), lift('function isRouteContract(')].join('\n');
-const { to32, b58hex, isRouteContract } = new Function(code + '\nreturn { to32, b58hex, isRouteContract };')();
+const code = [lift('const CHAINS = {'), lift('const ROUTES = {'), src.match(/const B58 = '[^']+';/)[0], lift('function b58hex('), lift('function to32('), lift('function isRouteContract('), lift('function msgIdOf(')].join('\n');
+const { to32, b58hex, isRouteContract, msgIdOf } = new Function(code + '\nreturn { to32, b58hex, isRouteContract, msgIdOf };')();
 
 ok('an EVM address is padded to 32 bytes',
   to32('ethereum', '0x31Cef7476Fca9cb9393fEb841d86B5BC363ce0ed') === '00000000000000000000000031cef7476fca9cb9393feb841d86b5bc363ce0ed');
@@ -49,6 +49,12 @@ ok('in any letter case', isRouteContract('ethereum', '0xa4bc47a4c5461eb0e59a585a
 ok('the USTC token on BSC is refused', isRouteContract('bsc', '0xfC067fd98FD123fC2cAd72d040AF60a523274339'));
 ok('the LUNC program on Solana is refused', isRouteContract('solana', 'Dd3ajD8WbEyx7z3HqPnDyvUgFqEBzvF1VePjYd1NGnbr'));
 ok('a wallet address is not a route contract', !isRouteContract('ethereum', '0x31Cef7476Fca9cb9393fEb841d86B5BC363ce0ed'));
+
+// the message id that delivery is asked about, out of the transaction's events
+const ID = 'ab'.repeat(32);
+ok('the dispatch id is read from the wasm event', msgIdOf({ events: [{ type: 'wasm' }, { type: 'wasm-mailbox_dispatch_id', attributes: [{ key: '_contract_address', value: 'terra1x' }, { key: 'message_id', value: ID }] }] }) === ID);
+ok('and from base64 attributes', msgIdOf({ events: [{ type: 'wasm-mailbox_dispatch_id', attributes: [{ key: btoa('message_id'), value: btoa(ID) }] }] }) === ID);
+ok('no event, no id', msgIdOf({ events: [{ type: 'transfer', attributes: [] }] }) === null);
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

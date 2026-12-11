@@ -7,8 +7,9 @@
    The form takes the network, token, amount and recipient and quotes the
    real fee from the chain. Sending is the wallet's usual contract path
    (tx.js dryRunSwap / sendSwap): the transfer is simulated first, the review
-   shows every cost, and a second press signs. Delivery on the other network
-   is followed in the next part; here a sent transfer shows as in flight.
+   shows every cost, and a second press signs. Delivery is then watched on
+   the other network itself: the destination mailbox's delivered(id) on BSC
+   and Ethereum, the recipient's token balance on Solana.
 
    Why the fee is always a live quote: the registry's fixed numbers are stale
    (1,400 LUNC to Ethereum there, 3,644 on Dec 11 2026), and the mailbox does
@@ -25,17 +26,23 @@ const MAILBOX = 'terra1fwg35n5esjgny7d8pxnz8usjpwsvpguk0txsy6cnqxy58x9fdlksjpx3p
 const PROTOCOL_FEE = 283215;          // uluna, the mailbox's required hook
 const GAS_EST = 60;                   // LUNC, before a simulation; Dec 11 wallet send: 53.72
 
+// mailboxes and public nodes: the Hyperlane registry, chains/*/addresses.yaml and metadata.yaml
 const CHAINS = {
-  bsc: { name: 'BNB Smart Chain', short: 'BSC', domain: 56, kind: 'evm', gas: 'BNB', eta: '~1-2 min' },
-  ethereum: { name: 'Ethereum', short: 'ETH', domain: 1, kind: 'evm', gas: 'ETH', eta: '~1 min' },
-  solana: { name: 'Solana', short: 'SOL', domain: 1399811149, kind: 'svm', gas: 'SOL', eta: '~1-2 min' },
+  bsc: { name: 'BNB Smart Chain', short: 'BSC', domain: 56, kind: 'evm', gas: 'BNB', eta: '~1-2 min',
+    mailbox: '0x2971b9Aec44bE4eb673DF1B88cDB57b96eefe8a4', rpc: ['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org'], scan: 'https://bscscan.com/token/' },
+  ethereum: { name: 'Ethereum', short: 'ETH', domain: 1, kind: 'evm', gas: 'ETH', eta: '~1 min',
+    mailbox: '0xc005dc82818d67AF737725bD4bf75435d065D239', rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'], scan: 'https://etherscan.io/token/' },
+  solana: { name: 'Solana', short: 'SOL', domain: 1399811149, kind: 'svm', gas: 'SOL', eta: '~1-2 min',
+    rpc: ['https://api.mainnet-beta.solana.com'], scan: 'https://solscan.io/token/' },
 };
 // the routes' contracts, per token: here (the lock) and the router on each network
 const ROUTES = {
   LUNC: { denom: 'uluna', warp: 'terra1m7jcqxfn4hd7q4sywhw508nxshaf078c4vh83y0ts43y9tlp9dcs50cggy', icon: 'assets/tokens/LUNC.png',
-    to: { bsc: '0x481095ecEd7A907e7f390b6226F53a66D379e6e2', ethereum: '0xA4bc47a4C5461eB0E59A585a21A1222EF7544Ac6', solana: 'Dd3ajD8WbEyx7z3HqPnDyvUgFqEBzvF1VePjYd1NGnbr' } },
+    to: { bsc: '0x481095ecEd7A907e7f390b6226F53a66D379e6e2', ethereum: '0xA4bc47a4C5461eB0E59A585a21A1222EF7544Ac6', solana: 'Dd3ajD8WbEyx7z3HqPnDyvUgFqEBzvF1VePjYd1NGnbr' },
+    mint: '8dxTo5reLtvRDx3Q8WEP33Uj2C5u6372EygJdNbsLFKG' },
   USTC: { denom: 'uusd', warp: 'terra1qu3x6vhk4y6w6erhmedzfp2ug53qm5nwpyarxveqa7tvwg0telxqvd3ccf', icon: 'assets/tokens/USTC.png',
-    to: { bsc: '0xfC067fd98FD123fC2cAd72d040AF60a523274339', ethereum: '0xf49408beb319aeCe3E8B3550a5C750C19b3F1e51', solana: '7CUdBt1Qn2R2StE7MDPhQW2EhmnGg8zKK8oJXwAGEoyf' } },
+    to: { bsc: '0xfC067fd98FD123fC2cAd72d040AF60a523274339', ethereum: '0xf49408beb319aeCe3E8B3550a5C750C19b3F1e51', solana: '7CUdBt1Qn2R2StE7MDPhQW2EhmnGg8zKK8oJXwAGEoyf' },
+    mint: 'GNUbsF5mrurtDzNc65HipN5Fyzzzqbj5UonLNhj9frjF' },
 };
 
 const sec = $('#st-bridge');
@@ -158,6 +165,7 @@ function init(){
         '</div>' +
         '<h3 class="br-h r">In transit</h3>' +
         '<div id="br-flight" class="r"></div>' +
+        '<div id="br-recent" class="r"></div>' +
       '</div>' +
       '<aside class="br-side">' +
         '<div class="br-card br-act r">' + bridgeIcon(38, '2.4s') + '<div><b>Bridge activity</b><span id="br-act-s">No transfers yet from this wallet</span></div></div>' +
@@ -352,6 +360,9 @@ async function press(){
   const signer = addrOf();
   const t = { tok: F.tok, chain: F.chain, amount: String(toMicro(F.amount)), rcpt: F.rcpt.trim(), fee: String(SEND.fee), at: Date.now(), wallet: signer, state: 'signing' };
   let sent;
+  // Solana has no delivered(id) to ask over plain RPC: the arrival shows as the
+  // recipient's balance going up, so the balance before is kept with the transfer
+  if (CHAINS[t.chain].kind === 'svm') { try { t.before = String(await solBal(t.rcpt, ROUTES[t.tok].mint)); } catch (e) {} }
   try {
     // the price of delivery can move while the review was open: asked again,
     // and a higher one goes back to the review instead of being signed
@@ -372,8 +383,8 @@ async function press(){
   let res = null, bad = null;
   try { res = await sent.wait(); } catch (e) { bad = e; }
   if (bad) { t.state = 'failed'; t.error = String(bad.message || bad).replace(/^failed on chain \(code \d+\):\s*/, '').slice(0, 200); }
-  else if (res) { t.state = 'dispatched'; t.height = res.height; }
-  save(t); drawFlight();
+  else if (res) { t.state = 'dispatched'; t.height = res.height; t.msgId = msgIdOf(res); }
+  save(t); drawFlight(); watch();
   const C = CHAINS[t.chain];
   notify({ key: 'bridge:' + sent.hash, wallet: signer, kind: bad ? 'warn' : (res ? 'success' : 'info'), label: 'Bridge',
     title: bad ? 'Not sent: ' + t.tok + ' to ' + C.name : fromMicro(BigInt(t.amount), 6) + ' ' + t.tok + ' on its way to ' + C.name,
@@ -399,6 +410,7 @@ function drawFlight(){
   const me = addrOf();
   const mine = all().filter(t => t.wallet === me && t.hash);
   const live = mine.filter(t => t.state === 'sent' || t.state === 'dispatched').slice(0, 3);
+  drawRecent(mine.filter(t => t.state === 'delivered' || t.state === 'failed').slice(0, 3));
   const s = $('#br-act-s');
   if (s) s.textContent = mine.length ? mine.length + ' sent from this wallet' + (live.length ? ' · ' + live.length + ' in flight' : '') : 'No transfers yet from this wallet';
   if (!live.length) {
@@ -407,10 +419,11 @@ function drawFlight(){
   }
   box.innerHTML = live.map(t => {
     const C = CHAINS[t.chain], left = t.state === 'dispatched', at = left ? 62.5 : 37.5;
+    const slow = left && Date.now() - t.at > 30 * 60000;
     const step = (txt, cls) => '<div class="br-st' + (cls ? ' ' + cls : '') + '"><i></i><span>' + txt + '</span></div>';
     return '<div class="br-card br-fl">' +
       '<div class="br-fl-h"><b>' + esc(fromMicro(BigInt(t.amount), 6)) + ' ' + t.tok + ' → ' + esc(C.name) + '</b>' +
-      pill(dot + (left ? 'Crossing networks' : 'Waiting for the block')) + '</div>' +
+      pill(dot + (slow ? 'Taking longer than usual' : left ? 'Crossing networks' : 'Waiting for the block'), slow ? 'warn' : '') + '</div>' +
       '<div class="br-track"><img src="' + ROUTES[t.tok].icon + '" alt="" width="34" height="34"><div class="br-line"><div class="br-flow"></div>' +
         '<div class="br-fill" style="width:' + at + '%"></div><div class="br-pkt" style="--to:' + at + '%"></div></div>' + chainSvg(t.chain, 34) + '</div>' +
       '<div class="br-steps">' + step('Signed', 'done') + step(left ? 'Left Terra Classic' : 'In the block', left ? 'done' : 'now') +
@@ -418,6 +431,99 @@ function drawFlight(){
       '<a class="br-fl-a" href="https://explorer.hyperlane.xyz/?search=' + encodeURIComponent(t.hash) + '" target="_blank" rel="noopener">Track on Hyperlane Explorer ↗</a>' +
     '</div>';
   }).join('');
+}
+
+/* ---------- delivery: asked of the other network, not of Terra ---------- */
+// the message id the mailbox gave the dispatch (its wasm event)
+function msgIdOf(res){
+  for (const ev of (res && res.events) || []) {
+    if (!/mailbox_dispatch_id$/.test(ev.type || '')) continue;
+    for (const a of ev.attributes || []) {
+      // older nodes hand event attributes over in base64
+      let k = a.key, v = a.value;
+      if (k !== 'message_id') { try { k = atob(k); v = atob(v || ''); } catch (e) { continue; } }
+      if (k === 'message_id' && /^(0x)?[0-9a-fA-F]{64}$/.test(v || '')) return v.replace(/^0x/, '').toLowerCase();
+    }
+  }
+  return null;
+}
+async function rpc(urls, body){
+  let last;
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ jsonrpc: '2.0', id: 1 }, body)) });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error.message || 'rpc error');
+      return d.result;
+    } catch (e) { last = e; }
+  }
+  throw last || new Error('no node');
+}
+// Mailbox.delivered(bytes32): selector e495f1d4
+async function evmDelivered(chainKey, id){
+  const C = CHAINS[chainKey];
+  const out = await rpc(C.rpc, { method: 'eth_call', params: [{ to: C.mailbox, data: '0xe495f1d4' + id.padStart(64, '0') }, 'latest'] });
+  return /1$/.test(String(out || ''));
+}
+async function solBal(owner, mint){
+  const r = await rpc(CHAINS.solana.rpc, { method: 'getTokenAccountsByOwner', params: [owner, { mint }, { encoding: 'jsonParsed' }] });
+  return ((r && r.value) || []).reduce((a, x) => a + BigInt(x.account.data.parsed.info.tokenAmount.amount || '0'), 0n);
+}
+async function lcdTx(hash){
+  const r = await fetch(LCD + '/cosmos/tx/v1beta1/txs/' + hash);
+  if (!r.ok) throw new Error('tx ' + r.status);
+  return (await r.json()).tx_response || {};
+}
+async function arrived(t){
+  if (CHAINS[t.chain].kind === 'svm') {
+    if (t.before == null) return false;
+    return (await solBal(t.rcpt, ROUTES[t.tok].mint)) >= BigInt(t.before) + BigInt(t.amount);
+  }
+  if (!t.msgId) { t.msgId = msgIdOf(await lcdTx(t.hash)); if (t.msgId) save(t); }
+  return t.msgId ? evmDelivered(t.chain, t.msgId) : false;
+}
+/* One loop for every transfer this device sent, whichever wallet or screen is
+   open: every 15 s while one is in flight, stopped when none is. A transfer
+   still not in after 2 h stops being asked about; its card says to check the
+   explorer. */
+let WATCH = null, ASKING = false;
+function watch(){
+  if (WATCH) return;
+  WATCH = setInterval(async () => {
+    if (ASKING) return;
+    const open = all().filter(t => t.state === 'dispatched' && Date.now() - t.at < 2 * 3600000);
+    if (!open.length) { clearInterval(WATCH); WATCH = null; return; }
+    ASKING = true;
+    for (const t of open) {
+      let yes = false;
+      try { yes = await arrived(t); } catch (e) {}
+      if (!yes) continue;
+      t.state = 'delivered'; t.doneAt = Date.now();
+      save(t); drawFlight();
+      const C = CHAINS[t.chain];
+      notify({ key: 'bridge-in:' + t.hash, wallet: t.wallet, kind: 'success', label: 'Bridge',
+        title: fromMicro(BigInt(t.amount), 6) + ' ' + t.tok + ' arrived on ' + C.name,
+        text: 'Delivered in ' + Math.max(1, Math.round((t.doneAt - t.at) / 60000)) + ' min to ' + t.rcpt.slice(0, 6) + '…' + t.rcpt.slice(-4) + '.' });
+    }
+    ASKING = false;
+  }, 15000);
+}
+// delivered and failed transfers, newest first, under the ones in flight
+function drawRecent(list){
+  const box = $('#br-recent'); if (!box) return;
+  if (!list.length) { box.innerHTML = ''; return; }
+  const when = t => new Date(t.doneAt || t.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  box.innerHTML = '<div class="br-h br-rc-h"><span>Recent transfers</span></div><div class="br-rc">' + list.map(t => {
+    const C = CHAINS[t.chain], ok = t.state === 'delivered', tokOn = ROUTES[t.tok].to[t.chain];
+    const mins = ok && t.doneAt ? ' · ' + Math.max(1, Math.round((t.doneAt - t.at) / 60000)) + ' min' : '';
+    return '<div class="br-rc-c"><div class="br-rc-t"><b>' + t.tok + ' → ' + C.short + '</b>' +
+      pill(ok ? 'Delivered' : 'Not sent', ok ? 'soft' : 'warn tiny') + '</div>' +
+      '<b class="br-v">' + esc(fromMicro(BigInt(t.amount), 6)) + ' ' + t.tok + '</b>' +
+      '<span class="br-rc-m">' + when(t) + mins + '</span>' +
+      (ok ? '<a class="br-rc-a" href="' + C.scan + tokOn + '" target="_blank" rel="noopener">' + t.tok + ' token on ' + C.short + ' ↗</a>'
+          : '<span class="br-rc-m">' + esc(t.error || '') + '</span>') +
+    '</div>';
+  }).join('') + '</div>';
 }
 
 /* ---------- the banner carousel joins the section, then goes back home ---------- */
@@ -465,6 +571,6 @@ function enter(){
 function leave(){ sec.classList.remove('br-play', 'br-quick'); adsOut(); }
 
 // last: everything above is declared by now
-if (sec) init();
+if (sec) { init(); watch(); }
 
 export { isRouteContract, quote, to32 };
