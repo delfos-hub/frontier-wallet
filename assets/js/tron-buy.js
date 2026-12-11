@@ -125,6 +125,10 @@ let BUYING = null;
 let OPEN_SEQ = 0;
 async function openBuy(id){
   const seq = ++OPEN_SEQ;
+  // the offer on screen stops being a payment target at once: Pay comes back
+  // only with the new offer's details and quote (#102 review 3)
+  BUYING = null; QUOTE = null; SHOWN = null;
+  const pb = $('#tr-bb-pay'); if (pb) pb.disabled = true;
   let o;
   try { o = await api('/tron/offers/' + encodeURIComponent(id)); } catch (e) { if (seq === OPEN_SEQ) say('#tr-status', 'This offer could not be read just now.', true); return; }
   if (seq !== OPEN_SEQ) return;
@@ -146,6 +150,9 @@ let QUOTE = null;
 // dropped (#102 review). With a wallet connected, its USDT allowance is read
 // too, so the approve is counted only when it will be needed.
 let QUOTE_SEQ = 0, ALLOW = null;
+// what the buyer was last shown: the offer, the relayer's fee and the TRX to
+// hold. Pay compares the fresh need with this, not with a recomputation (#102 review 3)
+let SHOWN = null;
 async function loadQuote(offerId){
   const seq = ++QUOTE_SEQ;
   let q = null;
@@ -153,8 +160,12 @@ async function loadQuote(offerId){
   if (seq !== QUOTE_SEQ || !BUYING || BUYING.id !== offerId) return;
   QUOTE = q ? Object.assign({}, q, { offer: offerId }) : null;
   const w = TW.current();
-  if (w) { try { ALLOW = { addr: w.address, v: await TX.usdtAllowance(TRON, w.address, TRON.htlc) }; } catch (e) { ALLOW = null; } }
-  if (seq !== QUOTE_SEQ) return;
+  // the allowance read counts only if its request is still the current one,
+  // a failed read included (#102 review 3)
+  let allow;
+  if (w) { try { allow = { addr: w.address, v: await TX.usdtAllowance(TRON, w.address, TRON.htlc) }; } catch (e) { allow = null; } }
+  if (seq !== QUOTE_SEQ || !BUYING || BUYING.id !== offerId) return;
+  if (allow !== undefined) ALLOW = allow;
   quote();
 }
 // the TRX the paying address must hold, the same on screen and at Pay
@@ -184,6 +195,7 @@ function quote(){
   const c = nf !== null ? costOf(q, live, ALLOW && w0 && ALLOW.addr === w0.address ? ALLOW.v : null) : null;
   // nothing to buy (an empty or zero amount): no total, no share (#102 review)
   const some = q.lunc > 0n && q.usdt > 0n;
+  SHOWN = c && live ? { offer: live.offer, fee: nf, trxSun: c.trxSun } : null;
   const usd = v => '$' + usdtTxt(v);
   $('#tr-bb-sum').innerHTML =
     '<div><span>You pay</span><b>' + usdtTxt(q.usdt + q.fee) + ' USDT' + (nf !== null ? ' + ' + trxTxt(nf) + ' TRX' : '') + '</b></div>' +
@@ -342,9 +354,9 @@ async function pay(){
     // (#102 review). A lower one is simply taken.
     // The whole TRX requirement is compared, not only the relayer's fee: an
     // allowance lowered since the screen was drawn adds the approve (#102 review 2)
-    const shownQ = QUOTE && QUOTE.offer === fresh.id ? QUOTE : null;
-    const shown = shownQ ? BigInt(shownQ.network_fee) : null;
-    const shownCost = shownQ ? costOf(q, shownQ, ALLOW && ALLOW.addr === w.address ? ALLOW.v : null) : null;
+    const seen = SHOWN && SHOWN.offer === fresh.id ? SHOWN : null;
+    const shown = seen ? seen.fee : null;
+    const shownCost = seen ? { trxSun: seen.trxSun } : null;
     const cost = costOf(q, qt, allowed);
     QUOTE = Object.assign({}, qt, { offer: fresh.id });
     ALLOW = { addr: w.address, v: allowed };

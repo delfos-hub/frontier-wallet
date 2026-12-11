@@ -438,7 +438,8 @@ group('#86 item 4: no Tron payment without a registered buy, and the pause read 
         return {};
       } });
     E.M.setBuying(offer());
-    E.M.setQuote({ network_fee: '13960000', offer: 'o1' });          // the quote on screen
+    E.M.setQuote({ network_fee: '13960000', energy_price: 100, offer: 'o1' });          // the quote on screen
+    E.el('tr-bb-lunc').value = '10'; E.M.quote();
     await E.M.pay(); await flush();
     return { E, asked, signed: E.calls.filter(c => c[0] === 'build'), msg: E.el('tr-bb-msg').textContent };
   };
@@ -500,6 +501,7 @@ group('#102 review: the cost the buyer sees is the one they sign');
     E.M.setBuying(offer('o1'));
     E.el('tr-bb-lunc').value = '10';
     E.M.setQuote(Object.assign(Q(10360000), { offer: 'o1' }));
+    E.M.quote();
     await E.M.pay(); await flush();
     const signed = E.calls.filter(c => c[0] === 'build');
     ok('the fee went up since it was shown: stopped, the new one on screen, nothing signed', !signed.length
@@ -584,6 +586,67 @@ group('#102 review 2: the last offer picked, and the whole TRX need confirmed');
       && /now needs at least 22360000 TRX \(it was 20060000\)/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-sum').innerHTML.includes('at least 22360000 TRX'), E.el('tr-bb-msg').textContent);
     await E.M.pay(); await flush();
     ok('second Pay, on the total now shown: registered, then the approve', intents === 1 && E.calls.some(c => c[0] === 'build' && /approve/.test(c[1])));
+  }
+}
+
+group('#102 review 3: Pay off while another offer loads, and stale allowance reads dropped');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const Q = fee => ({ network_fee: String(fee), energy_price: 100, trx_usd: 0.271 });
+  const mk = (env = {}) => load(Object.assign({ usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+    pin: () => POLICY, lockState: async () => 'none', toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return '10000000'; } }, env));
+
+  // 1. A on screen and ready; B picked, its details held; Pay pressed meanwhile
+  {
+    const held = {}, intents = [];
+    const E = mk({ allowance: async () => 10n ** 12n, api: (p, body) => {
+      if (p === '/tron/offers/B') return new Promise(r => { held.B = r; });
+      if (p.startsWith('/tron/offers/')) return Promise.resolve(offer(p.split('/').pop()));
+      if (p.startsWith('/tron/quote')) return Promise.resolve(Q(10360000));
+      if (p === '/tron/intents') { intents.push(body); return Promise.resolve({}); }
+      return Promise.resolve({});
+    } });
+    await E.M.openBuy('A'); await flush();
+    ok('A on screen, Pay on', E.M.getBuying().id === 'A' && E.el('tr-bb-pay').disabled === false);
+    const b = E.M.openBuy('B');
+    ok('B picked: Pay off at once, A no longer the target', E.el('tr-bb-pay').disabled === true && E.M.getBuying() === null);
+    await E.M.pay(); await flush();
+    ok('Pay pressed while B loads: nothing registered, for A or anyone', intents.length === 0 && !E.calls.some(c => c[0] === 'build'));
+    held.B(offer('B')); await b; await flush();
+    ok('B’s details and quote in: Pay on again, for B', E.M.getBuying().id === 'B' && E.el('tr-bb-pay').disabled === false);
+  }
+  // 2. A's allowance read is still out when B is shown with enough approved; A's read then fails
+  {
+    let intents = 0;
+    const reads = [];
+    let readAllowance = () => new Promise((ok_, no) => reads.push({ ok_, no }));
+    const E = mk({ allowance: (...a) => readAllowance(...a), api: async p => {
+      if (p === '/tron/policy') return {};
+      if (p.startsWith('/tron/offers/')) return offer(p.split('/').pop());
+      if (p.startsWith('/tron/holds/')) return {};
+      if (p.startsWith('/tron/quote')) return Q(10360000);
+      if (p === '/tron/intents') { intents++; return {}; }
+      return {};
+    } });
+    E.el('tr-bb-lunc').value = '10';
+    E.M.setBuying(offer('A'));
+    const a = E.M.loadQuote('A'); await flush();            // A's allowance read is out
+    E.M.setBuying(offer('B'));
+    const b = E.M.loadQuote('B'); await flush();
+    reads[1].ok_(10n ** 12n); await b; await flush();        // B: enough approved
+    ok('B shows lock only: at least 20060000', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX'));
+    reads[0].no(new Error('TronGrid 503')); await a; await flush();   // A's stale read fails
+    ok('A’s stale failed read changes nothing on B', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX'));
+    // the real allowance drops before Pay
+    readAllowance = async () => 0n;
+    await E.M.pay(); await flush();
+    ok('first Pay: 22360000 shown against the 20060000 the buyer saw, nothing registered or signed', intents === 0 && !E.calls.some(c => c[0] === 'build')
+      && /now needs at least 22360000 TRX \(it was 20060000\)/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+    await E.M.pay(); await flush();
+    ok('second Pay: registered, then the approve', intents === 1 && E.calls.some(c => c[0] === 'build' && /approve/.test(c[1])));
   }
 }
 
