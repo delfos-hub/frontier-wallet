@@ -55,7 +55,6 @@ const luncPerUsdt = price => Math.round(1e12 / Number(price)).toLocaleString('en
 // TRX the paying address needs besides the network fee: the energy of the
 // approve (~23k) and the lock (~87k, up to ~112k for a new account) burnt at
 // about 100 sun each, with room
-const ENERGY_TRX = 15000000n;
 const APPROVE_LIMIT = 30000000, LOCK_LIMIT = 150000000, REFUND_LIMIT = 80000000;    // fee_limit, sun
 const CLAIM_MARGIN = NET.name === 'testnet' ? 300 : 3600;     // what the relayer needs left on the Terra lock
 
@@ -137,10 +136,27 @@ async function openBuy(id){
 }
 let QUOTE = null;
 // the quote for this offer: the relayer's claim is cheaper when the seller and
-// the treasury already hold USDT (#86)
+// the treasury already hold USDT (#86). Each quote is kept with its offer, and
+// an answer for an offer no longer open, or older than the last one asked, is
+// dropped (#102 review). With a wallet connected, its USDT allowance is read
+// too, so the approve is counted only when it will be needed.
+let QUOTE_SEQ = 0, ALLOW = null;
 async function loadQuote(offerId){
-  try { QUOTE = await api('/tron/quote?offer=' + encodeURIComponent(offerId)); } catch (e) { QUOTE = null; }
+  const seq = ++QUOTE_SEQ;
+  let q = null;
+  try { q = await api('/tron/quote?offer=' + encodeURIComponent(offerId)); } catch (e) { q = null; }
+  if (seq !== QUOTE_SEQ || !BUYING || BUYING.id !== offerId) return;
+  QUOTE = q ? Object.assign({}, q, { offer: offerId }) : null;
+  const w = TW.current();
+  if (w) { try { ALLOW = { addr: w.address, v: await TX.usdtAllowance(TRON, w.address, TRON.htlc) }; } catch (e) { ALLOW = null; } }
+  if (seq !== QUOTE_SEQ) return;
   quote();
+}
+// the TRX the paying address must hold, the same on screen and at Pay
+function costOf(q, qt, allowed){
+  const need = q.usdt + q.fee;
+  return TX.buyCost({ usdt: q.usdt, fee: q.fee, networkFee: BigInt(qt.network_fee), energyPrice: qt.energy_price, trxUsd: qt.trx_usd,
+    approve: !(allowed !== null && allowed !== undefined && allowed >= need) });
 }
 function buyTerms(){
   const o = BUYING;
@@ -157,8 +173,12 @@ function buyTerms(){
 function quote(){
   const q = buyTerms();
   if (!q) return;
-  const nf = QUOTE ? BigInt(QUOTE.network_fee) : null;
-  const c = nf !== null ? TX.buyCost({ usdt: q.usdt, fee: q.fee, networkFee: nf, energyPrice: QUOTE.energy_price, trxUsd: QUOTE.trx_usd }) : null;
+  const live = QUOTE && BUYING && QUOTE.offer === BUYING.id ? QUOTE : null;
+  const nf = live ? BigInt(live.network_fee) : null;
+  const w0 = TW.current();
+  const c = nf !== null ? costOf(q, live, ALLOW && w0 && ALLOW.addr === w0.address ? ALLOW.v : null) : null;
+  // nothing to buy (an empty or zero amount): no total, no share (#102 review)
+  const some = q.lunc > 0n && q.usdt > 0n;
   const usd = v => '$' + usdtTxt(v);
   $('#tr-bb-sum').innerHTML =
     '<div><span>You pay</span><b>' + usdtTxt(q.usdt + q.fee) + ' USDT' + (nf !== null ? ' + ' + trxTxt(nf) + ' TRX' : '') + '</b></div>' +
@@ -166,11 +186,11 @@ function quote(){
     '<div><span>Delfos fee</span><b>' + usdtTxt(q.fee) + ' USDT (' + (TRON.fee_bps / 100) + '%, at least ' + usdtTxt(TRON.min_fee) + ')</b></div>' +
     '<div><span>Fee goes to</span><b title="' + esc(TRON.fee_to) + '">Delfos Hub treasury ' + esc(short(TRON.fee_to)) + '</b></div>' +
     '<div><span>Network fee</span><b>' + (nf !== null ? trxTxt(nf) + ' TRX to the relayer for the claim' : 'reading…') + '</b></div>' +
-    '<div><span>Your approve and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy, less if this wallet has approved enough before' : 'reading…') + '</b></div>' +
-    '<div><span>All fees</span><b>' + (!c ? 'reading…' : c.feesUsd === null
+    '<div><span>Your approve and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy' + (c.ownSun >= (TX.LOCK_ENERGY + TX.APPROVE_ENERGY) * BigInt(live.energy_price || 0) ? ' (approve and lock)' : ' (lock only: enough is approved already)') : 'reading…') + '</b></div>' +
+    '<div><span>All fees</span><b>' + (!c ? 'reading…' : !some ? '—' : c.feesUsd === null || c.pct === null
       ? usdtTxt(q.fee) + ' USDT + about ' + trxTxt(c.trxSun) + ' TRX'
-      : 'about ' + usd(c.feesUsd) + ', ' + c.pct.toFixed(1) + '% of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(QUOTE.trx_usd).toFixed(3) + ')') + '</b></div>' +
-    '<div><span>Keep in the Tron wallet</span><b>about ' + (c ? trxTxt(c.trxSun) : '25') + ' TRX for the network fee, approving and locking</b></div>' +
+      : 'about ' + usd(c.feesUsd) + ', ' + c.pct.toFixed(1) + '% of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(live.trx_usd).toFixed(3) + ')') + '</b></div>' +
+    '<div><span>Keep in the Tron wallet</span><b>' + (c ? 'at least ' + trxTxt(c.trxSun) + ' TRX for the network fee, approving and locking' : 'reading…') + '</b></div>' +
     '<div><span>You receive</span><b>' + (q.lunc > 0n ? human(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
@@ -312,8 +332,20 @@ async function pay(){
     const nf = BigInt(qt.network_fee);
     // the paying address must hold it all before anything is signed
     const [usdt, trx, allowed] = await Promise.all([TX.usdtBalance(TRON, w.address), TX.trxBalance(TRON, w.address), TX.usdtAllowance(TRON, w.address, TRON.htlc)]);
+    // the buyer signs only a cost they have seen: a network fee above the one
+    // on screen (or one for another offer) is shown first, and Pay pressed again
+    // (#102 review). A lower one is simply taken.
+    const shown = QUOTE && QUOTE.offer === fresh.id ? BigInt(QUOTE.network_fee) : null;
+    QUOTE = Object.assign({}, qt, { offer: fresh.id });
+    ALLOW = { addr: w.address, v: allowed };
+    if (shown === null || nf > shown) {
+      quote();
+      say('#tr-bb-msg', 'The network fee is now ' + trxTxt(nf) + ' TRX' + (shown !== null ? ' (it was ' + trxTxt(shown) + ')' : '') + '. Check the new total above and press Pay again. Nothing was paid.', true);
+      return;
+    }
+    const cost = costOf(q, qt, allowed);
     if (usdt < q.usdt + q.fee) { say('#tr-bb-msg', w.name + ' holds ' + usdtTxt(usdt) + ' USDT; this buy needs ' + usdtTxt(q.usdt + q.fee) + '.', true); return; }
-    if (trx < nf + ENERGY_TRX) { say('#tr-bb-msg', w.name + ' holds ' + trxTxt(trx) + ' TRX; keep about ' + trxTxt(nf + ENERGY_TRX) + ' TRX for the network fee and the energy of approving and locking.', true); return; }
+    if (trx < cost.trxSun) { say('#tr-bb-msg', w.name + ' holds ' + trxTxt(trx) + ' TRX; keep at least ' + trxTxt(cost.trxSun) + ' TRX for the network fee and the energy of ' + (allowed >= q.usdt + q.fee ? 'locking' : 'approving and locking') + '.', true); return; }
 
     const secret = crypto.getRandomValues(new Uint8Array(32));
     const hash = await sha256hex(secret);
