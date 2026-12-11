@@ -343,7 +343,7 @@ group('rows: approvals to others, grouped unstakes, wallet switch');
   ok('and "Also lowered: allowance of" in the detail, never "approved"', al.alsoRow(aDn[0])[0] === 'Also lowered' && /^allowance of /.test(al.alsoRow(aDn[0])[1]));
   ok('one of each: counted as changes', al.alsoTitle(al.alsoOf([up[0], dn[0], dep], dep)) === ' +2 allowance changes');
   ok('the pool’s own allowance is part of the deposit, nothing added', al.alsoOf(own, dep).length === 0 && al.alsoTitle([]) === '');
-  const lk = lift(src, 'function look(');
+  const lk = "const bridgeRow = () => null;\n" + lift(src, 'function look(');
   ok('the row title and the detail use these', /title \+= alsoTitle\(also\)/.test(lk) && /const r = alsoRow\(a\); html \+= row\(r\[0\], r\[1\]/.test(src));
 
   // folded runs (#68 review 3 and 5)
@@ -464,7 +464,7 @@ group('#68 review on 308e9be: pending sends, fee and tax lists, unstake rewards,
   const amountText = f => (f.raw > 0 ? '+' : '-') + H(f) + ' ' + sym(f.key);
   const LK = new Function('primaryMsg', 'describe', 'intentOf', 'flows', 'alsoOf', 'alsoTitle', 'placeOf', 'symOfKey', 'fmt', 'human', 'amountText', 'worthOf',
     'gramSwapRow', 'permGet', 'PLACE_CODE', 'PLACE_FIXED', 'PROPHECY', 'STAKING_MSG', 'DEFI_INTENT', 'short',
-    lift(src, 'function byAsset(') + '\n' + liftLine(src, 'const rewardText =') + '\n' + lift(src, 'function look(') + '\nreturn look;')(
+    lift(src, 'function byAsset(') + '\n' + liftLine(src, 'const rewardText =') + '\n' + "const bridgeRow = () => null;\n" + lift(src, 'function look(') + '\nreturn look;')(
     ms => ms[0], () => ({ title: 'Undelegated', kind: 'stake', sub: 'terra1val' }), () => '', t => t._flows, () => [], () => '', () => '',
     sym, x => String(x), H, amountText, () => 0, () => null, () => '', {}, {}, {},
     /MsgDelegate|MsgUndelegate|MsgBeginRedelegate|WithdrawDelegatorReward/, /stake/, x => x);
@@ -542,7 +542,7 @@ group('#68 review on be90cfe: equal fee and tax, rewards in several assets');
   const amountText = f => (f.raw > 0 ? '+' : '-') + H(f) + ' ' + sym(f.key);
   const LK = new Function('primaryMsg', 'describe', 'intentOf', 'flows', 'alsoOf', 'alsoTitle', 'placeOf', 'symOfKey', 'fmt', 'human', 'amountText', 'worthOf',
     'gramSwapRow', 'permGet', 'PLACE_CODE', 'PLACE_FIXED', 'PROPHECY', 'STAKING_MSG', 'DEFI_INTENT', 'short',
-    lift(src, 'function byAsset(') + '\n' + liftLine(src, 'const rewardText =') + '\n' + lift(src, 'function look(') + '\nreturn look;')(
+    lift(src, 'function byAsset(') + '\n' + liftLine(src, 'const rewardText =') + '\n' + "const bridgeRow = () => null;\n" + lift(src, 'function look(') + '\nreturn look;')(
     ms => ms[0], () => ({ title: 'Undelegated', kind: 'stake', sub: 'terra1val' }), () => '', t => t._flows, () => [], () => '', () => '',
     sym, x => String(x), H, amountText, () => 0, () => null, () => '', {}, {}, {},
     /MsgDelegate|MsgUndelegate|MsgBeginRedelegate|WithdrawDelegatorReward/, /stake/, x => x);
@@ -631,7 +631,7 @@ group('#68 review on 8d313f8: who paid the tax, markers across lists, unstakes i
   const amountText = f => (f.raw > 0 ? '+' : '-') + H(f) + ' ' + sym(f.key);
   const LK = new Function('primaryMsg', 'describe', 'intentOf', 'flows', 'alsoOf', 'alsoTitle', 'placeOf', 'symOfKey', 'fmt', 'human', 'amountText', 'worthOf',
     'gramSwapRow', 'permGet', 'PLACE_CODE', 'PLACE_FIXED', 'PROPHECY', 'STAKING_MSG', 'DEFI_INTENT', 'short',
-    lift(src, 'function byAsset(') + '\n' + liftLine(src, 'const rewardText =') + '\n' + lift(src, 'function look(') + '\nreturn look;')(
+    lift(src, 'function byAsset(') + '\n' + liftLine(src, 'const rewardText =') + '\n' + "const bridgeRow = () => null;\n" + lift(src, 'function look(') + '\nreturn look;')(
     ms => ms[0], () => ({ title: 'Undelegated', kind: 'stake', sub: 'terra1val' }), () => '', t => t._flows, () => [], () => '', () => '',
     sym, x => String(x), H, amountText, () => 0, () => null, () => '', {}, {}, {},
     /MsgDelegate|MsgUndelegate|MsgBeginRedelegate|WithdrawDelegatorReward/, /stake/, x => x);
@@ -716,7 +716,7 @@ group('#68 review on 8b99a18: events found only at the top level, unstakes of th
   const describe = new Function('t', 'me', 'return { title: "Undelegated", kind: "stake", sub: t.tx.body.messages[0].validator_address };');
   const LK = new Function('primaryMsg', 'describe', 'intentOf', 'flows', 'alsoOf', 'alsoTitle', 'placeOf', 'symOfKey', 'fmt', 'human', 'amountText', 'worthOf',
     'gramSwapRow', 'permGet', 'PLACE_CODE', 'PLACE_FIXED', 'PROPHECY', 'STAKING_MSG', 'DEFI_INTENT', 'short',
-    lift(src, 'function byAsset(') + '\n' + liftLine(src, 'const rewardText =') + '\n' + lift(src, 'function look(') + '\nreturn look;')(
+    lift(src, 'function byAsset(') + '\n' + liftLine(src, 'const rewardText =') + '\n' + "const bridgeRow = () => null;\n" + lift(src, 'function look(') + '\nreturn look;')(
     ms => ms[0], describe, () => '', t => t._flows, () => [], () => '', () => '',
     sym, x => String(x), H, amountText, () => 0, () => null, () => '', {}, {}, {},
     /MsgDelegate|MsgUndelegate|MsgBeginRedelegate|WithdrawDelegatorReward/, /stake/, x => x);

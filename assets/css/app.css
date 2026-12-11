@@ -1511,6 +1511,7 @@ li.row[data-k]:active,.core-cell:active{opacity:.75}
 .ac-badge svg{width:10px;height:10px;stroke:#0B0F1A;fill:none;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
 .ac-badge.in{--tint:#00FFB0}.ac-badge.out{--tint:#FF6B8A}.ac-badge.gift{--tint:#E8C840}
 .ac-badge.stake{--tint:#7B5CFF}.ac-badge.stake svg{stroke:#fff}.ac-badge.cancel{--tint:#8FA3C8}
+.ac-badge.bridge{--tint:#0B0F1A;overflow:hidden}.ac-badge.bridge img{width:100%;height:100%;display:block;border-radius:50%}
 .ac-badge.wait{--tint:#E8C840}.ac-badge.fail{--tint:var(--red)}.ac-badge.fail svg{stroke:#fff}
 .ac-face.pair>.sym:first-child{position:absolute;left:0;top:0;width:30px;height:30px;font-size:10px;z-index:1}
 .ac-face.pair>.sym:last-child{position:absolute;right:0;bottom:0;width:26px;height:26px;font-size:9px;

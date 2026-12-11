@@ -538,6 +538,11 @@ function openTx(hash){
     }).join('') + '</div>';
   }
   if (l.place) html += row('Where', l.place);
+  if (l.bridge && !failed) {
+    const b = l.bridge;
+    html += row('Sent to ' + b.name, fmt(b.amount / 1e6) + ' ' + b.sym, 'out') + '<p class="tx-who">' + esc(b.rcpt) + '</p>';
+    if (b.fee > 0) html += row('Bridge fee', fmt(b.fee / 1e6) + ' LUNC');
+  }
   // spending approved for someone other than the contract above
   for (const a of l.also) { const r = alsoRow(a); html += row(r[0], r[1], 'warn') + '<p class="tx-who">' + esc(a.sp) + '</p>'; }
   // what actually arrived, when the tax came out of it
@@ -750,6 +755,39 @@ function gramSwapRow(t, m, intent, ins, me){
   return out;
 }
 
+/* A transfer through the Hyperlane bridge (bridge.js): named for where it
+   went, with the amount that crossed and the bridge's fee apart. The warp
+   route's contract name ("Cw Hpl: Hpl Warp Native") told nobody anything. */
+const WARPS = {
+  terra1m7jcqxfn4hd7q4sywhw508nxshaf078c4vh83y0ts43y9tlp9dcs50cggy: { sym: 'LUNC', denom: 'uluna' },
+  terra1qu3x6vhk4y6w6erhmedzfp2ug53qm5nwpyarxveqa7tvwg0telxqvd3ccf: { sym: 'USTC', denom: 'uusd' },
+};
+const BRIDGE_TO = {
+  56: { key: 'bsc', name: 'BNB Smart Chain', evm: true },
+  1: { key: 'ethereum', name: 'Ethereum', evm: true },
+  1399811149: { key: 'solana', name: 'Solana', evm: false },
+};
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function hexB58(h){
+  let n = BigInt('0x' + (h || '0')), out = '';
+  while (n > 0n) { out = B58[Number(n % 58n)] + out; n /= 58n; }
+  for (let i = 0; i + 1 < h.length && h.slice(i, i + 2) === '00'; i += 2) out = '1' + out;
+  return out;
+}
+function bridgeRow(m, intent){
+  const w = intent === 'transfer_remote' && m && WARPS[m.contract];
+  const b = w && m.msg && m.msg.transfer_remote;
+  const to = b && BRIDGE_TO[b.dest_domain];
+  if (!to) return null;
+  const hex = String(b.recipient || '').replace(/^0x/, '').toLowerCase();
+  const rcpt = to.evm ? '0x' + hex.slice(-40) : hexB58(hex);
+  const amount = Number(b.amount || 0);
+  // the fee is what rode along in LUNC beyond the amount itself
+  const lunc = ((m.funds || []).find(c => c.denom === 'uluna') || {}).amount || 0;
+  const fee = Number(lunc) - (w.denom === 'uluna' ? amount : 0);
+  return { sym: w.sym, denom: w.denom, amount, fee, chain: to.key, name: to.name, rcpt };
+}
+
 function look(t, me){
   const msgs = ((t.tx || {}).body || {}).messages || [];
   const m = primaryMsg(msgs);
@@ -781,7 +819,7 @@ function look(t, me){
   // a token sent into a contract (a farm, a pool) happened at that contract,
   // not at the token's own: the hook's target names the place
   const target = m.msg && m.msg.send && m.msg.send.contract;
-  const place = (target && placeOf(target, me)) || (m.contract ? placeOf(m.contract, me) : '');
+  let place = (target && placeOf(target, me)) || (m.contract ? placeOf(m.contract, me) : '');
   if (swap) {
     const a = outs[0], b = ins[0];
     sub = a && b ? symOfKey(a.key) + ' \u2192 ' + symOfKey(b.key) : d.sub;
@@ -817,6 +855,13 @@ function look(t, me){
   }
   const gs = gramSwapRow(t, m, intent, ins, me);
   if (gs) { title = gs.title; kind = gs.kind; group = gs.group; sub = gs.sub; if (gs.below) below = gs.below; }
+  const br = bridgeRow(m, intent);
+  if (br) {
+    title = 'Bridged to ' + br.name; kind = 'bridge'; group = 'transfers';
+    place = 'Hyperlane bridge'; sub = 'to ' + short(br.rcpt);
+    top = '-' + fmt(br.amount / 1e6) + ' ' + br.sym; topIn = false;
+    below = br.fee > 0 ? 'fee ' + fmt(br.fee / 1e6) + ' LUNC' : '';
+  }
   title += alsoTitle(also);
   // a request with no flow yet (an unstake): its amount rides along as req,
   // so a folded run can add it up. A contract's is in its message, a native
@@ -849,12 +894,13 @@ function look(t, me){
     rewards = byAsset(ins);
     below = rewardText(rewards);
   }
-  const main = undel ? { key: msgKey, raw: 0, req: req }
+  const main = br ? { key: 'native:' + br.denom, raw: -br.amount }
+    : undel ? { key: msgKey, raw: 0, req: req }
     : swap ? (outs[0] || ins[0]) : (ins[0] || outs[0] || (msgKey ? { key: msgKey, raw: 0, req: req } : null));
   const second = swap ? ins[0] : null;
   const usdMain = main ? worthOf(main) : 0;
   return { title: title, kind: kind, group: group, sub: sub, top: top, topIn: topIn, below: below,
-           main: main, second: second, usd: usdMain, flows: f, place: place, also: also, rewards: rewards, undel: undel };
+           main: main, second: second, usd: usdMain, flows: f, place: place, also: also, rewards: rewards, undel: undel, bridge: br };
 }
 
 const BADGE = {
@@ -868,6 +914,10 @@ const BADGE = {
   fail: '<path d="M12 7v6"/><path d="M12 17h.01"/>'
 };
 function face(l, failed, pending){
+  // a bridge transfer: the token, and the network it went to as its badge
+  if (l.kind === 'bridge' && l.bridge && !failed && !pending) {
+    return '<span class="ac-face">' + iconHTML(rowOfKey(l.main.key)) + '<i class="ac-badge bridge"><img src="assets/chains/' + l.bridge.chain + '.svg" alt=""></i></span>';
+  }
   if (l.kind === 'swap' && l.main && l.second) {
     return '<span class="ac-face pair">' + iconHTML(rowOfKey(l.main.key)) + iconHTML(rowOfKey(l.second.key)) + '</span>';
   }

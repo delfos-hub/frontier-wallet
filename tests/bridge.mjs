@@ -56,5 +56,24 @@ ok('the dispatch id is read from the wasm event', msgIdOf({ events: [{ type: 'wa
 ok('and from base64 attributes', msgIdOf({ events: [{ type: 'wasm-mailbox_dispatch_id', attributes: [{ key: btoa('message_id'), value: btoa(ID) }] }] }) === ID);
 ok('no event, no id', msgIdOf({ events: [{ type: 'transfer', attributes: [] }] }) === null);
 
+// Activity names a bridge transfer from its own message (activity.js bridgeRow)
+{
+  const act = fs.readFileSync(path.resolve('assets/js/activity.js'), 'utf8');
+  const liftA = start => { const i = act.indexOf(start); let d = 0, j = act.indexOf('{', i);
+    for (; j < act.length; j++) { if (act[j] === '{') d++; else if (act[j] === '}' && !--d) break; }
+    return act.slice(i, j + 1) + (start.startsWith('const') ? ';' : ''); };
+  const br = new Function([liftA('const WARPS = {'), liftA('const BRIDGE_TO = {'), act.match(/const B58 = '[^']+';/)[0], liftA('function hexB58('), liftA('function bridgeRow(')].join('\n') + '\nreturn bridgeRow;')();
+  // the Dec 11 2026 wallet transfer, as the chain recorded it
+  const m = { contract: 'terra1m7jcqxfn4hd7q4sywhw508nxshaf078c4vh83y0ts43y9tlp9dcs50cggy', funds: [{ denom: 'uluna', amount: '3744617303' }],
+    msg: { transfer_remote: { dest_domain: 1, recipient: '00000000000000000000000031cef7476fca9cb9393feb841d86b5bc363ce0ed', amount: '100000000' } } };
+  const r = br(m, 'transfer_remote');
+  ok('a bridge transfer is named for Ethereum', r && r.name === 'Ethereum' && r.chain === 'ethereum');
+  ok('the amount that crossed is 100 LUNC, the fee the rest', r.amount === 100000000 && r.fee === 3644617303);
+  ok('the recipient reads as the EVM address', r.rcpt === '0x31cef7476fca9cb9393feb841d86b5bc363ce0ed');
+  const sol = br(Object.assign({}, m, { msg: { transfer_remote: { dest_domain: 1399811149, recipient: 'bb8812381e07b070e8d37945ae659b8ad17ff2c5c36f019f351f332d45a3b261', amount: '1' } } }), 'transfer_remote');
+  ok('a Solana recipient reads back as base58', sol.rcpt === 'Dd3ajD8WbEyx7z3HqPnDyvUgFqEBzvF1VePjYd1NGnbr', sol.rcpt);
+  ok('another contract with the same message is not the bridge', br(Object.assign({}, m, { contract: 'terra1other' }), 'transfer_remote') === null);
+}
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
