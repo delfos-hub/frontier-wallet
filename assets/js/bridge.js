@@ -23,7 +23,7 @@ import { notify } from './notify.js';
 
 const MAILBOX = 'terra1fwg35n5esjgny7d8pxnz8usjpwsvpguk0txsy6cnqxy58x9fdlksjpx3p9';
 const PROTOCOL_FEE = 283215;          // uluna, the mailbox's required hook
-const GAS_EST = 93;                   // LUNC, Dec 11 test: ~2.18M gas x 1.5 x 28.325
+const GAS_EST = 60;                   // LUNC, before a simulation; Dec 11 wallet send: 53.72
 
 const CHAINS = {
   bsc: { name: 'BNB Smart Chain', short: 'BSC', domain: 56, kind: 'evm', gas: 'BNB', eta: '~1-2 min' },
@@ -229,7 +229,9 @@ function drawNums(){
   if (F.fee != null) fee.innerHTML = esc(fromMicro(F.fee, 2)) + ' LUNC' + pill('Live', 'soft tiny');
   else fee.textContent = F.feeErr ? 'Unavailable' : '…';
   const cost = $('#br-cost');
-  cost.textContent = F.fee != null ? 'Plus network gas on Terra Classic, about ' + GAS_EST + ' LUNC. Paid above the quote is not refunded, so the transfer attaches exactly this fee.' : '';
+  // the gas from the simulation once there is one; before it, the usual amount
+  const gasTxt = SEND.plan ? fromMicro(BigInt(SEND.plan.gasFee), 2) + ' LUNC (simulated)' : 'about ' + GAS_EST + ' LUNC';
+  cost.textContent = F.fee != null ? 'Plus network gas on Terra Classic, ' + gasTxt + '. Paid above the quote is not refunded, so the transfer attaches exactly this fee.' : '';
   drawGo();
 }
 
