@@ -37,6 +37,8 @@ function page(){
   const doc = { getElementById: el, addEventListener: (t, f) => { (L[t] = L[t] || []).push(f); }, documentElement: { classList: { contains: () => false } }, hidden: false };
   return { el, doc, fire: (t, detail) => (L[t] || []).forEach(f => f(detail ? { detail } : {})) };
 }
+// a localStorage of its own for each run
+const mem = () => { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
 // timers that run only when the test moves the clock
 function clock(){
   let t = 0; const q = [];
@@ -96,7 +98,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     const opened = [];
     const buys = { [A]: { x: { stage: 'announced', lunc: '25000000', gram: '3000000000', timeout: String(Date.now() + 3600e3) } }, [B]: {} };
     let market = 0;
-    const env = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'buysFor', 'opened', 'marketRead',
+    const env = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'buysFor', 'opened', 'marketRead', 'localStorage',
       `const $ = s => document.getElementById(s.replace('#', ''));
        const addrOf = () => S.ADDR;
        const card = $('#xc-gram');
@@ -112,12 +114,15 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const badge = () => {}, waitingIn = () => [], knownTakes = () => [];
        let TAKES = []; const drawTakes = () => {}, load = () => {}; const drawKnown = () => {};
        function openSwap(name){ opened.push(name); }
+       const NET = { name: 'testnet' };
+       ${gram.slice(gram.indexOf('let MINE_GRAM'), gram.indexOf('function onHome()'))}
+       ${gram.slice(gram.indexOf("const HOME_KEY = 'fw:gram:home:'"), gram.indexOf('async function homeMarket'))}
        ${gram.slice(gram.indexOf('let HOME_AT = 0, HOME_TAB'), gram.indexOf(';', gram.indexOf('let HOME_AT = 0, HOME_TAB')) + 1)}
        ${lift(gram, 'function homeDeal(')}
        ${gram.slice(gram.indexOf('function homeCard(force)'), gram.indexOf('\n', gram.indexOf('function homeCard(force)')))}
        ${gram.slice(gram.indexOf('const later = fn =>'), gram.indexOf(';', gram.indexOf('const later = fn =>')) + 1)}
        ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
-       return { homeDeal, homeCard, later, goDeal: () => openSwap(HOME_TAB), shown: () => !$('#xc-gram-deal').hidden };`)(P.doc, S, C.setTimeout, C.clearTimeout, buys, opened, () => { market++; });
+       return { homeDeal, homeCard, later, paintBook, setBook: b => { BOOK_HOME = b; }, goDeal: () => openSwap(HOME_TAB), shown: () => !$('#xc-gram-deal').hidden };`)(P.doc, S, C.setTimeout, C.clearTimeout, buys, opened, () => { market++; }, mem());
     P.doc.documentElement.classList.contains = x => x === 'dk' && dk;
     env.homeDeal();
     ok('A’s Home shows the purchase and its amount', env.shown() && /Buying 25 LUNC/.test(P.el('xc-gram-deal-t').textContent), P.el('xc-gram-deal-t').textContent);
@@ -133,6 +138,69 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
     C.advance(delay);
     ok('after ' + delay + ' ms: the market read runs, B still has no deal', market === 1 && !env.shown());
   }
+}
+group('GRAM Home card: the same book painted for the wallet that is open (#100 review)');
+{
+  const P = page(), C = clock(), S = { ADDR: A };
+  let reads = 0;
+  const env = new Function('document', 'S', 'setTimeout', 'clearTimeout', 'buysFor', 'opened', 'marketRead', 'localStorage',
+    `const $ = s => document.getElementById(s.replace('#', ''));
+     const addrOf = () => S.ADDR;
+     const card = $('#xc-gram');
+     const now = () => Math.floor(Date.now() / 1000);
+     const human = (raw, dec) => String(Number(raw) / Math.pow(10, dec));
+     const hm = () => '1 h';
+     const buysOf = a => buysFor[a] || {};
+     const ownDeals = () => [];
+     const mineFor = () => ({});
+     // a refresh that fails (the offers service answers 503): the book stays
+     const homeMarket = () => { marketRead(); };
+     const onHome = () => true;
+     const SEEN = new Set(), watchTakes = () => {};
+     const badge = () => {}, waitingIn = () => [], knownTakes = () => [];
+     let TAKES = []; const drawTakes = () => {}, load = () => {}; const drawKnown = () => {};
+     function openSwap(name){ opened.push(name); }
+     const NET = { name: 'testnet' };
+     ${gram.slice(gram.indexOf('let MINE_GRAM'), gram.indexOf('function onHome()'))}
+     ${gram.slice(gram.indexOf("const HOME_KEY = 'fw:gram:home:'"), gram.indexOf('async function homeMarket'))}
+     ${gram.slice(gram.indexOf('let HOME_AT = 0, HOME_TAB'), gram.indexOf(';', gram.indexOf('let HOME_AT = 0, HOME_TAB')) + 1)}
+     ${lift(gram, 'function homeDeal(')}
+     ${gram.slice(gram.indexOf('function homeCard(force)'), gram.indexOf('\n', gram.indexOf('function homeCard(force)')))}
+     ${gram.slice(gram.indexOf('const later = fn =>'), gram.indexOf(';', gram.indexOf('const later = fn =>')) + 1)}
+     ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
+     return { paintBook, homeCard, setBook: b => { BOOK_HOME = b; } };`)(P.doc, S, C.setTimeout, C.clearTimeout, {}, [], () => { reads++; }, mem());
+  const card = () => ({ mine: !P.el('xc-gram-mine').hidden, line: P.el('xc-gram-mine-t').textContent, pill: P.el('xc-gram-live').hidden ? '' : P.el('xc-gram-live').textContent, price: P.el('xc-gram-price').textContent });
+  // A is the only seller: one offer of A's
+  P.fire('frontier:wallet', { addr: A });
+  env.setBook({ offers: [{ maker: A, price: '50000000000', live: true, remaining_lunc: '20000000', expires: Math.floor(Date.now() / 1000) + 3600 }], policy: {} });
+  env.paintBook();
+  let c = card();
+  ok('A: its own line, and "No other offers" for A to buy', c.mine && /Your offer is live/.test(c.line) && c.pill === 'No other offers' && c.price === '—', JSON.stringify(c));
+  S.ADDR = B; P.fire('frontier:wallet', { addr: B });
+  c = card();
+  ok('switch to B, at once: A’s line is gone', !c.mine);
+  ok('B sees A’s offer as one to buy: the count and the price, at once', c.pill === '1 offer live' && c.price === '1 GRAM = 20,000 LUNC', JSON.stringify(c));
+  env.homeCard(true); C.advance(1000);
+  c = card();
+  ok('a failed refresh leaves B’s figures in place', c.pill === '1 offer live' && c.price === '1 GRAM = 20,000 LUNC' && !c.mine, JSON.stringify(c));
+  S.ADDR = A; P.fire('frontier:wallet', { addr: A });
+  c = card();
+  ok('back to A: its line again, and nothing to buy', c.mine && c.pill === 'No other offers', JSON.stringify(c));
+}
+{
+  // a wallet with nothing read for it and nothing kept: no figures, not another wallet's
+  const P = page(), S = { ADDR: 'terra1' + 'd'.repeat(38) };
+  const env = new Function('document', 'S', 'localStorage',
+    `const $ = s => document.getElementById(s.replace('#', ''));
+     const addrOf = () => S.ADDR, now = () => Math.floor(Date.now() / 1000), human = (r, d) => String(Number(r) / Math.pow(10, d));
+     const NET = { name: 'testnet' };
+     ${gram.slice(gram.indexOf('let MINE_GRAM'), gram.indexOf('function onHome()'))}
+     ${gram.slice(gram.indexOf("const HOME_KEY = 'fw:gram:home:'"), gram.indexOf('async function homeMarket'))}
+     return { paintBook };`)(P.doc, S, mem());
+  P.el('xc-gram-deal').hidden = true;
+  P.el('xc-gram-price').textContent = '1 GRAM = 1 LUNC';
+  env.paintBook();
+  ok('nothing read and nothing kept for this wallet: dashes and no pill', P.el('xc-gram-live').hidden && P.el('xc-gram-price').textContent === '—' && P.el('xc-gram-mine').hidden);
 }
 const gov = fs.readFileSync(path.resolve('assets/js/gov.js'), 'utf8');
 const notifySrc = fs.readFileSync(path.resolve('assets/js/notify.js'), 'utf8');
@@ -253,6 +321,9 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const drawTakes = () => {}; const openDeal = () => {}; const drawKnown = () => {}; const load = () => {};
        const api = () => new Promise(r => asks.push(r));
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
+       const NET = { name: 'testnet' };
+       ${gram.slice(gram.indexOf('let MINE_GRAM'), gram.indexOf('function onHome()'))}
+       ${gram.slice(gram.indexOf("const HOME_KEY = 'fw:gram:home:'"), gram.indexOf('async function homeMarket'))}
        ${lift(gram, 'function homeDeal(')}
        ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
        ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
@@ -321,6 +392,9 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const drawTakes = () => {}; const openDeal = () => {}; const drawKnown = () => {}; const load = () => {};
        const api = () => new Promise(r => asks.push(r));
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
+       const NET = { name: 'testnet' };
+       ${gram.slice(gram.indexOf('let MINE_GRAM'), gram.indexOf('function onHome()'))}
+       ${gram.slice(gram.indexOf("const HOME_KEY = 'fw:gram:home:'"), gram.indexOf('async function homeMarket'))}
        ${lift(gram, 'function homeDeal(')}
        ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
        ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
@@ -403,6 +477,8 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
          const CSS = { escape: x => x };
          const api = p => p === '/offers' ? Promise.resolve({ policy: {}, offers: [] }) : new Promise(r => asks.push(r));
          let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
+         ${gram.slice(gram.indexOf('let MINE_GRAM'), gram.indexOf('function onHome()'))}
+         ${gram.slice(gram.indexOf("const HOME_KEY = 'fw:gram:home:'"), gram.indexOf('async function homeMarket'))}
          ${lift(gram, 'function homeDeal(')}
          ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
          ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
@@ -552,6 +628,9 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
        const drawTakes = () => {}; const openDeal = () => {}; const drawKnown = () => {}; const load = () => {};
        const api = () => new Promise(r => asks.push(r));
        let HOME_AT = 0, HOME_TAB = '', WAITING_N = 0;
+       const NET = { name: 'testnet' };
+       ${gram.slice(gram.indexOf('let MINE_GRAM'), gram.indexOf('function onHome()'))}
+       ${gram.slice(gram.indexOf("const HOME_KEY = 'fw:gram:home:'"), gram.indexOf('async function homeMarket'))}
        ${lift(gram, 'function homeDeal(')}
        ${gram.slice(gram.indexOf("let CARD_FOR = '';"), gram.indexOf('\n});', gram.indexOf("let CARD_FOR = '';")) + 4)}
        ${gram.slice(gram.indexOf('const SEEN = new Set();'), gram.indexOf('function badge(n)'))}
