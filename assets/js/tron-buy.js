@@ -216,17 +216,16 @@ function quote(){
   // nothing to buy (an empty or zero amount): no total, no share (#102 review)
   const some = q.lunc > 0n && q.usdt > 0n;
   SHOWN = c && live ? { offer: live.offer, fee: nf, trxSun: c.trxSun } : null;
-  const usd = v => '$' + usdtTxt(v);
   $('#tr-bb-sum').innerHTML =
     '<div><span>You pay</span><b>' + usdtTxt(q.usdt + q.fee) + ' USDT' + (nf !== null ? ' + ' + trxTxt(nf) + ' TRX' : '') + '</b></div>' +
     '<div><span>Price</span><b>' + usdtTxt(q.usdt) + ' USDT to the seller</b></div>' +
     '<div><span>Delfos fee</span><b>' + usdtTxt(q.fee) + ' USDT (' + (TRON.fee_bps / 100) + '%, at least ' + usdtTxt(TRON.min_fee) + ')</b></div>' +
     '<div><span>Fee goes to</span><b title="' + esc(TRON.fee_to) + '">Delfos Hub treasury ' + esc(short(TRON.fee_to)) + '</b></div>' +
     '<div><span>Network fee</span><b>' + (nf !== null ? trxTxt(nf) + ' TRX to the relayer for the claim' : 'reading…') + '</b></div>' +
-    '<div><span>Your approve and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy' + (c.ownSun >= (TX.LOCK_ENERGY + TX.APPROVE_ENERGY) * BigInt(live.energy_price || 0) ? ' (approve and lock)' : ' (lock only: enough is approved already)') : 'reading…') + '</b></div>' +
+    '<div><span>Your approve and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy' + (c.approve ? ' (approve and lock)' : ' (lock only: enough is approved already)') : 'reading…') + '</b></div>' +
     '<div><span>All fees</span><b>' + (!c ? 'reading…' : !some ? '—' : c.feesUsd === null || c.pct === null
       ? usdtTxt(q.fee) + ' USDT + about ' + trxTxt(c.trxSun) + ' TRX'
-      : 'about ' + usd(c.feesUsd) + ', ' + c.pct.toFixed(1) + '% of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(live.trx_usd).toFixed(3) + ')') + '</b></div>' +
+      : 'about ' + TX.usdTxt(c.feesUsd) + ', ' + TX.pctTxt(c.pct) + ' of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(live.trx_usd).toFixed(3) + ')') + '</b></div>' +
     '<div><span>Keep in the Tron wallet</span><b>' + (c ? 'at least ' + trxTxt(c.trxSun) + ' TRX for the network fee, approving and locking' : 'reading…') + '</b></div>' +
     '<div><span>You receive</span><b>' + (q.lunc > 0n ? human(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();

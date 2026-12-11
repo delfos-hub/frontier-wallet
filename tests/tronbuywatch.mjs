@@ -51,12 +51,12 @@ function load(env){
   const deps = {
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
-      tron: { api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' } },
+      tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
     sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => '0'), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
     currentLang: () => 'en', formatRaw: r => String(r),
-    api: env.api, consent: async () => null, say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: r => String(r), left: s => s + 's', esc: x => String(x),
+    api: env.api, consent: async () => null, say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
     PAUSED_MSG: '', LABS: false, clockProblem: async () => '', feeFor: async () => null, feeLine: () => [],
     pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
@@ -871,6 +871,32 @@ group('#102 review 6: the amount signed is the one shown, and one prompt across 
     hold.release(); await pa; await flush();
     ok('and one wallet prompt', signs === 1);
   }
+}
+
+group('#102, Pablo: the cost line as the buyer reads it, with the real amount formatter');
+{
+  // gram.js's human(), taken from the shipped file, not a stub
+  const gsrc = fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8');
+  const at = gsrc.indexOf('function human(raw, dec){');
+  const human = new Function(gsrc.slice(at, gsrc.indexOf('\n}\n', at) + 3) + '\nreturn human;')();
+  const POLICY = { answer_window_sec: 900, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = { id: 'o1', price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000', remaining_lunc: '50000000', expires: t0() + 86400 };
+  // Nans' example: 100 USDT, the 1 USDT minimum fee, a 10.36 TRX quote, 100 sun energy, TRX at $0.271
+  const view = async allowance => {
+    const E = load({ human, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, pin: () => POLICY, lockState: async () => 'none',
+      allowance: async () => allowance, toRaw: () => '2631578947',
+      api: async p => p.startsWith('/tron/quote') ? { network_fee: '10360000', energy_price: 100, trx_usd: 0.271 } : offer });
+    E.el('tr-bb-lunc').value = '2631.578947';
+    E.M.setBuying(offer);
+    await E.M.loadQuote('o1');
+    return E.el('tr-bb-sum').innerHTML;
+  };
+  const h = await view(0n);
+  ok('All fees: about $7.06, 7.06% of the deal (1 USDT + 22.36 TRX at $0.271)', h.includes('about $7.06, 7.06% of the deal (1 USDT + 22.36 TRX at $0.271)'), (h.match(/All fees<\/span><b>([^<]*)/) || [])[1]);
+  ok('no six-decimal dollars, no truncated share', !/\$7\.05956|7\.0%|7\.05%/.test(h));
+  ok('keep at least 22.36 TRX; approve and lock', h.includes('at least 22.36 TRX') && h.includes('about 12 TRX of energy (approve and lock)'));
+  const l = await view(10n ** 12n);
+  ok('enough approved: 20.06 TRX, $6.44, 6.44%, lock only', l.includes('about $6.44, 6.44% of the deal (1 USDT + 20.06 TRX at $0.271)') && l.includes('(lock only: enough is approved already)'), (l.match(/All fees<\/span><b>([^<]*)/) || [])[1]);
 }
 
 group('refundOutcome');

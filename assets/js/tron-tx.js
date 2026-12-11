@@ -262,9 +262,17 @@ export function buyCost({ usdt, fee, networkFee, energyPrice, trxUsd, approve = 
   const own = (LOCK_ENERGY + (approve ? APPROVE_ENERGY : 0n)) * BigInt(energyPrice || 0) + BANDWIDTH_SUN;
   const trx = BigInt(networkFee) + own;
   const px = Number(trxUsd);
-  if (!(px > 0)) return { ownSun: own, trxSun: trx, trxUsd: null, feesUsd: null, pct: null };
+  if (!(px > 0)) return { ownSun: own, trxSun: trx, approve: !!approve, trxUsd: null, feesUsd: null, pct: null };
   const trxUsdMicro = BigInt(Math.round(Number(trx) * px));
   const feesUsd = BigInt(fee) + trxUsdMicro;
-  return { ownSun: own, trxSun: trx, trxUsd: trxUsdMicro, feesUsd: feesUsd,
-    pct: BigInt(usdt) > 0n ? Number(feesUsd * 10000n / BigInt(usdt)) / 100 : null };
+  // the share, rounded once to a hundredth of a percent (half up), as shown
+  return { ownSun: own, trxSun: trx, approve: !!approve, trxUsd: trxUsdMicro, feesUsd: feesUsd,
+    pct: BigInt(usdt) > 0n ? Number((feesUsd * 20000n / BigInt(usdt) + 1n) / 2n) / 100 : null };
 }
+// micro-USD as shown to the buyer: rounded once to cents, half up ("$7.06") (#102, Pablo)
+export function usdTxt(micro){
+  const c = (BigInt(micro) + 5000n) / 10000n;
+  return '$' + (c / 100n).toLocaleString('en-US') + '.' + String(c % 100n).padStart(2, '0');
+}
+// the share as shown: two decimals of the already rounded pct ("7.06%")
+export const pctTxt = pct => pct.toFixed(2) + '%';
