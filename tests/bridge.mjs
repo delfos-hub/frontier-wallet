@@ -25,8 +25,8 @@ function lift(start){
   for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && !--d) break; }
   return src.slice(i, j + 1) + (start.startsWith('const') ? ';' : '');
 }
-const code = [lift('const CHAINS = {'), src.match(/const B58 = '[^']+';/)[0], lift('function b58hex('), lift('function to32(')].join('\n');
-const { to32, b58hex } = new Function(code + '\nreturn { to32, b58hex };')();
+const code = [lift('const CHAINS = {'), lift('const ROUTES = {'), src.match(/const B58 = '[^']+';/)[0], lift('function b58hex('), lift('function to32('), lift('function isRouteContract(')].join('\n');
+const { to32, b58hex, isRouteContract } = new Function(code + '\nreturn { to32, b58hex, isRouteContract };')();
 
 ok('an EVM address is padded to 32 bytes',
   to32('ethereum', '0x31Cef7476Fca9cb9393fEb841d86B5BC363ce0ed') === '00000000000000000000000031cef7476fca9cb9393feb841d86b5bc363ce0ed');
@@ -42,6 +42,13 @@ const sol = to32('solana', 'Dd3ajD8WbEyx7z3HqPnDyvUgFqEBzvF1VePjYd1NGnbr');
 ok('a Solana address decodes to the same bytes as the base58 library', sol === 'bb8812381e07b070e8d37945ae659b8ad17ff2c5c36f019f351f332d45a3b261', String(sol));
 ok('base58 keeps leading zero bytes', b58hex('1112').startsWith('000000'));
 ok('a Solana address with a 0 in it is refused', to32('solana', 'Dd3ajD8WbEyx7z3HqPnDyvUgFqEBzvF1VePjYd1NGnb0') === null);
+
+// Dec 11 2026: the LUNC token address on Ethereum was pasted as the recipient
+ok('the LUNC token on Ethereum is refused as a recipient', isRouteContract('ethereum', '0xA4bc47a4C5461eB0E59A585a21A1222EF7544Ac6'));
+ok('in any letter case', isRouteContract('ethereum', '0xa4bc47a4c5461eb0e59a585a21a1222ef7544ac6'));
+ok('the USTC token on BSC is refused', isRouteContract('bsc', '0xfC067fd98FD123fC2cAd72d040AF60a523274339'));
+ok('the LUNC program on Solana is refused', isRouteContract('solana', 'Dd3ajD8WbEyx7z3HqPnDyvUgFqEBzvF1VePjYd1NGnbr'));
+ok('a wallet address is not a route contract', !isRouteContract('ethereum', '0x31Cef7476Fca9cb9393fEb841d86B5BC363ce0ed'));
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

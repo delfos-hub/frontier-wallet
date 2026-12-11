@@ -56,6 +56,17 @@ function to32(chainKey, text){
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(t)) return null;
   const h = b58hex(t); return h && h.length === 64 ? h : null;
 }
+/* The route's own contracts are never a recipient: a token sent to its own
+   router (the LUNC or USTC token on that network) is lost. Pasting the token
+   address from an explorer instead of the wallet's own is an easy mistake. */
+function isRouteContract(chainKey, text){
+  const h = to32(chainKey, text);
+  if (!h) return false;
+  return Object.values(ROUTES).some(r => {
+    const a = r.to[chainKey];
+    return h === (CHAINS[chainKey].kind === 'evm' ? a.slice(2).toLowerCase().padStart(64, '0') : b58hex(a));
+  });
+}
 const b64 = s => btoa(unescape(encodeURIComponent(s)));
 async function smartQ(contract, msg){
   const r = await fetch(LCD + '/cosmwasm/wasm/v1/contract/' + contract + '/smart/' + b64(JSON.stringify(msg)));
@@ -206,6 +217,7 @@ function drawBal(){ $('#br-bal').textContent = F.bal == null ? '—' : fromMicro
 function drawRcpt(){
   const box = $('#br-rcpt-ok'); const C = CHAINS[F.chain];
   if (!F.rcpt.trim()) { box.innerHTML = ''; return; }
+  if (isRouteContract(F.chain, F.rcpt)) { box.innerHTML = pill('Token contract, not a wallet', 'warn'); return; }
   box.innerHTML = to32(F.chain, F.rcpt)
     ? pill('<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 5.2l2.2 2.2 4.8-5" stroke="#67e8f9" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>' + (C.kind === 'evm' ? 'EVM address' : 'Solana address'), 'soft')
     : pill('Not a ' + C.short + ' address', 'warn');
@@ -272,6 +284,7 @@ function blocker(){
   if (!S.MNEMONIC) return 'Unlock the wallet to send (a watched address cannot)';
   if (!m || m <= 0n) return 'Enter an amount';
   if (!to32(F.chain, F.rcpt)) return 'Enter the recipient on ' + CHAINS[F.chain].short;
+  if (isRouteContract(F.chain, F.rcpt)) return 'That is the token contract: coins sent there are lost. Use your wallet address';
   if (F.fee == null) return F.feeErr ? 'The fee quote is unavailable' : 'Getting the fee…';
   if (F.bal != null && F.tok === 'LUNC' && m + F.fee + GAS_ROOM > F.bal) return 'Not enough LUNC for the amount, fee and gas';
   if (F.bal != null && F.tok !== 'LUNC' && m > F.bal) return 'Not enough ' + F.tok;
@@ -452,4 +465,4 @@ function leave(){ sec.classList.remove('br-play', 'br-quick'); adsOut(); }
 // last: everything above is declared by now
 if (sec) init();
 
-export { quote, to32 };
+export { isRouteContract, quote, to32 };
