@@ -3817,8 +3817,10 @@ html.dk .br-net{width:66px;flex:none}
 /* the opening: the first visit plays the link between networks, later ones only lift the cards */
 .br-hero{position:absolute;inset:0;z-index:5;pointer-events:none;display:none}
 #st-bridge.br-play .br-hero{display:block}
-#st-bridge.br-play::before{content:'';position:absolute;inset:-40px;z-index:4;pointer-events:none;
-  background:radial-gradient(700px 420px at 50% 40%,#121a3f,#05070f 75%);animation:br-scrim 1.6s ease-out both}
+/* no dark box over the screen: the cards are not drawn yet, so the wallet's own
+   room shows behind the icon; only a soft light around it, fading to nothing */
+#st-bridge.br-play::before{content:'';position:absolute;inset:0;z-index:4;pointer-events:none;
+  background:radial-gradient(520px 360px at 50% 38%,rgba(124,92,255,.16),rgba(34,211,238,.05) 45%,transparent 72%);animation:br-scrim 1.6s ease-out both}
 .br-hero-ico{position:absolute;left:50%;top:38%;width:160px;height:160px;margin:-80px 0 0 -80px;animation:br-fly 1.6s cubic-bezier(.65,0,.35,1) both}
 .br-hero-glow{position:absolute;left:50%;top:38%;width:320px;height:320px;margin:-160px 0 0 -160px;border-radius:50%;
   background:radial-gradient(circle,rgba(124,92,255,.45),rgba(34,211,238,.15) 45%,transparent 70%);animation:br-glow 1.6s ease-out both}
