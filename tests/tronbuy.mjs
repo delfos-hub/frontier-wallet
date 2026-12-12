@@ -144,4 +144,24 @@ group('the signing window (a phone over WalletConnect)');
   ok('the window is ten minutes', T.SIGN_WINDOW_MS === 600000);
 }
 
+group('#86: what a buy costs before signing');
+{
+  // Nans' numbers: 100 USDT, 1 USDT fee, quote 10.36 TRX (both receivers hold USDT), 100 sun energy, TRX at 0.271
+  const c = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 100, trxUsd: 0.271 });
+  ok('own approve + lock: 110,000 energy at 100 sun + 1 TRX bandwidth = 12 TRX', c.ownSun === 12000000n, String(c.ownSun));
+  ok('all TRX: 22.36', c.trxSun === 22360000n, String(c.trxSun));
+  ok('in USD: 22.36 x 0.271 = 6.06 + the 1 USDT fee = 7.06', c.feesUsd === 7059560n, String(c.feesUsd));
+  ok('as a share of the deal: 7.0596% rounded once to 7.06', c.pct === 7.06, String(c.pct));
+  ok('shown as $7.06 and 7.06% (cents and the share rounded once, at display)', T.usdTxt(c.feesUsd) === '$7.06' && T.pctTxt(c.pct) === '7.06%', T.usdTxt(c.feesUsd) + ' ' + T.pctTxt(c.pct));
+  ok('cents round half up, thousands grouped', T.usdTxt(5000n) === '$0.01' && T.usdTxt(4999n) === '$0.00' && T.usdTxt(1234565000n) === '$1,234.57' && T.usdTxt(0n) === '$0.00');
+  const share = fee => T.buyCost({ usdt: 100000000n, fee, networkFee: 0n, energyPrice: 0, trxUsd: 1 }).pct;   // 1 TRX of bandwidth at $1, plus the fee
+  ok('the share rounds half up once: 1.1249% -> 1.12, 1.125% -> 1.13', share(124900n) === 1.12 && share(125000n) === 1.13, share(124900n) + ' ' + share(125000n));
+  ok('the approve is a flag, not read back from the energy price', c.approve === true);
+  const a = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 100, trxUsd: 0.271, approve: false });
+  ok('already approved: the approve energy is left out', a.ownSun === 9700000n && a.approve === false);
+  const cheap = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 1, trxUsd: 0.271 });
+  ok('at a very low energy price the label still follows the approve', cheap.approve === true);
+  const n = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 100, trxUsd: null });
+  ok('no TRX price: TRX only, no USD or share', n.feesUsd === null && n.pct === null && n.trxSun === 22360000n);
+}
 report();

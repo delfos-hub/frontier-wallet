@@ -34,7 +34,7 @@ function load(env){
   const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
   const els = new Map();
   const el = id => {
-    if (!els.has(id)) els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {}, addEventListener(){} });
+    if (!els.has(id)) els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {}, addEventListener(){}, classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, scrollIntoView(){} });
     return els.get(id);
   };
   const calls = [], notes = [];
@@ -44,28 +44,28 @@ function load(env){
     broadcast: env.broadcast || (async (net, s) => { calls.push(['broadcast']); return s.txID; }),
     waitReceipt: env.waitReceipt || (async () => ({ ok: true, result: 'SUCCESS' })),
     receipt: env.receipt || (async () => null),
-    usdtBalance: async () => 10n ** 12n, trxBalance: async () => 10n ** 12n, usdtAllowance: async () => 0n,
+    usdtBalance: async () => 10n ** 12n, trxBalance: env.trxBalance || (async () => 10n ** 12n), usdtAllowance: env.allowance || (async () => 0n),
   });
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
-    sign: async tx => Object.assign({}, tx, { signature: ['s'] }) };
+    sign: async tx => { if (env.sign) await env.sign(tx); return Object.assign({}, tx, { signature: ['s'] }); } };
   const deps = {
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
-      tron: { api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' } },
+      tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
     sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => '0'), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
     currentLang: () => 'en', formatRaw: r => String(r),
-    api: env.api, consent: async () => null, say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: r => String(r), left: s => s + 's', esc: x => String(x),
+    api: env.api, consent: async () => null, say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
     PAUSED_MSG: '', LABS: false, clockProblem: async () => '', feeFor: async () => null, feeLine: () => [],
-    pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, usdtFor: () => 0n, tronFeeFor: () => 0n, tronHexOf: async () => null,
+    pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
     localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: () => 0,
     navigator: {}, crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, setBuying: o => { BUYING = o; } };';
+    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
@@ -413,8 +413,8 @@ for (const [name, found] of [['an open reservation', true], ['no open reservatio
     ok('the answer is kept with A: back to A, its countdown', /Pay again in (0:[45]\d|1:00)/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-pay').disabled === true, E.el('tr-bb-msg').textContent);
   }
 }
-ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{ PAYING\.delete\(me\); paintPay\(\); drawBuys\(\); \}/.test(src)
-  && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = PAYING\.has\(a\) \|\| !!roomLeft\(a\); \}/.test(src));
+ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{\s*if \(signing\) unhold\(\);\s*PAYING\.delete\(me\); paintPay\(\); drawBuys\(\);\s*\}/.test(src)
+  && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = PAYING\.has\(a\) \|\| !!roomLeft\(a\) \|\| !!SIGNING; \}/.test(src));
 ok('every wallet change shows that wallet’s countdown, or none', /document\.addEventListener\('frontier:wallet', \(\) => \{ showRoom\(addrOf\(\)\);/.test(src));
 
 group('#86 item 4: no Tron payment without a registered buy, and the pause read first');
@@ -423,6 +423,7 @@ group('#86 item 4: no Tron payment without a registered buy, and the pause read 
     fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
   const offer = (over = {}) => Object.assign({ id: 'o1', price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
     remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const quoted = [];
   const run = async ({ mnemonic = 'm', fresh = offer(), intents = async () => ({}) } = {}) => {
     const asked = [];
     const E = load({ buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: mnemonic }, toRaw: () => '10000000', pin: () => POLICY,
@@ -432,11 +433,13 @@ group('#86 item 4: no Tron payment without a registered buy, and the pause read 
         if (p === '/tron/policy') return {};
         if (p.startsWith('/tron/offers/')) return fresh;
         if (p.startsWith('/tron/holds/')) return {};
-        if (p === '/tron/quote') return { network_fee: '13960000' };
+        if (p.startsWith('/tron/quote')) { quoted.push(p); return { network_fee: '13960000' }; }
         if (p === '/tron/intents') return intents(body);
         return {};
       } });
     E.M.setBuying(offer());
+    E.M.setQuote({ network_fee: '13960000', energy_price: 100, offer: 'o1' });          // the quote on screen
+    E.el('tr-bb-lunc').value = '10'; E.M.quote();
     await E.M.pay(); await flush();
     return { E, asked, signed: E.calls.filter(c => c[0] === 'build'), msg: E.el('tr-bb-msg').textContent };
   };
@@ -461,6 +464,439 @@ group('#86 item 4: no Tron payment without a registered buy, and the pause read 
   r = await run();
   ok('registered: the approve is the next thing signed', r.asked.includes('/tron/intents') && r.signed.length >= 1 && /approve/.test(r.signed[0][1]), JSON.stringify(r.signed));
   ok('and the buy keeps when it was registered', (Object.values(r.E.M.buysOf(A))[0] || {}).intent === true);
+  ok('the quote asked is the one for this offer (its seller’s and the treasury’s USDT)', quoted.length && quoted.every(p => p === '/tron/quote?offer=o1'), quoted.join(','));
+}
+
+group('#102 review: the cost the buyer sees is the one they sign');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const Q = fee => ({ network_fee: String(fee), energy_price: 100, trx_usd: 0.271 });
+  const mk = (env = {}) => load(Object.assign({ usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' }, pin: () => POLICY, lockState: async () => 'none',
+    toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return '10000000'; } }, env));
+
+  // 1. A's cheaper quote arriving after B was opened does not land on B
+  {
+    const answers = {};
+    const E = mk({ api: p => new Promise(r => { answers[p] = r; }) });
+    E.M.setBuying(offer('A')); const a = E.M.loadQuote('A');
+    E.M.setBuying(offer('B')); const b = E.M.loadQuote('B');
+    answers['/tron/quote?offer=B'](Q(13960000)); await b;
+    answers['/tron/quote?offer=A'](Q(10360000)); await a;
+    ok('B shows B’s quote, A’s late answer is dropped', E.M.getQuote().offer === 'B' && E.M.getQuote().network_fee === '13960000');
+  }
+  // 2. a higher quote at Pay is shown and Pay pressed again; nothing signed meanwhile
+  {
+    let fee = 13960000;
+    const E = mk({ api: async (p, body) => {
+      if (p === '/tron/policy') return {};
+      if (p.startsWith('/tron/offers/')) return offer('o1');
+      if (p.startsWith('/tron/holds/')) return {};
+      if (p.startsWith('/tron/quote')) return Q(fee);
+      if (p === '/tron/intents') return {};
+      return {};
+    } });
+    E.M.setBuying(offer('o1'));
+    E.el('tr-bb-lunc').value = '10';
+    E.M.setQuote(Object.assign(Q(10360000), { offer: 'o1' }));
+    E.M.quote();
+    await E.M.pay(); await flush();
+    const signed = E.calls.filter(c => c[0] === 'build');
+    ok('the fee went up since it was shown: stopped, the new one on screen, nothing signed', !signed.length
+      && /network fee is now 13960000 TRX \(it was 10360000\)/.test(E.el('tr-bb-msg').textContent) && E.M.getQuote().network_fee === '13960000', E.el('tr-bb-msg').textContent);
+    await E.M.pay(); await flush();
+    ok('pressed again on the cost now shown: it goes on to the approve', E.calls.filter(c => c[0] === 'build').length >= 1);
+  }
+  // 3. the same TRX threshold on screen and at Pay, with the allowance counted
+  for (const [label, allowance, needSun] of [['no allowance', 0n, 10360000n + 11000000n + 1000000n], ['enough approved', 10n ** 12n, 10360000n + 8700000n + 1000000n]]) {
+    let trx = needSun - 1n;
+    const E = mk({ allowance: async () => allowance, trxBalance: async () => trx, api: async p => {
+      if (p === '/tron/policy') return {};
+      if (p.startsWith('/tron/offers/')) return offer('o1');
+      if (p.startsWith('/tron/holds/')) return {};
+      if (p.startsWith('/tron/quote')) return Q(10360000);
+      return {};
+    } });
+    E.M.setBuying(offer('o1'));
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.loadQuote('o1');
+    const want = String(needSun);                                     // in sun: the harness prints raw amounts
+    ok(label + ': the screen asks to keep at least ' + want + ' sun', E.el('tr-bb-sum').innerHTML.includes('at least ' + want + ' TRX'), E.el('tr-bb-sum').innerHTML.match(/at least [^<]*/));
+    await E.M.pay(); await flush();
+    ok(label + ': Pay refuses one sun below the same number', /keep at least/.test(E.el('tr-bb-msg').textContent) && !E.calls.some(c => c[0] === 'build'), E.el('tr-bb-msg').textContent);
+    trx = needSun;
+    await E.M.pay(); await flush();
+    ok(label + ': and goes on at exactly it', !/keep at least/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+  }
+  // 4. clearing the amount with a USD price loaded
+  {
+    const E = mk({ api: async () => ({}) });
+    E.M.setBuying(offer('o1'));
+    E.M.setQuote(Object.assign(Q(10360000), { offer: 'o1' }));
+    E.el('tr-bb-lunc').value = '10';
+    E.M.quote();
+    ok('an amount: the share is shown', /% of the deal/.test(E.el('tr-bb-sum').innerHTML));
+    E.el('tr-bb-lunc').value = '';
+    let threw = null;
+    try { E.M.quote(); } catch (e) { threw = e; }
+    ok('the amount cleared: no error, no total, Pay off', !threw && !/% of the deal/.test(E.el('tr-bb-sum').innerHTML) && E.el('tr-bb-pay').disabled === true, threw && threw.message);
+  }
+}
+
+group('#102 review 2: the last offer picked, and the whole TRX need confirmed');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const Q = fee => ({ network_fee: String(fee), energy_price: 100, trx_usd: 0.271 });
+  const mk = (env = {}) => load(Object.assign({ usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+    pin: () => POLICY, lockState: async () => 'none', toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return '10000000'; } }, env));
+
+  // 1. pick A, then B; B's details answer first, A's later
+  {
+    const wait = {}, asked = [];
+    const E = mk({ api: p => { asked.push(p); return new Promise(r => { wait[p] = r; }); } });
+    const a = E.M.openBuy('A'), b = E.M.openBuy('B');
+    wait['/tron/offers/B'](offer('B')); await flush();
+    wait['/tron/offers/A'](offer('A')); await a; await b; await flush();
+    ok('A’s late details do not take the form back: it shows B', E.M.getBuying() && E.M.getBuying().id === 'B');
+    ok('and only B’s quote is asked', asked.includes('/tron/quote?offer=B') && !asked.includes('/tron/quote?offer=A'), asked.join(' '));
+  }
+  // 2. the screen was drawn with enough approved; the allowance is lowered before Pay
+  {
+    let allowance = 10n ** 12n, intents = 0;
+    const E = mk({ allowance: async () => allowance, api: async p => {
+      if (p === '/tron/policy') return {};
+      if (p.startsWith('/tron/offers/')) return offer('o1');
+      if (p.startsWith('/tron/holds/')) return {};
+      if (p.startsWith('/tron/quote')) return Q(10360000);
+      if (p === '/tron/intents') { intents++; return {}; }
+      return {};
+    } });
+    E.M.setBuying(offer('o1'));
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.loadQuote('o1');
+    ok('on screen: lock only, at least 20060000', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX'));
+    allowance = 0n;                                       // lowered in the wallet meanwhile
+    await E.M.pay(); await flush();
+    ok('first Pay: the higher need is shown, nothing registered or signed', intents === 0 && !E.calls.some(c => c[0] === 'build')
+      && /now needs at least 22360000 TRX \(it was 20060000\)/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-sum').innerHTML.includes('at least 22360000 TRX'), E.el('tr-bb-msg').textContent);
+    await E.M.pay(); await flush();
+    ok('second Pay, on the total now shown: registered, then the approve', intents === 1 && E.calls.some(c => c[0] === 'build' && /approve/.test(c[1])));
+  }
+}
+
+group('#102 review 3: Pay off while another offer loads, and stale allowance reads dropped');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const Q = fee => ({ network_fee: String(fee), energy_price: 100, trx_usd: 0.271 });
+  const mk = (env = {}) => load(Object.assign({ usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+    pin: () => POLICY, lockState: async () => 'none', toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return '10000000'; } }, env));
+
+  // 1. A on screen and ready; B picked, its details held; Pay pressed meanwhile
+  {
+    const held = {}, intents = [];
+    const E = mk({ allowance: async () => 10n ** 12n, api: (p, body) => {
+      if (p === '/tron/offers/B') return new Promise(r => { held.B = r; });
+      if (p.startsWith('/tron/offers/')) return Promise.resolve(offer(p.split('/').pop()));
+      if (p.startsWith('/tron/quote')) return Promise.resolve(Q(10360000));
+      if (p === '/tron/intents') { intents.push(body); return Promise.resolve({}); }
+      return Promise.resolve({});
+    } });
+    await E.M.openBuy('A'); await flush();
+    ok('A on screen, Pay on', E.M.getBuying().id === 'A' && E.el('tr-bb-pay').disabled === false);
+    const b = E.M.openBuy('B');
+    ok('B picked: Pay off at once, A no longer the target', E.el('tr-bb-pay').disabled === true && E.M.getBuying() === null);
+    await E.M.pay(); await flush();
+    ok('Pay pressed while B loads: nothing registered, for A or anyone', intents.length === 0 && !E.calls.some(c => c[0] === 'build'));
+    held.B(offer('B')); await b; await flush();
+    ok('B’s details and quote in: Pay on again, for B', E.M.getBuying().id === 'B' && E.el('tr-bb-pay').disabled === false);
+  }
+  // 2. A's allowance read is still out when B is shown with enough approved; A's read then fails
+  {
+    let intents = 0;
+    const reads = [];
+    let readAllowance = () => new Promise((ok_, no) => reads.push({ ok_, no }));
+    const E = mk({ allowance: (...a) => readAllowance(...a), api: async p => {
+      if (p === '/tron/policy') return {};
+      if (p.startsWith('/tron/offers/')) return offer(p.split('/').pop());
+      if (p.startsWith('/tron/holds/')) return {};
+      if (p.startsWith('/tron/quote')) return Q(10360000);
+      if (p === '/tron/intents') { intents++; return {}; }
+      return {};
+    } });
+    E.el('tr-bb-lunc').value = '10';
+    E.M.setBuying(offer('A'));
+    const a = E.M.loadQuote('A'); await flush();            // A's allowance read is out
+    E.M.setBuying(offer('B'));
+    const b = E.M.loadQuote('B'); await flush();
+    reads[1].ok_(10n ** 12n); await b; await flush();        // B: enough approved
+    ok('B shows lock only: at least 20060000', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX'));
+    reads[0].no(new Error('TronGrid 503')); await a; await flush();   // A's stale read fails
+    ok('A’s stale failed read changes nothing on B', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX'));
+    // the real allowance drops before Pay
+    readAllowance = async () => 0n;
+    await E.M.pay(); await flush();
+    ok('first Pay: 22360000 shown against the 20060000 the buyer saw, nothing registered or signed', intents === 0 && !E.calls.some(c => c[0] === 'build')
+      && /now needs at least 22360000 TRX \(it was 20060000\)/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+    await E.M.pay(); await flush();
+    ok('second Pay: registered, then the approve', intents === 1 && E.calls.some(c => c[0] === 'build' && /approve/.test(c[1])));
+  }
+}
+
+group('#102 review 4: the total seen at the click, and a pending check kept off the next offer');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const Q = fee => ({ network_fee: String(fee), energy_price: 100, trx_usd: 0.271 });
+  const mk = (env = {}) => load(Object.assign({ usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+    pin: () => POLICY, lockState: async () => 'none', toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return '10000000'; } }, env));
+
+  // 1. B shown at 20.06 (A's allowance still on screen), Pay pressed; B's own allowance read comes back short during the checks
+  {
+    let intents = 0, bRead = null;
+    let readAllowance = async () => 10n ** 12n;
+    const E = mk({ allowance: (...a) => readAllowance(...a), api: async p => {
+      if (p === '/tron/policy') return {};
+      if (p.startsWith('/tron/offers/')) return offer(p.split('/').pop());
+      if (p.startsWith('/tron/holds/')) { if (bRead) { const r = bRead; bRead = null; r(0n); await flush(); } return {}; }   // B's read lands mid-checks
+      if (p.startsWith('/tron/quote')) return Q(10360000);
+      if (p === '/tron/intents') { intents++; return {}; }
+      return {};
+    } });
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.openBuy('A'); await flush();                                     // A: enough approved
+    readAllowance = () => new Promise(r => { bRead = r; });                   // B's read will be held
+    const b = E.M.openBuy('B'); await flush();
+    E.M.quote();                                                               // the amount entered after B's quote
+    ok('B on screen at 20060000, Pay on', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX') && E.el('tr-bb-pay').disabled === false, E.el('tr-bb-sum').innerHTML.match(/at least [^<]*/));
+    readAllowance = async () => 0n;                                           // what Pay's own read sees
+    await E.M.pay(); await b; await flush();
+    ok('first click: nothing registered, nothing to sign, the higher total shown', intents === 0 && !E.calls.some(c => c[0] === 'build')
+      && /now needs at least 22360000 TRX \(it was 20060000\)/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+    await E.M.pay(); await flush();
+    ok('second click on the total now shown: registered, then the approve', intents === 1 && E.calls.some(c => c[0] === 'build' && /approve/.test(c[1])));
+  }
+  // 2. Pay for A, its check held; B opened and shown at 13.96; then A's check finishes
+  {
+    let intents = 0, releaseA = null;
+    const E = mk({ allowance: async () => 10n ** 12n, api: (p, body) => {
+      if (p === '/tron/policy') return Promise.resolve({});
+      if (p === '/tron/offers/A' && releaseA === undefined) return new Promise(r => { releaseA = () => r(offer('A')); });
+      if (p.startsWith('/tron/offers/')) return Promise.resolve(offer(p.split('/').pop()));
+      if (p.startsWith('/tron/holds/')) return Promise.resolve({});
+      if (p === '/tron/quote?offer=A') return Promise.resolve(Q(10360000));
+      if (p === '/tron/quote?offer=B') return Promise.resolve(Q(13960000));
+      if (p === '/tron/intents') { intents++; return Promise.resolve({}); }
+      return Promise.resolve({});
+    } });
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.openBuy('A'); await flush();
+    releaseA = undefined;                                                      // Pay's fresh read of A will be held
+    const pa = E.M.pay(); await flush();
+    await E.M.openBuy('B'); await flush();
+    ok('B shows its own 13960000', E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer'));
+    const msgB = E.el('tr-bb-msg').textContent;
+    releaseA(); await pa; await flush();
+    ok('A’s check finishing changes nothing on B: its fee stays', E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer') && E.M.getQuote().offer === 'B' && E.M.getQuote().network_fee === '13960000');
+    ok('no message of A’s on B, and nothing registered', E.el('tr-bb-msg').textContent === msgB && !/10360000/.test(E.el('tr-bb-msg').textContent) && intents === 0, E.el('tr-bb-msg').textContent);
+  }
+}
+
+group('#102 review 5: the offer being paid stays on screen through the wallet prompt');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const Q = fee => ({ network_fee: String(fee), energy_price: 100, trx_usd: 0.271 });
+  const mk = (env = {}) => load(Object.assign({ usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+    pin: () => POLICY, lockState: async () => 'none', allowance: async () => 10n ** 12n,
+    toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return '10000000'; } }, env));
+  // the registration comes after a hash (crypto.subtle answers off the event loop): wait for it, up to 3 s
+  const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 10)); await flush(); };
+  const api = (hold, intents) => (p, body) => {
+    if (p === '/tron/policy') return Promise.resolve({});
+    if (p.startsWith('/tron/offers/')) return Promise.resolve(offer(p.split('/').pop()));
+    if (p.startsWith('/tron/holds/')) return Promise.resolve({});
+    if (p === '/tron/quote?offer=A') return Promise.resolve(Q(13960000));
+    if (p === '/tron/quote?offer=B') return Promise.resolve(Q(10360000));
+    if (p === '/tron/intents') { intents.push(body); return new Promise(r => { hold.release = () => r({}); }); }
+    return Promise.resolve({});
+  };
+
+  // 1. Pay for A (13.96 TRX), its registration held; B opened and Pay pressed; then A's registration answers
+  {
+    const hold = {}, intents = [], seen = [];
+    let E;
+    E = mk({ api: api(hold, intents), sign: async () => {
+      // what the buyer sees while the wallet asks for the signature
+      seen.push({ offer: E.M.getBuying() && E.M.getBuying().id, sum: E.el('tr-bb-sum').innerHTML, msg: E.el('tr-bb-msg').textContent,
+        open: !E.el('tr-buybox').hidden, pay: E.el('tr-bb-pay').disabled, ro: E.el('tr-bb-lunc').readOnly });
+    } });
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.openBuy('A'); await flush();
+    ok('A on screen at 13960000, Pay on', E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer') && E.el('tr-bb-pay').disabled === false);
+    const pa = E.M.pay(); await until(() => hold.release);
+    ok('A’s registration is out, held', intents.length === 1 && typeof hold.release === 'function');
+    await E.M.openBuy('B'); await flush();
+    ok('B cannot be opened meanwhile: A stays on screen with its fee', E.M.getBuying().id === 'A' && E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer')
+      && !E.el('tr-bb-sum').innerHTML.includes('10360000') && !E.el('tr-buybox').hidden);
+    ok('the buyer is told why', /being paid: confirm or reject it in your Tron wallet/.test(E.el('tr-status').textContent), E.el('tr-status').textContent);
+    ok('Pay stays off and the amount cannot be changed', E.el('tr-bb-pay').disabled === true && E.el('tr-bb-lunc').readOnly === true);
+    E.M.quote();                                             // an amount typed, or a late quote, redraws nothing
+    ok('the form is not redrawn while A is paid', E.el('tr-bb-pay').disabled === true && E.el('tr-bb-sum').innerHTML.includes('13960000 TRX to the relayer'));
+    await E.M.pay(); await flush();
+    ok('Pay pressed again: nothing more registered', intents.length === 1);
+    hold.release(); await pa; await flush();
+    ok('one signature asked, for A', seen.length === 1 && seen[0].offer === 'A', JSON.stringify(seen));
+    ok('at the prompt: A’s form open with its 13960000 fee, B’s fee nowhere', seen[0].open && seen[0].sum.includes('13960000 TRX to the relayer') && !seen[0].sum.includes('10360000'));
+    ok('at the prompt: the message names the lock and its 13960000 TRX', /Sign in TronLink: lock .* USDT and 13960000 TRX/.test(seen[0].msg), seen[0].msg);
+    ok('at the prompt: Pay off, amount fixed', seen[0].pay === true && seen[0].ro === true);
+    ok('A done: its own form closed, the hold lifted', E.el('tr-buybox').hidden === true && E.M.getBuying() === null && E.el('tr-bb-lunc').readOnly === false && E.el('tr-status').textContent === '');
+    await E.M.openBuy('B'); await flush();
+    ok('then B opens, with its own 10360000', E.M.getBuying().id === 'B' && E.el('tr-bb-sum').innerHTML.includes('10360000 TRX to the relayer') && E.el('tr-bb-pay').disabled === false);
+  }
+  // 2. the lock rejected in the wallet: A's form stays with the reason, and B can be opened after
+  {
+    const hold = {}, intents = [];
+    const E = mk({ api: api(hold, intents), sign: async () => { throw new Error('User rejected the request'); } });
+    E.el('tr-bb-lunc').value = '10';
+    await E.M.openBuy('A'); await flush();
+    const pa = E.M.pay(); await until(() => hold.release);
+    hold.release(); await pa; await flush();
+    ok('rejected: A still on screen, told nothing was locked', E.M.getBuying().id === 'A' && !E.el('tr-buybox').hidden && /Cancelled in the Tron wallet/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+    ok('the hold is lifted', E.el('tr-bb-lunc').readOnly === false);
+    await E.M.openBuy('B'); await flush();
+    ok('B opens', E.M.getBuying().id === 'B' && E.el('tr-bb-sum').innerHTML.includes('10360000 TRX to the relayer'));
+  }
+}
+
+group('#102 review 6: the amount signed is the one shown, and one prompt across Terra accounts');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000000000',
+    remaining_lunc: '50000000000000', expires: t0() + 86400 }, over);
+  const Q = fee => ({ network_fee: String(fee), energy_price: 100, trx_usd: 0.271 });
+  const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 10)); await flush(); };
+  // the USDT follows the amount as tron-htlc.js works it out: 5 000 000 LUNC -> 190 USDT, 3 000 000 -> 114
+  const mk = (env = {}) => load(Object.assign({ usdtFor: (l, price) => (BigInt(l) * BigInt(price) + 10n ** 12n - 1n) / 10n ** 12n, tronFeeFor: () => 1000000n, buys: {},
+    S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' }, pin: () => POLICY, lockState: async () => 'none', allowance: async () => 10n ** 12n,
+    toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return String(BigInt(String(v).trim()) * 1000000n); } }, env));
+
+  // 1. Pay for 5 000 000 LUNC, the fresh offer read held; the amount changed to 3 000 000 meanwhile
+  {
+    const intents = [], seen = [];
+    let holdOffer = false, releaseOffer = null, E;
+    E = mk({ sign: async () => { seen.push({ sum: E.el('tr-bb-sum').innerHTML, msg: E.el('tr-bb-msg').textContent, lunc: E.el('tr-bb-lunc').value }); },
+      api: (p, body) => {
+        if (p === '/tron/policy') return Promise.resolve({});
+        if (p.startsWith('/tron/offers/')) return holdOffer ? new Promise(r => { releaseOffer = () => r(offer('A')); }) : Promise.resolve(offer('A'));
+        if (p.startsWith('/tron/holds/')) return Promise.resolve({});
+        if (p.startsWith('/tron/quote')) return Promise.resolve(Q(10360000));
+        if (p === '/tron/intents') { intents.push(body); return Promise.resolve({}); }
+        return Promise.resolve({});
+      } });
+    await E.M.openBuy('A'); await flush();
+    E.el('tr-bb-lunc').value = '5000000'; E.M.quote();
+    ok('5 000 000 LUNC on screen: 191000000 USDT to pay', E.el('tr-bb-sum').innerHTML.includes('191000000 USDT'));
+    holdOffer = true;
+    const pa = E.M.pay(); await until(() => releaseOffer);
+    E.el('tr-bb-lunc').value = '3000000'; E.M.quote();       // changed while Pay's checks run
+    holdOffer = false; releaseOffer(); await pa; await flush();
+    ok('the amount changed after the click: nothing registered, nothing signed', intents.length === 0 && seen.length === 0 && !E.calls.some(c => c[0] === 'build'));
+    ok('the buyer is told, and the form shows the new total', /amount changed after Pay was pressed/.test(E.el('tr-bb-msg').textContent)
+      && E.el('tr-bb-sum').innerHTML.includes('115000000 USDT') && !E.el('tr-bb-sum').innerHTML.includes('191000000'), E.el('tr-bb-msg').textContent);
+    await E.M.pay(); await until(() => seen.length);
+    ok('Pay again: one buy registered, for 3 000 000 LUNC', intents.length === 1 && intents[0].terms.amount === '114000000', JSON.stringify(intents[0]));
+    ok('at the prompt the form and the lock agree: 115000000 USDT', seen.length === 1 && seen[0].sum.includes('115000000 USDT') && /lock 115000000 USDT/.test(seen[0].msg) && !/191000000/.test(seen[0].sum + seen[0].msg), JSON.stringify(seen));
+  }
+  // 2. Pay from Terra account A, its registration held; account B opened on the same Tron wallet, Pay pressed
+  {
+    const B = 'terra1' + 'b'.repeat(38);
+    const S = { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' };
+    const intents = [], hold = {};
+    let signs = 0;
+    const E = mk({ S, sign: async () => { signs++; }, api: (p, body) => {
+      if (p === '/tron/policy') return Promise.resolve({});
+      if (p.startsWith('/tron/offers/')) return Promise.resolve(offer('A'));
+      if (p.startsWith('/tron/holds/')) return Promise.resolve({});
+      if (p.startsWith('/tron/quote')) return Promise.resolve(Q(10360000));
+      if (p === '/tron/intents') { intents.push(body); return new Promise(r => { hold.release = () => r({}); }); }
+      return Promise.resolve({});
+    } });
+    await E.M.openBuy('A'); await flush();
+    E.el('tr-bb-lunc').value = '5000000'; E.M.quote();
+    const pa = E.M.pay(); await until(() => hold.release);
+    S.ADDR = B; S.SAVED.addr = B; E.M.showRoom(B);         // what the Terra account change does
+    ok('account B open while A’s buy is being signed: Pay off', E.el('tr-bb-pay').disabled === true);
+    await E.M.pay(); await flush();
+    ok('Pay pressed from B: no second registration, told why', intents.length === 1 && /being paid/.test(E.el('tr-status').textContent), E.el('tr-status').textContent);
+    hold.release(); await pa; await flush();
+    ok('one wallet prompt, for A’s buy', signs === 1);
+    ok('A done: Pay back for B', E.el('tr-bb-pay').disabled === false);
+  }
+  // 3. both started before either registered: B's checks reach the registration after A's has begun
+  {
+    const B = 'terra1' + 'b'.repeat(38);
+    const S = { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' };
+    const intents = [], hold = {}, offers = [];
+    let signs = 0, holdOffers = false;
+    const E = mk({ S, sign: async () => { signs++; }, api: (p, body) => {
+      if (p === '/tron/policy') return Promise.resolve({});
+      if (p.startsWith('/tron/offers/')) return holdOffers ? new Promise(r => offers.push(() => r(offer('A')))) : Promise.resolve(offer('A'));
+      if (p.startsWith('/tron/holds/')) return Promise.resolve({});
+      if (p.startsWith('/tron/quote')) return Promise.resolve(Q(10360000));
+      if (p === '/tron/intents') { intents.push(body); return new Promise(r => { hold.release = () => r({}); }); }
+      return Promise.resolve({});
+    } });
+    await E.M.openBuy('A'); await flush();
+    E.el('tr-bb-lunc').value = '5000000'; E.M.quote();
+    holdOffers = true;
+    const pa = E.M.pay(); await until(() => offers.length === 1);
+    S.ADDR = B; S.SAVED.addr = B; E.M.showRoom(B);
+    const pb = E.M.pay(); await until(() => offers.length === 2);
+    offers[0](); await until(() => hold.release);             // A registers first
+    offers[1](); await pb; await flush();                      // B reaches the registration after
+    ok('B stops before registering: one intent', intents.length === 1 && /being paid/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+    hold.release(); await pa; await flush();
+    ok('and one wallet prompt', signs === 1);
+  }
+}
+
+group('#102, Pablo: the cost line as the buyer reads it, with the real amount formatter');
+{
+  // gram.js's human(), taken from the shipped file, not a stub
+  const gsrc = fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8');
+  const at = gsrc.indexOf('function human(raw, dec){');
+  const human = new Function(gsrc.slice(at, gsrc.indexOf('\n}\n', at) + 3) + '\nreturn human;')();
+  const POLICY = { answer_window_sec: 900, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = { id: 'o1', price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000', remaining_lunc: '50000000', expires: t0() + 86400 };
+  // Nans' example: 100 USDT, the 1 USDT minimum fee, a 10.36 TRX quote, 100 sun energy, TRX at $0.271
+  const view = async allowance => {
+    const E = load({ human, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, pin: () => POLICY, lockState: async () => 'none',
+      allowance: async () => allowance, toRaw: () => '2631578947',
+      api: async p => p.startsWith('/tron/quote') ? { network_fee: '10360000', energy_price: 100, trx_usd: 0.271 } : offer });
+    E.el('tr-bb-lunc').value = '2631.578947';
+    E.M.setBuying(offer);
+    await E.M.loadQuote('o1');
+    return E.el('tr-bb-sum').innerHTML;
+  };
+  const h = await view(0n);
+  ok('All fees: about $7.06, 7.06% of the deal (1 USDT + 22.36 TRX at $0.271)', h.includes('about $7.06, 7.06% of the deal (1 USDT + 22.36 TRX at $0.271)'), (h.match(/All fees<\/span><b>([^<]*)/) || [])[1]);
+  ok('no six-decimal dollars, no truncated share', !/\$7\.05956|7\.0%|7\.05%/.test(h));
+  ok('keep at least 22.36 TRX; approve and lock', h.includes('at least 22.36 TRX') && h.includes('about 12 TRX of energy (approve and lock)'));
+  const l = await view(10n ** 12n);
+  ok('enough approved: 20.06 TRX, $6.44, 6.44%, lock only', l.includes('about $6.44, 6.44% of the deal (1 USDT + 20.06 TRX at $0.271)') && l.includes('(lock only: enough is approved already)'), (l.match(/All fees<\/span><b>([^<]*)/) || [])[1]);
 }
 
 group('refundOutcome');

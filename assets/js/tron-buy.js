@@ -55,7 +55,6 @@ const luncPerUsdt = price => Math.round(1e12 / Number(price)).toLocaleString('en
 // TRX the paying address needs besides the network fee: the energy of the
 // approve (~23k) and the lock (~87k, up to ~112k for a new account) burnt at
 // about 100 sun each, with room
-const ENERGY_TRX = 15000000n;
 const APPROVE_LIMIT = 30000000, LOCK_LIMIT = 150000000, REFUND_LIMIT = 80000000;    // fee_limit, sun
 const CLAIM_MARGIN = NET.name === 'testnet' ? 300 : 3600;     // what the relayer needs left on the Terra lock
 
@@ -121,9 +120,37 @@ async function connectWC(){
 
 /* ---------------- the buy box ---------------- */
 let BUYING = null;
+// the last offer the buyer picked wins: an answer for an earlier pick that
+// arrives later changes neither the form nor the quote (#102 review 2)
+let OPEN_SEQ = 0;
+// The buy being paid, from its registration until the wallet has answered and
+// the payment has ended: its offer, amount and fee stay on screen through the
+// wallet's prompts, and no other offer can be opened or this one closed
+// meanwhile (#102 review 5)
+let SIGNING = null;
+const SIGNING_MSG = 'A buy is being paid: confirm or reject it in your Tron wallet first.';
+function holdForSigning(){
+  if (!SIGNING) return false;
+  say('#tr-status', SIGNING_MSG, true);
+  $('#tr-buybox').hidden = false;
+  $('#tr-buybox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return true;
+}
+function unhold(){
+  SIGNING = null;
+  $('#tr-bb-lunc').readOnly = false;
+  if ($('#tr-status').textContent === SIGNING_MSG) say('#tr-status', '');
+}
 async function openBuy(id){
+  if (holdForSigning()) return;
+  const seq = ++OPEN_SEQ;
+  // the offer on screen stops being a payment target at once: Pay comes back
+  // only with the new offer's details and quote (#102 review 3)
+  BUYING = null; QUOTE = null; SHOWN = null;
+  const pb = $('#tr-bb-pay'); if (pb) pb.disabled = true;
   let o;
-  try { o = await api('/tron/offers/' + encodeURIComponent(id)); } catch (e) { say('#tr-status', 'This offer could not be read just now.', true); return; }
+  try { o = await api('/tron/offers/' + encodeURIComponent(id)); } catch (e) { if (seq === OPEN_SEQ) say('#tr-status', 'This offer could not be read just now.', true); return; }
+  if (seq !== OPEN_SEQ) return;
   if (!o || !o.live) { say('#tr-status', 'This offer is no longer available.', true); return; }
   BUYING = o;
   $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
@@ -132,13 +159,39 @@ async function openBuy(id){
   $('#tr-buybox').hidden = false;
   QUOTE = null;
   quote();
-  loadQuote();
+  loadQuote(o.id);
   $('#tr-buybox').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 let QUOTE = null;
-async function loadQuote(){
-  try { QUOTE = await api('/tron/quote'); } catch (e) { QUOTE = null; }
+// the quote for this offer: the relayer's claim is cheaper when the seller and
+// the treasury already hold USDT (#86). Each quote is kept with its offer, and
+// an answer for an offer no longer open, or older than the last one asked, is
+// dropped (#102 review). With a wallet connected, its USDT allowance is read
+// too, so the approve is counted only when it will be needed.
+let QUOTE_SEQ = 0, ALLOW = null;
+// what the buyer was last shown: the offer, the relayer's fee and the TRX to
+// hold. Pay compares the fresh need with this, not with a recomputation (#102 review 3)
+let SHOWN = null;
+async function loadQuote(offerId){
+  const seq = ++QUOTE_SEQ;
+  let q = null;
+  try { q = await api('/tron/quote?offer=' + encodeURIComponent(offerId)); } catch (e) { q = null; }
+  if (seq !== QUOTE_SEQ || !BUYING || BUYING.id !== offerId) return;
+  QUOTE = q ? Object.assign({}, q, { offer: offerId }) : null;
+  const w = TW.current();
+  // the allowance read counts only if its request is still the current one,
+  // a failed read included (#102 review 3)
+  let allow;
+  if (w) { try { allow = { addr: w.address, v: await TX.usdtAllowance(TRON, w.address, TRON.htlc) }; } catch (e) { allow = null; } }
+  if (seq !== QUOTE_SEQ || !BUYING || BUYING.id !== offerId) return;
+  if (allow !== undefined) ALLOW = allow;
   quote();
+}
+// the TRX the paying address must hold, the same on screen and at Pay
+function costOf(q, qt, allowed){
+  const need = q.usdt + q.fee;
+  return TX.buyCost({ usdt: q.usdt, fee: q.fee, networkFee: BigInt(qt.network_fee), energyPrice: qt.energy_price, trxUsd: qt.trx_usd,
+    approve: !(allowed !== null && allowed !== undefined && allowed >= need) });
 }
 function buyTerms(){
   const o = BUYING;
@@ -153,16 +206,27 @@ function buyTerms(){
   return { o: o, lunc: lunc, usdt: usdt, fee: fee, err: err };
 }
 function quote(){
+  if (SIGNING) return;                       // the form shows what is being signed
   const q = buyTerms();
   if (!q) return;
-  const nf = QUOTE ? BigInt(QUOTE.network_fee) : null;
+  const live = QUOTE && BUYING && QUOTE.offer === BUYING.id ? QUOTE : null;
+  const nf = live ? BigInt(live.network_fee) : null;
+  const w0 = TW.current();
+  const c = nf !== null ? costOf(q, live, ALLOW && w0 && ALLOW.addr === w0.address ? ALLOW.v : null) : null;
+  // nothing to buy (an empty or zero amount): no total, no share (#102 review)
+  const some = q.lunc > 0n && q.usdt > 0n;
+  SHOWN = c && live ? { offer: live.offer, fee: nf, trxSun: c.trxSun } : null;
   $('#tr-bb-sum').innerHTML =
     '<div><span>You pay</span><b>' + usdtTxt(q.usdt + q.fee) + ' USDT' + (nf !== null ? ' + ' + trxTxt(nf) + ' TRX' : '') + '</b></div>' +
     '<div><span>Price</span><b>' + usdtTxt(q.usdt) + ' USDT to the seller</b></div>' +
     '<div><span>Delfos fee</span><b>' + usdtTxt(q.fee) + ' USDT (' + (TRON.fee_bps / 100) + '%, at least ' + usdtTxt(TRON.min_fee) + ')</b></div>' +
     '<div><span>Fee goes to</span><b title="' + esc(TRON.fee_to) + '">Delfos Hub treasury ' + esc(short(TRON.fee_to)) + '</b></div>' +
     '<div><span>Network fee</span><b>' + (nf !== null ? trxTxt(nf) + ' TRX to the relayer for the claim' : 'reading…') + '</b></div>' +
-    '<div><span>Keep in the Tron wallet</span><b>about ' + (nf !== null ? trxTxt(nf + ENERGY_TRX) : '25') + ' TRX for the fees of approving and locking</b></div>' +
+    '<div><span>Your approve and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy' + (c.approve ? ' (approve and lock)' : ' (lock only: enough is approved already)') : 'reading…') + '</b></div>' +
+    '<div><span>All fees</span><b>' + (!c ? 'reading…' : !some ? '—' : c.feesUsd === null || c.pct === null
+      ? usdtTxt(q.fee) + ' USDT + about ' + trxTxt(c.trxSun) + ' TRX'
+      : 'about ' + TX.usdTxt(c.feesUsd) + ', ' + TX.pctTxt(c.pct) + ' of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(live.trx_usd).toFixed(3) + ')') + '</b></div>' +
+    '<div><span>Keep in the Tron wallet</span><b>' + (c ? 'at least ' + trxTxt(c.trxSun) + ' TRX for the network fee, approving and locking' : 'reading…') + '</b></div>' +
     '<div><span>You receive</span><b>' + (q.lunc > 0n ? human(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
@@ -201,9 +265,11 @@ const ROOM = { at: new Map(), head: new Map(), timer: 0, shown: false };
 const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 const roomLeft = me => Math.max(0, (ROOM.at.get(me) || 0) - now());
 // Pay is off for the wallet open now while its own buy is going through or its
-// countdown runs, never because of another wallet's (#101 review 3)
+// countdown runs, never because of another wallet's countdown (#101 review 3);
+// and off for every wallet while a buy is being signed, whichever Terra
+// account started it: one Tron wallet, one prompt at a time (#102 review 6)
 const PAYING = new Set();
-function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = PAYING.has(a) || !!roomLeft(a); }
+function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
 function showRoom(me){
   clearInterval(ROOM.timer); ROOM.timer = 0;
   const btn = $('#tr-bb-pay');
@@ -259,53 +325,96 @@ function intentRefusal(e){
 }
 
 async function pay(){
+  if (holdForSigning()) return;              // another buy is being signed, from this account or another
   const q = buyTerms();
   if (!q || q.err) return;
+  // The offer and the total the buyer saw when they pressed Pay. Checks that
+  // run on after another offer is picked write nothing on its form; a need
+  // above what was seen at the click stops for a second click (#102 review 4).
+  const picked = BUYING;
+  const saw = SHOWN && picked && SHOWN.offer === picked.id ? Object.assign({}, SHOWN) : null;
+  const here = () => BUYING === picked;
+  const sayHere = (sel, m, bad) => { if (here()) say(sel, m, bad); };
   const me = addrOf();
   const w = TW.current();
   const btn = $('#tr-bb-pay');
-  if (!me) { say('#tr-bb-msg', 'Open a wallet first.', true); return; }
-  if (!w) { say('#tr-bb-msg', 'Connect a Tron wallet first.', true); return; }
-  if (!(await needTerms())) { say('#tr-bb-msg', 'Accept the Terms of Use to buy.', true); return; }
+  if (!me) { sayHere('#tr-bb-msg', 'Open a wallet first.', true); return; }
+  if (!w) { sayHere('#tr-bb-msg', 'Connect a Tron wallet first.', true); return; }
+  if (!(await needTerms())) { sayHere('#tr-bb-msg', 'Accept the Terms of Use to buy.', true); return; }
   if (roomLeft(me) || PAYING.has(me)) return;          // this wallet's countdown is running, or its buy is under way
   PAYING.add(me); paintPay();
-  let id = null;
+  let id = null, signing = false;
   try {
-    say('#tr-bb-msg', 'Checking the offer and the rules…');
+    sayHere('#tr-bb-msg', 'Checking the offer and the rules…');
     const p = await rules();
     const terra = await terraPolicy();
-    if (terra.paused) { say('#tr-bb-msg', PAUSED_MSG, true); return; }
+    if (terra.paused) { sayHere('#tr-bb-msg', PAUSED_MSG, true); return; }
     // the offer as it stands now, not as the book showed it
     let fresh;
     try { fresh = await api('/tron/offers/' + encodeURIComponent(q.o.id)); }
-    catch (e) { say('#tr-bb-msg', e.status === 404 ? 'This offer is no longer available.' : 'The offer could not be checked just now. Try again in a moment.', true); return; }
-    if (!fresh.live) { say('#tr-bb-msg', 'This offer was cancelled or is no longer shown to buyers.', true); return; }
+    catch (e) { sayHere('#tr-bb-msg', e.status === 404 ? 'This offer is no longer available.' : 'The offer could not be checked just now. Try again in a moment.', true); return; }
+    if (!fresh.live) { sayHere('#tr-bb-msg', 'This offer was cancelled or is no longer shown to buyers.', true); return; }
     // the operator's Tron pause (widgets#90) or the burn-tax pause: new buys stop
     // here; buys already registered go on to payment or refund (#86, item 4)
-    if (fresh.paused) { say('#tr-bb-msg', 'New USDT buys are paused: ' + String(fresh.paused) + '. Nothing was paid.', true); return; }
-    if (fresh.price !== q.o.price || fresh.maker_tron !== q.o.maker_tron) { say('#tr-bb-msg', 'The seller changed this offer. Open it again before paying.', true); return; }
+    if (fresh.paused) { sayHere('#tr-bb-msg', 'New USDT buys are paused: ' + String(fresh.paused) + '. Nothing was paid.', true); return; }
+    if (fresh.price !== q.o.price || fresh.maker_tron !== q.o.maker_tron) { sayHere('#tr-bb-msg', 'The seller changed this offer. Open it again before paying.', true); return; }
     if (BigInt(fresh.remaining_lunc) < q.lunc || BigInt(fresh.min_lunc) > q.lunc || Number(fresh.expires) < now() + p.answer_window_sec) {
-      say('#tr-bb-msg', 'This offer cannot take ' + human(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); return;
+      sayHere('#tr-bb-msg', 'This offer cannot take ' + human(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); return;
     }
     // the lock's timeout is worked out from this device's clock
     const clk = await clockProblem(true);
-    if (clk) { say('#tr-bb-msg', clk + '. Set the time to automatic and try again.', true); return; }
+    if (clk) { sayHere('#tr-bb-msg', clk + '. Set the time to automatic and try again.', true); return; }
     const hold = await api('/tron/holds/' + encodeURIComponent(me));
     if (Number(hold && hold.hold_until) > now()) {
-      say('#tr-bb-msg', 'This address left a seller’s LUNC unclaimed after an answer, so it can buy again from ' +
+      sayHere('#tr-bb-msg', 'This address left a seller’s LUNC unclaimed after an answer, so it can buy again from ' +
         new Date(Number(hold.hold_until) * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '.', true);
       return;
     }
     // every buy is registered with the offers service before anything is paid
     // (#86, item 4): the registration is signed with the Terra key, so the
     // wallet must be open with its PIN
-    if (!S.MNEMONIC) { say('#tr-bb-msg', 'Open the wallet with your PIN first: each buy is registered with the offers service before anything is paid.', true); return; }
-    const qt = await api('/tron/quote');
+    if (!S.MNEMONIC) { sayHere('#tr-bb-msg', 'Open the wallet with your PIN first: each buy is registered with the offers service before anything is paid.', true); return; }
+    const qt = await api('/tron/quote?offer=' + encodeURIComponent(fresh.id));
     const nf = BigInt(qt.network_fee);
     // the paying address must hold it all before anything is signed
     const [usdt, trx, allowed] = await Promise.all([TX.usdtBalance(TRON, w.address), TX.trxBalance(TRON, w.address), TX.usdtAllowance(TRON, w.address, TRON.htlc)]);
-    if (usdt < q.usdt + q.fee) { say('#tr-bb-msg', w.name + ' holds ' + usdtTxt(usdt) + ' USDT; this buy needs ' + usdtTxt(q.usdt + q.fee) + '.', true); return; }
-    if (trx < nf + ENERGY_TRX) { say('#tr-bb-msg', w.name + ' holds ' + trxTxt(trx) + ' TRX; keep about ' + trxTxt(nf + ENERGY_TRX) + ' TRX for the network fee and the energy of approving and locking.', true); return; }
+    // the buyer signs only a cost they have seen: a network fee above the one
+    // on screen (or one for another offer) is shown first, and Pay pressed again
+    // (#102 review). A lower one is simply taken.
+    // The whole TRX requirement is compared, not only the relayer's fee: an
+    // allowance lowered since the screen was drawn adds the approve (#102 review 2)
+    if (!here()) return;                     // another offer is on screen now: nothing registered, its form untouched
+    // another buy started meanwhile (from another Terra account on this page)
+    // is being signed: this one stops before registering (#102 review 6)
+    if (SIGNING) { sayHere('#tr-bb-msg', SIGNING_MSG + ' Nothing was paid for this one.', true); return; }
+    // the amount on screen is the amount signed: one changed since the click
+    // stops here, and Pay is pressed again on the new total (#102 review 6)
+    const nowTerms = buyTerms();
+    if (!nowTerms || nowTerms.lunc !== q.lunc) {
+      quote();
+      sayHere('#tr-bb-msg', 'The amount changed after Pay was pressed. Check the total above and press Pay again. Nothing was paid.', true);
+      return;
+    }
+    const seen = saw && saw.offer === fresh.id ? saw : null;
+    const shown = seen ? seen.fee : null;
+    const shownCost = seen ? { trxSun: seen.trxSun } : null;
+    const cost = costOf(q, qt, allowed);
+    QUOTE = Object.assign({}, qt, { offer: fresh.id });
+    ALLOW = { addr: w.address, v: allowed };
+    if (!shownCost || nf > shown || cost.trxSun > shownCost.trxSun) {
+      quote();
+      sayHere('#tr-bb-msg', (shown !== null && nf > shown ? 'The network fee is now ' + trxTxt(nf) + ' TRX (it was ' + trxTxt(shown) + '). '
+        : shownCost && cost.trxSun > shownCost.trxSun ? 'This buy now needs at least ' + trxTxt(cost.trxSun) + ' TRX (it was ' + trxTxt(shownCost.trxSun) + '): the USDT approved for the swap is no longer enough, so an approve comes first. '
+        : 'The network fee is ' + trxTxt(nf) + ' TRX. ') + 'Check the new total above and press Pay again. Nothing was paid.', true);
+      return;
+    }
+    if (usdt < q.usdt + q.fee) { sayHere('#tr-bb-msg', w.name + ' holds ' + usdtTxt(usdt) + ' USDT; this buy needs ' + usdtTxt(q.usdt + q.fee) + '.', true); return; }
+    if (trx < cost.trxSun) { sayHere('#tr-bb-msg', w.name + ' holds ' + trxTxt(trx) + ' TRX; keep at least ' + trxTxt(cost.trxSun) + ' TRX for the network fee and the energy of ' + (allowed >= q.usdt + q.fee ? 'locking' : 'approving and locking') + '.', true); return; }
+
+    // from here on this offer's form stays as it is until the payment ends:
+    // set with no wait since the check above that it is still on screen
+    SIGNING = { offer: fresh.id }; signing = true;
+    $('#tr-bb-lunc').readOnly = true;
 
     const secret = crypto.getRandomValues(new Uint8Array(32));
     const hash = await sha256hex(secret);
@@ -315,13 +424,13 @@ async function pay(){
     saveBuyOf(me, id, { offerId: fresh.id, lunc: String(q.lunc), usdt: String(bt.amount), fee: String(bt.fee), terms: bt.terms,
       secret: toHex(secret), hash: hash, payer: w.address, htlc: TRON.htlc, stage: 'paying', created: now() });
     const kept = buysOf(me)[id];
-    if (!kept || kept.secret !== toHex(secret)) { say('#tr-bb-msg', 'This browser did not keep the swap’s data, so nothing was paid. Allow this site to store data (not a private window) and try again.', true); return; }
+    if (!kept || kept.secret !== toHex(secret)) { sayHere('#tr-bb-msg', 'This browser did not keep the swap’s data, so nothing was paid. Allow this site to store data (not a private window) and try again.', true); return; }
 
     // registered before paying: the seller is told when the lock shows up on
     // Tron, even if this page is never opened again, and the relayer can
     // refund it. A buy the offers service did not register is not paid, for
     // any reason: a full cap, the rate limit, a pause (#86, item 4).
-    say('#tr-bb-msg', 'Registering your buy…');
+    sayHere('#tr-bb-msg', 'Registering your buy…');
     try {
       const intent = JSON.stringify({ type: 'htlc-take-intent-tron', v: 1, network: NET.name, offer_id: fresh.id,
         lock: id, taker_terra: me, lunc: String(q.lunc), ts: now() });
@@ -333,7 +442,7 @@ async function pay(){
       // each Pay registers the buy before paying; one that was then not paid
       // still counts until it ends on its own
       if (/takes per buyer can wait/.test(m)) await waitForRoom(me, m);
-      else say('#tr-bb-msg', intentRefusal(e) + ' Nothing was paid.', true);
+      else sayHere('#tr-bb-msg', intentRefusal(e) + ' Nothing was paid.', true);
       return;
     }
     const need = bt.amount + bt.fee;
@@ -345,7 +454,7 @@ async function pay(){
     if (allowed < need) {
       // TronLink may show the cap filled in, or an empty "Custom spending cap" field:
       // the number to type is said first and plainly
-      say('#tr-bb-msg', 'Sign 1 of 2 in ' + w.name + '. If it asks for a spending cap, enter ' + usdtTxt(cap) + ' (USDT). ' +
+      sayHere('#tr-bb-msg', 'Sign 1 of 2 in ' + w.name + '. If it asks for a spending cap, enter ' + usdtTxt(cap) + ' (USDT). ' +
         'It lets the swap contract take up to ' + usdtTxt(cap) + ' USDT; this buy uses ' + usdtTxt(need) + '.');
       const [owner, token, spender] = await Promise.all([tronHexOf(w.address), tronHexOf(TRON.usdt), tronHexOf(TRON.htlc)]);
       await call(w, { contract: TRON.usdt, sig: TX.SIG.approve, param: await TX.encodeApprove(TRON.htlc, cap), feeLimit: APPROVE_LIMIT,
@@ -354,7 +463,7 @@ async function pay(){
       const now2 = await TX.usdtAllowance(TRON, w.address, TRON.htlc);
       if (now2 < need) {
         saveBuyOf(me, id, { stage: 'cancelled' });
-        say('#tr-bb-msg', 'The spending cap set in ' + w.name + ' is ' + usdtTxt(now2) + ' USDT, below the ' + usdtTxt(need) + ' this buy needs. Nothing was locked: press Pay again and keep a cap of ' + usdtTxt(cap) + ' USDT or more.', true);
+        sayHere('#tr-bb-msg', 'The spending cap set in ' + w.name + ' is ' + usdtTxt(now2) + ' USDT, below the ' + usdtTxt(need) + ' this buy needs. Nothing was locked: press Pay again and keep a cap of ' + usdtTxt(cap) + ' USDT or more.', true);
         return;
       }
     }
@@ -363,14 +472,16 @@ async function pay(){
     const kept2 = buysOf(me)[id] || {};
     if (!TX.lockTimeLeftOk(p, bt.terms.timeout, now()) || !TX.intentCoversLock(p.intent_ttl_sec, kept2.intentAt, now())) {
       saveBuyOf(me, id, { stage: 'cancelled' });
-      say('#tr-bb-msg', 'The approval took too long for this lock to reach the seller in time. Nothing was locked: press Pay again.', true);
+      sayHere('#tr-bb-msg', 'The approval took too long for this lock to reach the seller in time. Nothing was locked: press Pay again.', true);
       return;
     }
-    say('#tr-bb-msg', 'Sign ' + (allowed < need ? '2 of 2' : 'in ' + w.name) + ': lock ' + usdtTxt(need) + ' USDT and ' + trxTxt(nf) + ' TRX…');
+    sayHere('#tr-bb-msg', 'Sign ' + (allowed < need ? '2 of 2' : 'in ' + w.name) + ': lock ' + usdtTxt(need) + ' USDT and ' + trxTxt(nf) + ' TRX…');
     await call(w, { contract: TRON.htlc, sig: TX.SIG.lock, param: await TX.encodeTerms(bt.terms), callValue: nf, feeLimit: LOCK_LIMIT },
       txid => saveBuyOf(me, id, { stage: 'sent', lockTx: txid, sentAt: now() }));
-    say('#tr-bb-msg', '');
+    sayHere('#tr-bb-msg', '');
+    // the form closed is this buy's own: nothing else could be opened meanwhile
     $('#tr-buybox').hidden = true; BUYING = null;
+    unhold(); signing = false;
     buzz('success');
     await announce(me, id);
   } catch (e) {
@@ -380,10 +491,13 @@ async function pay(){
     // in "Tron refused the transaction: TRANSACTION_EXPIRATION_ERROR"
     const rejected = !(e && e.refused) && /reject|declin|cancel|denied|refus/i.test(m);
     if (b && b.stage === 'paying') saveBuyOf(me, id, { stage: 'cancelled' });
-    say('#tr-bb-msg', b && b.stage === 'sent' ? 'Your lock was sent; this wallet follows it on Tron (see Your buys).'
+    sayHere('#tr-bb-msg', b && b.stage === 'sent' ? 'Your lock was sent; this wallet follows it on Tron (see Your buys).'
       : rejected ? 'Cancelled in the Tron wallet. Nothing was locked.' : m + (b && b.stage !== 'sent' ? ' Nothing was locked.' : ''), !(b && b.stage === 'sent'));
     if (!e || !e.pending) report_('tron-buy', e);
-  } finally { PAYING.delete(me); paintPay(); drawBuys(); }
+  } finally {
+    if (signing) unhold();
+    PAYING.delete(me); paintPay(); drawBuys();
+  }
 }
 
 // the take, told to the Worker (the intent may have done it already: 200)
@@ -645,8 +759,8 @@ function start(){
     try { await navigator.clipboard.writeText(WC_URI); e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy WalletConnect link'; }, 1500); } catch (x) {}
   });
   $('#tr-book').addEventListener('click', e => { const b = e.target.closest('.tr-buy-btn'); if (b) openBuy(b.dataset.id); });
-  $('#tr-bb-x').addEventListener('click', () => { $('#tr-buybox').hidden = true; BUYING = null; });
-  $('#tr-bb-max').addEventListener('click', () => { if (BUYING) { $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
+  $('#tr-bb-x').addEventListener('click', () => { if (holdForSigning()) return; $('#tr-buybox').hidden = true; BUYING = null; });
+  $('#tr-bb-max').addEventListener('click', () => { if (BUYING && !SIGNING) { $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
   $('#tr-bb-lunc').addEventListener('input', quote);
   $('#tr-bb-pay').addEventListener('click', pay);
   $('#tr-buys').addEventListener('click', onBuys);
