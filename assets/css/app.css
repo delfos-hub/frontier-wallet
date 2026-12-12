@@ -3649,3 +3649,144 @@ html.dk .to-top{right:34px;bottom:30px}
 .tr-wc-qr svg{display:block;width:100%;height:auto}
 .tr-wc-acts{display:flex;gap:12px;align-items:center}
 .tr-refund-note{color:#E8C840}
+
+/* ============ Bridge (bridge.js) ============ */
+/* the menu row: framed in the bridge's three colours so it reads as its own
+   kind of place, with a two-line label; on a phone it is an ordinary tab */
+.tab-bridge .br-s{display:none}
+html.dk .tabs .tab.tab-bridge{height:62px!important;margin:4px 0!important;padding:0 12px 0 8px!important;gap:10px!important;
+  border:1.5px solid transparent!important;
+  background:linear-gradient(135deg,#15143c,#0e1030 70%) padding-box,
+    linear-gradient(120deg,rgba(34,211,238,.5),rgba(124,92,255,.5) 55%,rgba(217,70,239,.5)) border-box!important;
+  transition:box-shadow .25s,background .25s}
+html.dk .tabs .tab.tab-bridge>svg.tab-fx{width:42px!important;height:42px!important;margin:0!important;opacity:1}
+html.dk .tabs .tab.tab-bridge .br-tx{display:flex;flex-direction:column;justify-content:center;gap:5px;min-width:0;white-space:nowrap;text-align:left}
+html.dk .tabs .tab.tab-bridge .br-t{font-size:14px;font-weight:700;letter-spacing:.22em;line-height:1;color:#fff;text-transform:uppercase}
+html.dk .tabs .tab.tab-bridge .br-s{display:block;font-size:10.5px;font-weight:500;letter-spacing:.02em;line-height:1.2;color:#8D90B8;text-transform:none}
+html.dk .tabs .tab.tab-bridge:hover{background:linear-gradient(135deg,#1a1850,#121338 70%) padding-box,
+    linear-gradient(120deg,#22d3ee,#7c5cff 55%,#d946ef) border-box!important;box-shadow:0 0 16px rgba(124,92,255,.35)}
+html.dk .tabs .tab.tab-bridge.sel{background:linear-gradient(135deg,#1b1650,#121338 70%) padding-box,
+    linear-gradient(120deg,#22d3ee,#7c5cff 55%,#d946ef) border-box!important;box-shadow:0 0 22px rgba(124,92,255,.45)!important}
+html.dk .tabs .tab.tab-bridge.sel .br-s,html.dk .tabs .tab.tab-bridge:hover .br-s{color:#A5F3FC}
+
+/* the screen */
+html.dk #st-bridge{max-width:min(1400px,calc(100vw - var(--rail) - 80px))!important;margin:0 auto!important;padding-top:30px!important}
+#st-bridge{position:relative}
+.br-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+html.dk .br-grid{grid-template-columns:82px minmax(0,1fr) minmax(320px,430px);gap:18px;align-items:start}
+.br-main,.br-side{display:flex;flex-direction:column;gap:14px;min-width:0}
+.br-card{position:relative;border-radius:18px;border:1px solid rgba(70,110,190,.38);
+  background:linear-gradient(135deg,#1a1f47 0%,#121838 45%,#0e1629 100%);padding:18px 20px}
+.br-lb{display:block;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:#6F84A8}
+.br-v{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;color:#fff;margin-top:6px;font-variant-numeric:tabular-nums}
+.br-h{font-size:15px;font-weight:700;margin:4px 2px -4px}
+
+/* pills: one style for every label on the screen */
+.br-pill{display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;font-size:10.5px;font-weight:700;
+  letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;color:#CFFAFE;border:1px solid transparent;
+  background:linear-gradient(#11163a,#11163a) padding-box,linear-gradient(90deg,#22d3ee,#8b5cf6) border-box}
+.br-pill.soft{padding:3px 9px;font-size:9.5px;color:#C4B5FD;
+  background:linear-gradient(#141a3c,#141a3c) padding-box,linear-gradient(90deg,rgba(34,211,238,.6),rgba(139,92,246,.6)) border-box}
+.br-pill.warn{color:#FDE7C2;background:linear-gradient(#1c1530,#1c1530) padding-box,linear-gradient(90deg,#f59e0b,#ec4899) border-box}
+.br-pill.tiny{font-size:8.5px;padding:2px 7px}
+.br-dot{width:6px;height:6px;border-radius:50%;background:#22d3ee;box-shadow:0 0 8px #22d3ee}
+
+/* networks: a column on a wide screen, a row on a phone */
+.br-nets{display:flex;gap:8px;align-items:center;padding:8px;border-radius:14px;border:1px solid rgba(70,110,190,.38);background:#0c0f29}
+.br-nets .br-lb{font-size:9.5px;padding:0 4px}
+html.dk .br-nets{flex-direction:column;padding:10px 7px}
+.br-net{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;padding:9px 0 8px;border-radius:12px;border:1px solid transparent;
+  background:#12163a;color:#AAB3CF;font:700 10.5px/1 'Exo 2',sans-serif;letter-spacing:.14em;cursor:pointer;transition:border-color .2s,background .2s}
+html.dk .br-net{width:66px;flex:none}
+.br-net:hover{border-color:rgba(139,123,255,.4)}
+.br-net.on{color:#fff;background:linear-gradient(180deg,#2b3a86,#1a1c3e);border-color:rgba(98,126,234,.7)}
+
+/* the route */
+.br-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.br-head h2{font-size:28px;font-weight:700;letter-spacing:.02em}
+.br-head p{font-size:12.5px;line-height:1.5;color:#7F93B8;margin-top:4px;max-width:250px}
+.br-route{display:flex;align-items:center;gap:12px}
+.br-chip{display:flex;align-items:center;gap:10px;padding:8px 14px 8px 8px;border-radius:12px;background:#0D1526;border:1px solid rgba(103,232,249,.35)}
+.br-chip.to{border-color:rgba(232,121,249,.35)}
+.br-chip img{width:40px;height:40px;border-radius:50%;flex:none}
+.br-chip b{display:block;font-size:14px;margin-top:2px;white-space:nowrap}
+.br-land{display:flex}
+
+/* the form */
+.br-form{display:flex;flex-direction:column;gap:12px}
+.br-form-top{display:flex;align-items:center;gap:12px}
+.br-pair{display:flex}.br-pair img{width:40px;height:40px;border-radius:50%}
+.br-pair .br-chain{margin-left:-12px;box-shadow:0 0 0 2px #141a3c}
+.br-form-t{flex:1;min-width:0}.br-form-t b{display:block;font-size:19px}
+.br-form-t span{display:block;font-size:12px;color:#7F93B8;margin-top:3px}
+.br-seg{display:inline-flex;align-self:flex-start;padding:3px;border-radius:12px;background:#0D1526;border:1px solid rgba(70,100,160,.25)}
+.br-seg button{border:0;background:transparent;color:#8C9AC0;font:700 12px/1 'Exo 2',sans-serif;letter-spacing:.14em;padding:8px 16px;border-radius:9px;cursor:pointer}
+.br-seg button.on{color:#fff;background:linear-gradient(90deg,#4023d0,#795afe)}
+.br-tile{border-radius:12px;background:#0D1526;border:1px solid rgba(70,100,160,.18);padding:12px 14px;min-width:0}
+.br-row2{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px}
+.br-amt{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto;column-gap:12px;align-items:center}
+.br-amt .br-lb{grid-column:1/-1}
+.br-amt input,.br-rcpt input{width:100%;background:transparent;border:0;outline:0;color:#fff;padding:0;margin-top:4px}
+.br-amt input{font:700 22px/1.2 'Exo 2',sans-serif}
+.br-unit{font-weight:700;color:#AAB3CF}
+.br-max{padding:6px 10px;border-radius:8px;border:1px solid rgba(139,123,255,.55);background:transparent;color:#C7BCFF;font:600 11px/1 'Exo 2',sans-serif;letter-spacing:.1em;cursor:pointer}
+.br-rcpt{display:flex;align-items:center;gap:12px}
+.br-rcpt-in{flex:1;min-width:0}.br-rcpt input{font:13px/1.3 ui-monospace,monospace}
+.br-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.br-cost{font-size:11.5px;line-height:1.5;color:#6F84A8;margin:-2px 2px 0}
+.br-cost:empty{display:none}
+.br-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.br-go,.br-alt{height:54px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#fff;text-decoration:none;cursor:pointer}
+.br-go{border:0;background:linear-gradient(90deg,#4023d0,#795afe)}
+.br-go:disabled{cursor:default;opacity:.55}
+.br-alt{border:1px solid rgba(139,123,255,.6);background:#0d1230}
+.br-go b,.br-alt b{font-size:16px}.br-go small{font-size:11px;color:#DDD6FE}.br-alt small{font-size:11px;color:#A9B4D6}
+.br-empty{display:flex;align-items:center;gap:14px}
+.br-empty b{display:block}.br-empty span{display:block;font-size:12px;color:#7F93B8;margin-top:2px}
+
+/* the side: activity, the banners, routes */
+.br-act{display:flex;align-items:center;gap:14px;padding:14px 18px}
+.br-act b{display:block;font-size:14px}.br-act span{display:block;font-size:11px;color:#7F93B8;margin-top:2px}
+.br-ads:empty{display:none}
+.br-h2{display:flex;align-items:center;gap:10px;margin-top:6px}
+.br-h2 span{font-size:22px;font-weight:700}
+.br-h2 em{font-style:normal;font-size:11px;padding:2px 8px;border-radius:999px;background:#1a2140;color:#AAB3CF}
+#br-routes{display:flex;flex-direction:column;gap:10px}
+.br-rt{display:flex;align-items:center;gap:12px;height:66px;padding:0 14px;border-radius:12px;background:#12182A;border:1px solid rgba(90,115,170,.25)}
+.br-rt>img{width:40px;height:40px;border-radius:50%}
+.br-rt div{flex:1;min-width:0}.br-rt b{display:block}.br-rt div span{display:block;font-size:12px;color:#7F93B8;margin-top:2px}
+.br-rt-n{display:flex;gap:4px}.br-rt-n .br-chain{width:22px;height:22px}
+.br-chain{display:block;border-radius:50%;flex:none}
+.br-net .br-chain{filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
+.br-foot{font-size:11.5px;line-height:1.55;color:#6F84A8;margin:0 4px}
+@media (max-width:600px){.br-tiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.br-acts,.br-row2{grid-template-columns:minmax(0,1fr)}
+  .br-route{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;width:100%}
+  .br-chip{padding:6px 8px 6px 6px;gap:8px;min-width:0}.br-chip img{width:30px;height:30px}
+  .br-chip b{font-size:12.5px;white-space:normal;line-height:1.2}.br-land .br-icon{width:42px;height:42px}
+  .br-form-top{flex-wrap:wrap}.br-form-t span{display:none}.br-form-top .br-pill{margin-left:auto}}
+
+/* the opening: the first visit plays the link between networks, later ones only lift the cards */
+.br-hero{position:absolute;inset:0;z-index:5;pointer-events:none;display:none}
+#st-bridge.br-play .br-hero{display:block}
+#st-bridge.br-play::before{content:'';position:absolute;inset:-40px;z-index:4;pointer-events:none;
+  background:radial-gradient(700px 420px at 50% 40%,#121a3f,#05070f 75%);animation:br-scrim 1.6s ease-out both}
+.br-hero-ico{position:absolute;left:50%;top:38%;width:160px;height:160px;margin:-80px 0 0 -80px;animation:br-fly 1.6s cubic-bezier(.65,0,.35,1) both}
+.br-hero-glow{position:absolute;left:50%;top:38%;width:320px;height:320px;margin:-160px 0 0 -160px;border-radius:50%;
+  background:radial-gradient(circle,rgba(124,92,255,.45),rgba(34,211,238,.15) 45%,transparent 70%);animation:br-glow 1.6s ease-out both}
+.br-hero-ring{position:absolute;left:50%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;border:2px solid rgba(34,211,238,.7);animation:br-ring 1s ease-out .3s both}
+.br-hero-ring.b{border-color:rgba(217,70,239,.6);animation-delay:.55s}
+.br-hero-cap{position:absolute;left:50%;top:calc(38% + 100px);width:420px;margin-left:-210px;text-align:center;animation:br-cap 1.6s ease-out both}
+.br-hero-cap b{display:block;font-size:13px;letter-spacing:.32em;color:#E9ECFF}
+.br-hero-cap span{display:block;font-size:12px;color:#7F93B8;margin-top:6px}
+#st-bridge.br-play .r{animation:br-rise .65s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(.95s + var(--i,0) * 55ms)}
+#st-bridge.br-play .br-land{animation:br-land .5s cubic-bezier(.2,.8,.2,1) 1.42s both}
+#st-bridge.br-quick .r{animation:br-rise .45s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 35ms)}
+@keyframes br-scrim{0%,55%{opacity:1}100%{opacity:0}}
+@keyframes br-fly{0%{opacity:0;transform:scale(.55)}22%{opacity:1;transform:scale(1)}58%{opacity:1;transform:translate(0,0) scale(1)}
+  100%{opacity:0;transform:translate(var(--br-dx,0),var(--br-dy,-200px)) scale(var(--br-s,.35))}}
+@keyframes br-glow{0%{opacity:0;transform:scale(.4)}30%{opacity:1;transform:scale(1)}60%{opacity:.8}100%{opacity:0;transform:scale(1.6)}}
+@keyframes br-ring{0%{opacity:.9;transform:scale(.5)}100%{opacity:0;transform:scale(2.6)}}
+@keyframes br-cap{0%,12%{opacity:0;transform:translateY(8px)}28%,48%{opacity:1;transform:none}62%,100%{opacity:0}}
+@keyframes br-rise{from{opacity:0;transform:translateY(14px) scale(.985);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+@keyframes br-land{0%{opacity:0;transform:scale(.6)}60%{opacity:1;transform:scale(1.12)}100%{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#st-bridge .r,#st-bridge .br-land{animation:none!important}#st-bridge .br-hero{display:none!important}#st-bridge::before{display:none!important}}

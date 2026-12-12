@@ -1,0 +1,288 @@
+/* The Bridge section: tokens to other networks over Hyperlane warp routes.
+
+   Terra Classic's routes are the public ones from the Hyperlane registry
+   (deployments/warp_routes/LUNC and /USTC): coins are locked in the route's
+   contract here and the same amount is minted on BSC, Ethereum or Solana.
+
+   This first part is read-only. It draws the section, takes the form
+   (network, token, amount, recipient), and quotes the real fee from the
+   chain; the button that signs comes in the next part. Nothing here signs.
+
+   Why the fee is always a live quote: the registry's fixed numbers are stale
+   (1,400 LUNC to Ethereum there, 3,644 on Dec 11 2026), and the mailbox does
+   not refund what is paid above the quote. So the form shows exactly what
+   the mailbox asks, read again whenever the amount, token or network change. */
+import { LCD, esc } from './chain.js';
+import { $ } from './shell.js';
+import { S } from './state.js';
+
+const MAILBOX = 'terra1fwg35n5esjgny7d8pxnz8usjpwsvpguk0txsy6cnqxy58x9fdlksjpx3p9';
+const PROTOCOL_FEE = 283215;          // uluna, the mailbox's required hook
+const GAS_EST = 93;                   // LUNC, Dec 11 test: ~2.18M gas x 1.5 x 28.325
+
+const CHAINS = {
+  bsc: { name: 'BNB Smart Chain', short: 'BSC', domain: 56, kind: 'evm', gas: 'BNB', eta: '~1-2 min' },
+  ethereum: { name: 'Ethereum', short: 'ETH', domain: 1, kind: 'evm', gas: 'ETH', eta: '~1 min' },
+  solana: { name: 'Solana', short: 'SOL', domain: 1399811149, kind: 'svm', gas: 'SOL', eta: '~1-2 min' },
+};
+// the routes' contracts, per token: here (the lock) and the router on each network
+const ROUTES = {
+  LUNC: { denom: 'uluna', warp: 'terra1m7jcqxfn4hd7q4sywhw508nxshaf078c4vh83y0ts43y9tlp9dcs50cggy', icon: 'assets/tokens/LUNC.png',
+    to: { bsc: '0x481095ecEd7A907e7f390b6226F53a66D379e6e2', ethereum: '0xA4bc47a4C5461eB0E59A585a21A1222EF7544Ac6', solana: 'Dd3ajD8WbEyx7z3HqPnDyvUgFqEBzvF1VePjYd1NGnbr' } },
+  USTC: { denom: 'uusd', warp: 'terra1qu3x6vhk4y6w6erhmedzfp2ug53qm5nwpyarxveqa7tvwg0telxqvd3ccf', icon: 'assets/tokens/USTC.png',
+    to: { bsc: '0xfC067fd98FD123fC2cAd72d040AF60a523274339', ethereum: '0xf49408beb319aeCe3E8B3550a5C750C19b3F1e51', solana: '7CUdBt1Qn2R2StE7MDPhQW2EhmnGg8zKK8oJXwAGEoyf' } },
+};
+
+const sec = $('#st-bridge');
+
+/* ---------- bytes ---------- */
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function b58hex(s){
+  let n = 0n;
+  for (const c of s) { const i = B58.indexOf(c); if (i < 0) return null; n = n * 58n + BigInt(i); }
+  let h = n.toString(16); if (h.length % 2) h = '0' + h;
+  for (const c of s) { if (c === '1') h = '00' + h; else break; }
+  return h;
+}
+// a 32-byte recipient, as the warp route wants it, or null when the text is not an address
+function to32(chainKey, text){
+  const t = String(text || '').trim();
+  if (CHAINS[chainKey].kind === 'evm') return /^0x[0-9a-fA-F]{40}$/.test(t) ? t.slice(2).toLowerCase().padStart(64, '0') : null;
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(t)) return null;
+  const h = b58hex(t); return h && h.length === 64 ? h : null;
+}
+const b64 = s => btoa(unescape(encodeURIComponent(s)));
+async function smartQ(contract, msg){
+  const r = await fetch(LCD + '/cosmwasm/wasm/v1/contract/' + contract + '/smart/' + b64(JSON.stringify(msg)));
+  if (!r.ok) throw new Error('query ' + r.status);
+  return (await r.json()).data;
+}
+async function bankOf(addr, denom){
+  const r = await fetch(LCD + '/cosmos/bank/v1beta1/balances/' + addr + '/by_denom?denom=' + denom);
+  if (!r.ok) throw new Error('bank ' + r.status);
+  return BigInt((await r.json()).balance.amount || '0');
+}
+
+/* ---------- the fee: what the mailbox asks for this exact message ---------- */
+async function quote(tok, chainKey, micro){
+  const R = ROUTES[tok], C = CHAINS[chainKey];
+  const router = C.kind === 'evm' ? R.to[chainKey].slice(2).toLowerCase().padStart(64, '0') : b58hex(R.to[chainKey]);
+  const body = '0'.repeat(64) + BigInt(micro).toString(16).padStart(64, '0');
+  let hook = null;
+  try { hook = (await smartQ(R.warp, { connection: { get_hook: {} } })).hook || null; } catch (e) {}
+  const d = await smartQ(MAILBOX, { hook: { quote_dispatch: { sender: R.warp,
+    msg: { dest_domain: C.domain, recipient_addr: router, msg_body: body, hook, metadata: null } } } });
+  return (d.fees || []).filter(c => c.denom === 'uluna').reduce((a, c) => a + BigInt(c.amount), 0n);
+}
+
+/* ---------- icons ---------- */
+let UID = 0;
+function bridgeIcon(size, speed){
+  const u = 'bi' + (++UID);
+  const arc = 'M12 17C15 3.5 33 3.5 36 17';
+  return '<svg class="br-icon" width="' + size + '" height="' + size + '" viewBox="0 0 48 48" aria-hidden="true"><defs>' +
+    '<linearGradient id="' + u + 'a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ecfeff"/><stop offset="1" stop-color="#67e8f9"/></linearGradient>' +
+    '<linearGradient id="' + u + 'b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#0e7490"/></linearGradient>' +
+    '<linearGradient id="' + u + 'c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0891b2"/><stop offset="1" stop-color="#083344"/></linearGradient>' +
+    '<linearGradient id="' + u + 'd" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdf4ff"/><stop offset="1" stop-color="#f0abfc"/></linearGradient>' +
+    '<linearGradient id="' + u + 'e" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d946ef"/><stop offset="1" stop-color="#86198f"/></linearGradient>' +
+    '<linearGradient id="' + u + 'f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a21caf"/><stop offset="1" stop-color="#4a044e"/></linearGradient>' +
+    '<linearGradient id="' + u + 'g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22d3ee"/><stop offset=".5" stop-color="#8b5cf6"/><stop offset="1" stop-color="#e879f9"/></linearGradient>' +
+    '<radialGradient id="' + u + 'h"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#ddd6fe"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/></radialGradient>' +
+    '</defs>' +
+    '<path d="' + arc + '" stroke="url(#' + u + 'g)" stroke-width="1.8" stroke-linecap="round" fill="none"/>' +
+    '<path d="' + arc + '" stroke="#fff" stroke-width="1" stroke-linecap="round" stroke-dasharray="0.01 3.2" fill="none" opacity=".9"><animate attributeName="stroke-dashoffset" from="0" to="-6.4" dur="1s" repeatCount="indefinite"/></path>' +
+    '<path d="M4 23.6L12 28.2V37.4L4 32.8z" fill="url(#' + u + 'b)"/><path d="M20 23.6L12 28.2V37.4L20 32.8z" fill="url(#' + u + 'c)"/><path d="M12 19L20 23.6L12 28.2L4 23.6z" fill="url(#' + u + 'a)"/>' +
+    '<path d="M4 23.6L12 19L20 23.6M12 28.2V37.4" stroke="#fff" stroke-width=".6" fill="none" opacity=".7"/>' +
+    '<path d="M28 23.6L36 28.2V37.4L28 32.8z" fill="url(#' + u + 'e)"/><path d="M44 23.6L36 28.2V37.4L44 32.8z" fill="url(#' + u + 'f)"/><path d="M36 19L44 23.6L36 28.2L28 23.6z" fill="url(#' + u + 'd)"/>' +
+    '<path d="M28 23.6L36 19L44 23.6M36 28.2V37.4" stroke="#fff" stroke-width=".6" fill="none" opacity=".7"/>' +
+    '<circle cx="12" cy="17" r="1.7" fill="#ecfeff"/><circle cx="36" cy="17" r="1.7" fill="#fdf4ff"/>' +
+    '<circle r="4.5" fill="url(#' + u + 'h)"><animateMotion dur="' + speed + '" repeatCount="indefinite" path="' + arc + '"/></circle></svg>';
+}
+// official marks from the Hyperlane registry (chains/*/logo.svg), each on a round badge
+const chainSvg = (k, s) => '<img class="br-chain" src="assets/chains/' + k + '.svg" width="' + s + '" height="' + s + '" alt="">';
+const pill = (txt, cls) => '<span class="br-pill' + (cls ? ' ' + cls : '') + '">' + txt + '</span>';
+const dot = '<span class="br-dot"></span>';
+
+/* ---------- state ---------- */
+const F = { chain: 'ethereum', tok: 'LUNC', amount: '', rcpt: '', bal: null, fee: null, feeErr: false };
+const addrOf = () => S.ADDR || (S.SAVED && S.SAVED.addr) || '';
+const toMicro = v => { const m = String(v || '').replace(/[\s,]/g, '').match(/^(\d*)(?:\.(\d{0,6}))?$/); return m && (m[1] || m[2]) ? BigInt(m[1] || '0') * 1000000n + BigInt((m[2] || '').padEnd(6, '0') || '0') : null; };
+const fromMicro = (n, d = 2) => (Number(n) / 1e6).toLocaleString('en-US', { maximumFractionDigits: d });
+
+function init(){
+  sec.innerHTML =
+    '<div class="br-hero" aria-hidden="true"><div class="br-hero-glow"></div><div class="br-hero-ring"></div><div class="br-hero-ring b"></div>' +
+      '<div class="br-hero-ico">' + bridgeIcon(160, '0.9s') + '</div>' +
+      '<div class="br-hero-cap"><b>CONNECTING NETWORKS</b><span>Terra Classic · BSC · Ethereum · Solana</span></div></div>' +
+    '<div class="br-grid">' +
+      '<div class="br-nets r" role="radiogroup" aria-label="Destination network"><span class="br-lb">To</span>' +
+        Object.keys(CHAINS).map(k => '<button type="button" role="radio" class="br-net" data-chain="' + k + '">' + chainSvg(k, 34) + '<span>' + CHAINS[k].short + '</span></button>').join('') +
+      '</div>' +
+      '<div class="br-main">' +
+        '<div class="br-card br-head r"><div class="br-head-t"><h2>Bridge</h2><p>Move tokens between networks via Hyperlane, no custodian</p></div>' +
+          '<div class="br-route"><div class="br-chip from"><img src="assets/tokens/LUNC.png" alt="" width="40" height="40"><div><span class="br-lb">From</span><b>Terra Classic</b></div></div>' +
+          '<span class="br-land" id="br-land">' + bridgeIcon(56, '2s') + '</span>' +
+          '<div class="br-chip to"><span id="br-to-ico"></span><div><span class="br-lb">To</span><b id="br-to-name"></b></div></div></div></div>' +
+        '<div class="br-card br-form r">' +
+          '<div class="br-form-top"><span class="br-pair"><img id="br-tok-ico" alt="" width="40" height="40"><span id="br-pair-chain"></span></span>' +
+            '<div class="br-form-t"><b id="br-title"></b><span id="br-sub"></span></div>' + pill(dot + 'Live route') + '</div>' +
+          '<div class="br-seg" role="radiogroup" aria-label="Token"><button type="button" role="radio" data-tok="LUNC">LUNC</button><button type="button" role="radio" data-tok="USTC">USTC</button></div>' +
+          '<div class="br-row2"><div class="br-tile br-amt"><label class="br-lb" for="br-amount">Amount</label><input id="br-amount" inputmode="decimal" autocomplete="off" placeholder="0"><span class="br-unit" id="br-unit"></span><button type="button" class="br-max" id="br-max">MAX</button></div>' +
+            '<div class="br-tile"><span class="br-lb">Available</span><b class="br-v" id="br-bal">—</b></div></div>' +
+          '<div class="br-tile br-rcpt"><div class="br-rcpt-in"><label class="br-lb" for="br-rcpt" id="br-rcpt-l"></label><input id="br-rcpt" autocomplete="off" spellcheck="false"></div><span id="br-rcpt-ok"></span></div>' +
+          '<div class="br-tiles"><div class="br-tile"><span class="br-lb">You receive</span><b class="br-v" id="br-recv">—</b></div>' +
+            '<div class="br-tile"><span class="br-lb">Bridge fee</span><b class="br-v" id="br-fee">—</b></div>' +
+            '<div class="br-tile"><span class="br-lb">Arrives in</span><b class="br-v" id="br-eta"></b></div></div>' +
+          '<p class="br-cost" id="br-cost"></p>' +
+          '<div class="br-acts"><button type="button" class="br-go" id="br-go" disabled><b>Review transfer</b><small>Signing arrives in the next update</small></button>' +
+            '<a class="br-alt" href="https://explorer.hyperlane.xyz" target="_blank" rel="noopener"><b>Hyperlane Explorer</b><small>track any message</small></a></div>' +
+        '</div>' +
+        '<h3 class="br-h r">In transit</h3>' +
+        '<div class="br-card br-empty r">' + bridgeIcon(44, '3.2s') + '<div><b>Nothing in flight</b><span>A transfer you send shows here until it lands on the other network.</span></div></div>' +
+      '</div>' +
+      '<aside class="br-side">' +
+        '<div class="br-card br-act r">' + bridgeIcon(38, '2.4s') + '<div><b>Bridge activity</b><span>No transfers yet from this wallet</span></div></div>' +
+        '<div class="br-ads r" id="br-ads"></div>' +
+        '<div class="br-h2 r"><span>Routes</span><em>2</em></div>' +
+        '<div id="br-routes"></div>' +
+        '<p class="br-foot r">Routes run on the public Hyperlane contracts on Terra Classic. Every wrapped coin on the other networks is backed 1:1 by coins locked here. The fee is quoted live from the chain for each transfer.</p>' +
+      '</aside>' +
+    '</div>';
+  sec.querySelectorAll('.r').forEach((el, i) => el.style.setProperty('--i', i));
+
+  sec.querySelectorAll('.br-net').forEach(b => b.addEventListener('click', () => { F.chain = b.dataset.chain; draw(); requote(); }));
+  sec.querySelectorAll('.br-seg button').forEach(b => b.addEventListener('click', () => { F.tok = b.dataset.tok; F.bal = null; draw(); loadBal(); requote(); }));
+  $('#br-amount').addEventListener('input', e => { F.amount = e.target.value; drawNums(); requote(); });
+  $('#br-rcpt').addEventListener('input', e => { F.rcpt = e.target.value; drawRcpt(); });
+  $('#br-max').addEventListener('click', () => {
+    if (F.bal == null) return;
+    // LUNC pays the fee and the gas too, so MAX leaves room for both
+    let m = F.bal;
+    if (F.tok === 'LUNC') m -= (F.fee || 0n) + BigInt(GAS_EST * 2) * 1000000n;
+    if (m < 0n) m = 0n;
+    F.amount = (Number(m) / 1e6).toFixed(6).replace(/\.?0+$/, '');
+    $('#br-amount').value = F.amount; drawNums(); requote();
+  });
+  draw();
+  routes();
+  // only a change of 'on' counts: enter() itself sets classes on the section,
+  // and reacting to those would loop forever
+  let was = sec.classList.contains('on');
+  new MutationObserver(() => {
+    const now = sec.classList.contains('on');
+    if (now === was) return;
+    was = now;
+    if (now) enter(); else leave();
+  }).observe(sec, { attributes: true, attributeFilter: ['class'] });
+}
+
+function draw(){
+  const C = CHAINS[F.chain];
+  sec.querySelectorAll('.br-net').forEach(b => { const on = b.dataset.chain === F.chain; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  sec.querySelectorAll('.br-seg button').forEach(b => { const on = b.dataset.tok === F.tok; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  $('#br-to-ico').innerHTML = chainSvg(F.chain, 40);
+  $('#br-to-name').textContent = C.name;
+  $('#br-tok-ico').src = ROUTES[F.tok].icon;
+  $('#br-pair-chain').innerHTML = chainSvg(F.chain, 40);
+  $('#br-title').textContent = F.tok + ' → ' + C.name;
+  $('#br-sub').textContent = 'Hyperlane warp route · arrives as ' + F.tok + ' (Hyperlane synthetic, 1:1 backed) on ' + C.name;
+  $('#br-unit').textContent = F.tok;
+  $('#br-rcpt-l').textContent = 'Recipient on ' + C.name;
+  $('#br-rcpt').placeholder = C.kind === 'evm' ? '0x… address on ' + C.short : 'Solana address';
+  $('#br-eta').textContent = C.eta;
+  drawRcpt(); drawNums(); drawBal();
+}
+function drawBal(){ $('#br-bal').textContent = F.bal == null ? '—' : fromMicro(F.bal, 2) + ' ' + F.tok; }
+function drawRcpt(){
+  const box = $('#br-rcpt-ok'); const C = CHAINS[F.chain];
+  if (!F.rcpt.trim()) { box.innerHTML = ''; return; }
+  box.innerHTML = to32(F.chain, F.rcpt)
+    ? pill('<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 5.2l2.2 2.2 4.8-5" stroke="#67e8f9" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>' + (C.kind === 'evm' ? 'EVM address' : 'Solana address'), 'soft')
+    : pill('Not a ' + C.short + ' address', 'warn');
+}
+function drawNums(){
+  const m = toMicro(F.amount);
+  $('#br-recv').textContent = m && m > 0n ? fromMicro(m, 2) + ' ' + F.tok : '—';
+  const fee = $('#br-fee');
+  if (F.fee != null) fee.innerHTML = esc(fromMicro(F.fee, 2)) + ' LUNC' + pill('Live', 'soft tiny');
+  else fee.textContent = F.feeErr ? 'Unavailable' : '…';
+  const cost = $('#br-cost');
+  cost.textContent = F.fee != null ? 'Plus network gas on Terra Classic, about ' + GAS_EST + ' LUNC. Paid above the quote is not refunded, so the transfer attaches exactly this fee.' : '';
+}
+
+/* ---------- live data ---------- */
+let qSeq = 0, qTimer = null;
+function requote(){
+  clearTimeout(qTimer);
+  qTimer = setTimeout(async () => {
+    const my = ++qSeq;
+    const m = toMicro(F.amount); const micro = m && m > 0n ? m : 1000000n;
+    try { const q = await quote(F.tok, F.chain, micro); if (my === qSeq) { F.fee = q; F.feeErr = false; drawNums(); } }
+    catch (e) { if (my === qSeq) { F.fee = null; F.feeErr = true; drawNums(); } }
+  }, 350);
+}
+async function loadBal(){
+  const a = addrOf(); if (!a) return;
+  try { F.bal = await bankOf(a, ROUTES[F.tok].denom); } catch (e) { F.bal = null; }
+  drawBal();
+}
+async function routes(){
+  const box = $('#br-routes');
+  const row = (tok, locked) => '<div class="br-rt r"><img src="' + ROUTES[tok].icon + '" alt="" width="40" height="40"><div><b>' + tok + '</b><span>' +
+    (locked == null ? 'Locked on Terra Classic' : fromMicro(locked, 0) + ' ' + tok + ' locked on Terra Classic') + '</span></div>' +
+    '<span class="br-rt-n">' + Object.keys(CHAINS).map(k => chainSvg(k, 22)).join('') + '</span></div>';
+  box.innerHTML = row('LUNC', null) + row('USTC', null);
+  const [a, b] = await Promise.all(['LUNC', 'USTC'].map(t => bankOf(ROUTES[t].warp, ROUTES[t].denom).catch(() => null)));
+  box.innerHTML = row('LUNC', a) + row('USTC', b);
+  box.querySelectorAll('.r').forEach(el => el.style.setProperty('--i', 6));
+}
+
+/* ---------- the banner carousel joins the section, then goes back home ---------- */
+let adsHome = null;
+function adsIn(){
+  const ads = document.getElementById('ads'), slot = $('#br-ads');
+  if (!ads || !slot || slot.contains(ads)) return;
+  adsHome = { parent: ads.parentNode, next: ads.nextSibling };
+  slot.append(ads);
+}
+function adsOut(){
+  const ads = document.getElementById('ads');
+  if (!ads || !adsHome || !$('#br-ads').contains(ads)) return;
+  if (adsHome.next && adsHome.next.parentNode === adsHome.parent) adsHome.parent.insertBefore(ads, adsHome.next);
+  else adsHome.parent.append(ads);
+  adsHome = null;
+}
+
+/* ---------- the opening ---------- */
+let seen = false;
+function enter(){
+  adsIn();
+  loadBal(); requote();
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  sec.classList.remove('br-play', 'br-quick');
+  void sec.offsetWidth;
+  if (calm) return;
+  if (!seen) {
+    seen = true;
+    // where the big icon lands: the small one between From and To
+    requestAnimationFrame(() => {
+      const hero = sec.querySelector('.br-hero-ico'), land = $('#br-land');
+      if (hero && land) {
+        const h = hero.getBoundingClientRect(), l = land.getBoundingClientRect();
+        if (l.width) {
+          sec.style.setProperty('--br-dx', (l.left + l.width / 2 - (h.left + h.width / 2)) + 'px');
+          sec.style.setProperty('--br-dy', (l.top + l.height / 2 - (h.top + h.height / 2)) + 'px');
+          sec.style.setProperty('--br-s', (l.width / h.width).toFixed(3));
+        }
+      }
+      sec.classList.add('br-play');
+    });
+  } else sec.classList.add('br-quick');
+}
+function leave(){ sec.classList.remove('br-play', 'br-quick'); adsOut(); }
+
+// last: everything above is declared by now
+if (sec) init();
+
+export { quote, to32 };

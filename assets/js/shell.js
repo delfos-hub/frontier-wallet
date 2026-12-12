@@ -80,7 +80,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); dropKeyboard(); }
 });
 
-const WALLET_TABS = ['home','stake','gov','activity','dev','settings'];
+const WALLET_TABS = ['home','stake','bridge','gov','activity','dev','settings'];
 /* On a desktop, Receive, Send and Swap open as a window over the screen they
    were opened from (a tab, a token's page, DeFi positions), which stays in
    view under it; closing returns there. They are short and come back to where
