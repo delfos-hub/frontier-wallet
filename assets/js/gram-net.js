@@ -160,6 +160,8 @@ const GRAM_NET = pickNet();
 // users see the label.
 // 1.1: refunds pay the burn tax again, the wallet stays open until the LUNC
 // arrives, the fallback claim and late answers described as they work (audit E).
-const TERMS = { version: '1.1', label: '1.1', date: '2026-11-17', url: 'terms.html' };
+// 1.2: the USDT pair on Tron (fees in USDT and TRX, the buyer's Tron wallet,
+// USDT issuer freezes, WalletConnect). 1.1 stays at terms-1.1.html.
+const TERMS = { version: '1.2', label: '1.2', date: 'DATE_1_2', url: 'terms.html' };
 
 export { GRAM_NET, NETS, TERMS };

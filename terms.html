@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<title>Frontier GRAM ⇄ LUNC Swap - Terms of Use 1.1</title>
+<title>Frontier LUNC Swap (GRAM and USDT) - Terms of Use 1.2</title>
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="16x16" href="assets/icons/favicon-16.png">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/favicon-32.png">
@@ -34,32 +34,43 @@ a{color:var(--accent)}
 </head>
 <body>
 <main>
-<h1>Frontier GRAM ⇄ LUNC Swap - Terms of Use</h1>
-<p class="meta">Version 1.1 · 17 November 2026 · Delfos Hub</p>
-<p>These Terms of Use govern the GRAM and LUNC swap service in Frontier
-Wallet. They set out the operation of the service, the commitments of
+<h1>Frontier LUNC Swap (GRAM and USDT) - Terms of Use</h1>
+<p class="meta">Version 1.2 · DATE_1_2 · Delfos Hub · Earlier version: <a href="terms-1.1.html">1.1</a></p>
+<p>These Terms of Use govern the swap service in Frontier Wallet that
+exchanges LUNC for GRAM or for USDT. They set out the operation of the service, the commitments of
 buyers and sellers, applicable fees, and the support and compensation
 policy. An offer reservation and a smart contract lock are separate:
 releasing a reservation does not release funds locked on a
 blockchain.</p>
 <h2 id="1-about-the-service">1. About the service</h2>
-<p>The service enables users to exchange GRAM on the TON network for
-LUNC on Terra Classic directly with one another. It is operated by the
+<p>The service enables users to exchange LUNC on Terra Classic directly
+with one another for GRAM on the TON network (the GRAM pair) or for
+USDT (TRC-20) on the Tron network (the USDT pair). It is operated by the
 Delfos Hub team ("Delfos Hub", "we", "us" or "our"). By using the
 service, you accept these Terms of Use. In these terms, the buyer
-provides GRAM to acquire LUNC, and the seller provides LUNC to receive
-GRAM.</p>
+provides GRAM or USDT to acquire LUNC, and the seller provides LUNC to
+receive GRAM or USDT.</p>
+<p><strong>Both pairs.</strong> Unless a provision states otherwise,
+what these terms say about GRAM, the TON network and the buyer’s GRAM
+lock applies in the same way to USDT, the Tron network and the buyer’s
+USDT lock. The provisions specific to the USDT pair are set out where
+they apply.</p>
 <p><strong>Wallet control.</strong> Your wallet keys remain on your
 device, encrypted with your PIN. Delfos Hub does not take custody of
 your funds and cannot transfer them at its discretion.</p>
+<p><strong>Tron wallet.</strong> For the USDT pair, the buyer pays from
+their own Tron wallet, connected to Frontier through TronLink or
+WalletConnect. Frontier never receives that wallet’s keys: each Tron
+transaction is prepared by Frontier, shown in the Tron wallet and signed
+there.</p>
 <p><strong>Smart contract custody.</strong> During a swap, funds are
 held in hash time locked contracts (HTLCs). Each contract specifies an
 expiry time and the addresses entitled to receive claims or refunds. The
 contracts are immutable: neither Delfos Hub nor any other party can
 change their terms or redirect their payouts.</p>
 <p><strong>Native assets.</strong> The service does not create wrapped
-tokens or bridge assets between networks. GRAM remains on TON and LUNC
-remains on Terra Classic.</p>
+tokens or bridge assets between networks. GRAM remains on TON, USDT
+remains on Tron and LUNC remains on Terra Classic.</p>
 <p><strong>Transactions between users.</strong> Sellers publish offers
 and buyers accept all or part of them. Delfos Hub is not a party to
 these trades and does not determine their prices.</p>
@@ -69,20 +80,30 @@ only after verifying the buyer’s lock on the blockchain. A swap proceeds
 as follows:</p>
 <ol type="1">
 <li><p>The seller publishes a signed offer specifying the amount of
-LUNC, the price in GRAM and the minimum amount a buyer may
-accept.</p></li>
+LUNC, the price in GRAM or USDT and the minimum amount a buyer may
+accept. An offer for USDT also specifies the seller’s Tron address that
+receives the USDT.</p></li>
 <li><p>The buyer accepts an amount from the offer. The buyer’s wallet
 generates and stores a secret on the device, then locks the required
 GRAM, service fee and network reserve in a TON smart contract. A claim
-requires the corresponding secret.</p></li>
+requires the corresponding secret. For the USDT pair, the buyer’s Tron
+wallet signs two transactions: an approval that lets the swap contract
+take the USDT, then the lock, which places the USDT and the service fee
+in the Tron swap contract and pays the TRX network fee to the relayer
+(section 5). Before the first of these signatures, the buyer’s wallet
+registers the buy with the offers service; a buy that the service does
+not register is not paid (section 4).</p></li>
 <li><p>The seller verifies the buyer’s lock and responds by locking the
 required LUNC, together with the Terra Classic burn tax, in a contract
-linked to the same secret.</p></li>
+linked to the same secret. For the USDT pair, the seller’s wallet and the
+relayer act only on a USDT lock recorded in a confirmed (solidified) Tron
+block, usually about a minute after the lock.</p></li>
 <li><p>The relayer or the buyer’s wallet claims the LUNC for the buyer
 using the secret. This claim publishes the secret on Terra
 Classic.</p></li>
 <li><p>The relayer or the seller’s wallet uses the published secret to
-release the GRAM to the seller’s designated TON address.</p></li>
+release the GRAM to the seller’s designated TON address, or the USDT to
+the seller’s designated Tron address.</p></li>
 </ol>
 <p>Publishing the secret through a claim on one network enables the
 corresponding claim on the other. Funds that remain unclaimed may be
@@ -94,7 +115,8 @@ described in section 6.</p>
 unanswered swaps</h2>
 <p>Each lock has an expiry time fixed at creation and enforced by its
 blockchain. The seller’s response window begins when the offers service
-records the buyer’s acceptance after verifying the GRAM lock.</p>
+records the buyer’s acceptance after verifying the GRAM or USDT
+lock.</p>
 <div class="tbl"><table>
 <thead>
 <tr class="header">
@@ -123,10 +145,20 @@ amount locked.</td>
 <td>About 30 hours</td>
 <td>Unclaimed GRAM can be refunded only to the buyer.</td>
 </tr>
+<tr class="even">
+<td>Buyer’s USDT lock</td>
+<td>About 31 hours</td>
+<td>Unclaimed USDT and the service fee can be refunded only to the Tron
+address that paid them. The TRX network fee is not refunded (section
+5).</td>
+</tr>
 </tbody>
 </table></div>
 <p>If the seller does not respond, the buyer’s GRAM remains locked until
-the GRAM lock expires, approximately 30 hours after payment. Expiry of
+the GRAM lock expires, approximately 30 hours after payment, and the
+buyer’s USDT until the USDT lock expires, approximately 31 hours after
+payment; the relayer then refunds the USDT and the service fee
+automatically (section 7). Expiry of
 the 30 minute response window does not permit an early refund. This
 prevents a buyer from recovering the GRAM while still being able to
 claim LUNC locked by the seller.</p>
@@ -138,7 +170,7 @@ like any other and completes the swap if the seller’s lock still leaves
 enough time to claim. If it does not, each party may recover any
 unclaimed funds after its own lock expires.</p>
 <p>The seller’s LUNC lock expires at least 24 hours before the buyer’s
-GRAM lock, providing a claim window after the secret becomes public.
+GRAM or USDT lock, providing a claim window after the secret becomes public.
 Each wallet checks the other party’s lock before proceeding.</p>
 <h2 id="4-offers-reservations-and-seller-commitments">4. Offers,
 reservations and seller commitments</h2>
@@ -155,9 +187,21 @@ refusal function.</p>
 <p><strong>Fixed transaction terms.</strong> The price and amounts are
 determined by the seller’s signed offer. The buyer’s lock commits to
 that offer and the accepted amount.</p>
+<p><strong>Seller’s Tron address.</strong> An offer for USDT is signed
+with the seller’s Terra Classic key and names the Tron address that
+receives the USDT. Delfos Hub does not verify that the seller controls
+that address; the USDT is paid to the address named in the offer.</p>
+<p><strong>Registration of a USDT buy.</strong> For the USDT pair, the
+buyer’s wallet registers each buy with the offers service, signed with
+the buyer’s Terra Classic key, before any Tron signature. A buy that is
+not registered, for whatever reason, including a full limit or a pause of
+the USDT pair, stops before anything is paid. A registration lasts at
+least 30 minutes; once its USDT lock is found on Tron, the offers service
+records the acceptance and notifies the seller even if the buyer has
+closed Frontier.</p>
 <h3 id="when-a-reservation-starts">When a reservation starts</h3>
 <p>A reservation is recorded only after the offers service verifies the
-buyer’s GRAM lock on TON. Selecting an amount or expressing an intention
+buyer’s GRAM lock on TON or USDT lock on Tron. Selecting an amount or expressing an intention
 to buy does not reserve any part of an offer. The reserved amount is
 deducted immediately from the available balance. For example, accepting
 30,000 LUNC from an offer of 100,000 LUNC leaves 70,000 LUNC available
@@ -172,8 +216,8 @@ sold amounts</h3>
 <p>The seller has 30 minutes to respond. If an acceptance remains
 unanswered, its reservation is released at the next scheduled check,
 which runs every 5 minutes. The amount then becomes available in the
-offer again. This release does not unlock the buyer’s GRAM; a refund
-remains subject to expiry of the GRAM lock.</p>
+offer again. This release does not unlock the buyer’s GRAM or USDT; a
+refund remains subject to expiry of the buyer’s lock.</p>
 <p>An acceptance to which the seller has responded is recorded as sold
 by the offers service, even if the swap later fails and the seller
 recovers the LUNC. That amount is not automatically restored to the
@@ -182,17 +226,18 @@ offer’s available balance.</p>
 unanswered buys</h3>
 <p><strong>Seller balance.</strong> An offer is accepted only if the
 seller’s balance covers that offer together with the seller’s other
-offers and pending acceptances. The seller must also maintain sufficient additional LUNC for the burn tax and network gas. A seller may have at most 5 live offers at a time.</p>
+offers and pending acceptances on both pairs. The seller must also maintain sufficient additional LUNC for the burn tax and network gas. A seller may have at most 5 live offers at a time.</p>
 <p><strong>Abuse prevention.</strong> The offers service permits no more
 than 3 waiting acceptances per address and 20 announcements per minute
-per IP address. Each acceptance requires an actual GRAM lock lasting
-approximately 30 hours. Buyers must check their pending transactions
+per IP address. For the USDT pair, a registered buy that has not been
+paid counts toward that limit until its registration ends. Each acceptance requires an actual GRAM or USDT lock
+lasting approximately 30 hours or more. Buyers must check their pending transactions
 before authorising any further payment.</p>
 <p><strong>Unclaimed answers.</strong> If the seller locks LUNC in
 response to an acceptance, the offers service accepts that response, and
 the LUNC is not claimed before the seller’s lock expires, the buyer’s
-Terra Classic address cannot accept offers for 7 days after that lock
-expired. The seller then recovers that LUNC less the burn tax, which the
+Terra Classic address cannot accept offers on either pair for 7 days
+after that lock expired. The seller then recovers that LUNC less the burn tax, which the
 network charges again on the refund, and two network fees. The hold does
 not apply when the seller’s response was refused or not given, including
 because the offer had ended. The wallet checks for a hold before any
@@ -200,8 +245,8 @@ payment. A buyer who could not claim for a
 reason outside their control, for example a change in the burn tax
 between the response and the claim, may ask a team member to lift the
 hold through the support channels in section 11, giving the address and
-the transaction of the GRAM lock. A lifted hold does not reverse the
-refund.</p>
+the transaction of the GRAM or USDT lock. A lifted hold does not reverse
+the refund.</p>
 <p><strong>Unanswered acceptances.</strong> An unanswered acceptance
 counts as a miss. A seller’s offers are hidden when, over the preceding
 30 days, the seller has at least 3 misses and those misses are more than one fifth of all acceptances received in that period, answered or not. Offers become visible
@@ -210,7 +255,7 @@ through additional responses or expiry of older misses from the 30 day
 period. Sellers may enable Telegram alerts in the wallet to help them
 respond on time.</p>
 <p><strong>Buyer commitment.</strong> Accepting an offer commits the
-buyer’s GRAM on chain before the seller is notified. Funds are released
+buyer’s GRAM or USDT on chain before the seller is notified. Funds are released
 through a successful swap or, if unclaimed, through a refund after
 expiry.</p>
 <h2 id="5-fees-and-network-costs">5. Fees and network costs</h2>
@@ -240,6 +285,31 @@ is returned to the buyer, except 0.01 GRAM retained in the closed lock
 for storage.</td>
 </tr>
 <tr class="odd">
+<td>Service fee, USDT pair</td>
+<td>Buyer, in USDT</td>
+<td>0.3% of the transaction amount, with a minimum of 1 USDT. Placed in
+the buyer’s USDT lock and paid to the Delfos Hub treasury at the
+recipient address displayed in the application when the swap
+completes.</td>
+</tr>
+<tr class="even">
+<td>Tron network fee</td>
+<td>Buyer, in TRX</td>
+<td>Quoted when the buyer accepts an offer, from the current cost of
+Tron energy and whether the seller’s and the treasury’s Tron addresses
+already hold USDT, and shown before signing; if it rises before the
+buyer signs, the new amount is shown again first. Paid to the relayer within the
+lock transaction; it pays for the relayer’s claim or refund on Tron.
+Not refunded if the swap is refunded.</td>
+</tr>
+<tr class="odd">
+<td>Tron transaction costs</td>
+<td>Buyer, in TRX</td>
+<td>The energy and bandwidth of the approval and the lock, charged by the
+Tron network to the buyer’s Tron wallet, and of a refund the buyer
+sends. The wallet shows the TRX to keep before the first signature.</td>
+</tr>
+<tr class="even">
 <td>Terra Classic burn tax</td>
 <td>Seller, in LUNC</td>
 <td>The current network rate, added to the seller’s lock. If the lock
@@ -259,7 +329,13 @@ in LUNC when the wallet claims directly.</td>
 </tbody>
 </table></div>
 <p>The service fee is payable only upon completion of a swap. A refunded
-GRAM lock returns the service fee in full. Network fees and the Terra
+GRAM or USDT lock returns the service fee in full. If a USDT swap is
+refunded, the USDT and the service fee come back; the TRX network fee
+does not, as it pays for the refund. The relayer sends that refund
+automatically (section 7). If the buyer sends it from their own Tron
+wallet instead, that wallet also pays the
+refund transaction’s energy in TRX, in addition to the network fee
+already paid. Network fees and the Terra
 Classic burn tax are determined by the respective networks, may change
 and are not refunded merely because a swap does not complete. No other
 service fee is charged.</p>
@@ -273,14 +349,20 @@ verifying the seller’s lock. On a phone, including inside Telegram, the
 wallet must stay on screen, because a phone may stop a page that is in
 the background; on a computer, an open browser tab in the background is
 sufficient. A seller’s wallet that remains open likewise claims the GRAM
-if the relayer has not. The fallback procedures and dependencies below continue to
+if the relayer has not. Frontier holds no Tron key and does not claim
+USDT for the seller; see "On Tron" below. The fallback procedures and dependencies below continue to
 apply.</p>
 <p><strong>Functions.</strong> The relayer uses the secret supplied by
-the buyer’s wallet to claim LUNC for the buyer, then releases GRAM to
-the seller. It also submits refunds after expiry for the swaps it is aware of, which are the swaps a seller has answered.</p>
+the buyer’s wallet to claim LUNC for the buyer, then releases GRAM or
+USDT to the seller. It also submits refunds after expiry: on the GRAM
+pair, for the swaps it is aware of, which are the swaps a seller has
+answered; on the USDT pair, for every USDT lock recorded by the offers
+service, whether the seller answered or not. It keeps the USDT locks to
+refund in its own storage, so they survive a restart, and confirms each
+refund on Tron.</p>
 <p><strong>Payout restrictions.</strong> The relayer cannot redirect
 contract payouts. Claimed LUNC is paid only to the buyer, claimed GRAM
-only to the seller, and refunds only to the party that originally locked
+or USDT only to the seller and the service fee only to the treasury, and refunds only to the party that originally locked
 the funds. These restrictions do not eliminate the dependencies
 associated with secret handling and transaction timing.</p>
 <p><strong>Timing and availability.</strong> The relayer is intended to
@@ -289,6 +371,13 @@ seller can still claim the GRAM. If the relayer becomes unavailable
 before the secret has been disclosed, unclaimed funds remain refundable
 after expiry. If the secret is already public, the seller’s wallet can
 claim the GRAM before the GRAM lock expires.</p>
+<p><strong>On Tron.</strong> The relayer pays the Tron energy of its
+claims and refunds from the TRX network fee received with each USDT
+lock. A claim on the Tron swap contract may be sent by anyone and pays
+only the seller’s Tron address and the treasury. If the secret is
+public and the relayer has not claimed, the seller can claim the USDT
+with any Tron wallet holding a small amount of TRX, before the USDT lock
+expires.</p>
 <p><strong>Secret handling.</strong> A buyer who supplies the secret to
 the relayer relies on it not to disclose that secret without claiming
 the LUNC. As a fallback, if the relayer has not claimed within a few
@@ -299,10 +388,23 @@ while enough time remains on the seller’s lock.</p>
 the relayer endpoint built into the application.</p>
 <h2 id="7-refunds-and-recovery">7. Refunds and recovery</h2>
 <p>If a swap does not complete, funds that remain unclaimed may be
-refunded after the relevant lock expires. For the swaps it is aware of (those a seller has answered), the relayer submits refunds automatically. When a seller never answers an acceptance, which is the most common case, nothing is refunded automatically: the buyer requests the refund in Frontier after the GRAM lock expires. Users may always initiate a refund in Frontier:</p>
+refunded after the relevant lock expires. On the USDT pair, the relayer
+refunds every expired USDT lock recorded by the offers service, including
+when the seller never answered: the USDT and the service fee return to
+the address that paid them, with no further signature by the buyer. On
+the GRAM pair, the relayer refunds the swaps it is aware of (those a
+seller has answered); when a seller never answers, which is the most
+common case, the buyer requests the refund in Frontier after the GRAM
+lock expires. Users may always initiate a refund in Frontier:</p>
 <ul>
 <li><p>Buyer: select "Get my GRAM back" after the GRAM lock expires. The
 lock pays its own network fee; no separate payment is required.</p></li>
+<li><p>Buyer, USDT pair, if the relayer has not refunded: select
+"Get my USDT back" after the USDT lock expires, with a Tron wallet connected. The refund transaction is signed
+in that wallet, which pays its Tron energy in TRX. Any Tron wallet may
+send it: the contract pays the USDT and the service fee only to the
+address that paid them. If a refund attempt fails, Frontier offers it
+again.</p></li>
 <li><p>Seller: select "Refund" after the LUNC lock expires. The
 transaction requires a small amount of LUNC for network gas, and the
 network charges the burn tax again on the refunded LUNC.</p></li>
@@ -310,14 +412,16 @@ network charges the burn tax again on the refunded LUNC.</p></li>
 <p>Anyone may submit a refund transaction, but the contract pays only
 the original depositor. Refunds therefore remain possible if Frontier or
 the relayer is unavailable. The relevant contract can be identified
-using the buyer’s lock address or the seller’s lock number recorded in
-the transaction history.</p>
+using the buyer’s lock address on TON, the buyer’s lock identifier on
+Tron or the seller’s lock number recorded in the transaction
+history.</p>
 <p><strong>Local wallet data.</strong> The buyer’s wallet stores the
 swap secret on the device that created it and supplies it to the relayer
 when using that service. The wallet recovery phrase does not restore the
 locally stored swap secret. Loss of that local data may prevent
-completion, but any GRAM that remains unclaimed can be refunded after
-the lock expires.</p>
+completion, but any GRAM or USDT that remains unclaimed can be refunded
+after the lock expires. The buyer’s Tron wallet does not hold the swap
+secret.</p>
 <h2 id="8-your-responsibilities">8. Your responsibilities</h2>
 <p><strong>Recovery phrase and PIN.</strong> Keep your recovery phrase
 and PIN confidential and secure. Delfos Hub cannot recover a lost phrase
@@ -329,6 +433,15 @@ Transactions recorded on chain are final.</p>
 correct TON address under their control to receive GRAM. Exchange
 deposit addresses should be avoided because an exchange may not credit
 transfers received from a smart contract.</p>
+<p><strong>Seller’s Tron address.</strong> The seller who accepts USDT
+must provide a correct Tron address under their control that can receive
+USDT (TRC-20). Exchange deposit addresses should be avoided for the same
+reason. An address frozen by the USDT issuer still receives the USDT but
+cannot move it until the freeze is lifted (section 9).</p>
+<p><strong>Buyer’s Tron wallet.</strong> The buyer who pays in USDT must
+keep enough TRX in the paying Tron wallet for the approval, the lock and
+the network fee, as shown before signing, and should use a Tron wallet
+they control and trust.</p>
 <p><strong>Seller response.</strong> Maintain enough LUNC to fund the
 lock, burn tax and gas, and respond to valid acceptances within 30
 minutes.</p>
@@ -351,13 +464,28 @@ owner or upgrade mechanism. The team continues to address errors and
 potential exploits. Code may nevertheless contain flaws that result in
 losses. Responsibility and compensation for system malfunctions are
 addressed in section 11.</p>
-<p><strong>Networks.</strong> TON or Terra Classic may stop operating
+<p><strong>Networks.</strong> TON, Tron or Terra Classic may stop operating
 temporarily, experience delays or change network rules, fees or burn
 taxes. Delays close to an expiry time may prevent a swap from
 completing.</p>
 <p><strong>Locked funds.</strong> If the seller does not respond, the
-buyer’s GRAM remains locked for approximately 30 hours, as explained in
-section 3.</p>
+buyer’s GRAM remains locked for approximately 30 hours and the buyer’s
+USDT for approximately 31 hours, as explained in section 3.</p>
+<p><strong>USDT issuer controls.</strong> The issuer of USDT can freeze
+any Tron address and can pause USDT. A frozen seller, buyer or treasury
+address still receives its payout, but cannot move the USDT while frozen,
+and the issuer may destroy the balance of a frozen address. A frozen
+buyer address cannot lock USDT. If the issuer freezes the swap contract
+or pauses USDT, no claim or refund can be made while that lasts, and
+funds held in the contract could be lost if the issuer destroys its
+balance. If the service fee cannot be paid to the treasury when a swap
+completes, the seller is still paid and the fee stays in the contract
+for the treasury. Delfos Hub cannot lift a freeze or a pause.</p>
+<p><strong>Tron wallets and WalletConnect.</strong> The USDT pair relies
+on the buyer’s own Tron wallet, a third-party application, to sign
+transactions, and on the WalletConnect relay service to connect a wallet
+on another device. Their failure, delay or compromise may prevent or
+affect a swap. Verify in the Tron wallet what you sign.</p>
 <p><strong>Market prices.</strong> The price is fixed when an offer is
 accepted. Market prices may change while a swap is pending.</p>
 <p><strong>Relayer and claim timing.</strong> Timely claims depend on
@@ -378,7 +506,13 @@ information:</p>
 and transaction states. Wallet keys remain on your device; secret
 transmission to the relayer is described in section 6.</p>
 <p>Offers service hosted on Cloudflare: offers and acceptances,
-including the associated wallet addresses, amounts and timestamps.</p>
+including the associated wallet addresses, amounts and timestamps. For
+the USDT pair this includes the seller’s receiving Tron address, the
+buyer’s paying Tron address and the terms of each USDT lock.</p>
+<p>WalletConnect: when a Tron wallet is connected through WalletConnect,
+the connection passes through the WalletConnect relay operated by Reown,
+which processes the connection data, including your Tron address and IP
+address, under its own policies.</p>
 <p>Optional Telegram alerts: the association between your wallet address
 and Telegram account, used to send notifications. Disabling alerts
 deletes that association immediately.</p>
@@ -389,7 +523,7 @@ relayer receives the secret before claiming, as described in section
 <p>Hosting providers and public blockchain nodes: your IP address may be
 visible to the providers and nodes contacted by the wallet and is
 processed under their respective policies.</p>
-<p>Public blockchains: locks, wallet addresses, amounts and published
+<p>Public blockchains: locks, wallet addresses, amounts, network fees and published
 secrets are public and permanently recorded. These records cannot be
 deleted by Delfos Hub.</p>
 <p>The swap does not include analytics or tracking. Requests concerning
@@ -483,11 +617,16 @@ advice.</p>
 amendments and closure</h2>
 <p><strong>Transaction limits.</strong> Applicable transaction limits
 are those activated and displayed in the service before a transaction is
-initiated. During the launch period, each swap must be between 5 and 500 GRAM; the offers service and Frontier both enforce this range.</p>
+initiated. During the launch period, each GRAM swap must be between 5 and 500 GRAM, and each USDT swap must be between 100 and 500 USDT; the offers service and Frontier both enforce these ranges.</p>
 <p><strong>Changes to service parameters.</strong> Delfos Hub may change
 transaction limits, time limits and service fees for new offers and
 swaps. A swap already initiated remains subject to the immutable
 parameters recorded in its locks.</p>
+<p><strong>Pause of the USDT pair.</strong> Delfos Hub may pause new
+USDT swaps at any time, for example during an incident. While paused, the
+wallet stops before registering or paying a new buy and shows the reason;
+buys already registered or locked continue to payment or refund, and the
+relayer keeps completing and refunding open swaps.</p>
 <p><strong>Amendments to these terms.</strong> Changes will be announced
 in the application and through the official Telegram channel before they
 take effect. The announcement will specify the effective date. Each
