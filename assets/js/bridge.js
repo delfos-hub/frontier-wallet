@@ -17,6 +17,7 @@
    the mailbox asks, read again whenever the amount, token or network change. */
 import { LCD, esc } from './chain.js';
 import { $, buzz } from './shell.js';
+import { currentLang, formatRaw, parseAmount } from './amount.js';
 import { S } from './state.js';
 import { refreshBalances } from './tokens.js';
 import { dryRunSwap, sendSwap } from './tx.js';
@@ -128,10 +129,40 @@ const pill = (txt, cls) => '<span class="br-pill' + (cls ? ' ' + cls : '') + '">
 const dot = '<span class="br-dot"></span>';
 
 /* ---------- state ---------- */
-const F = { chain: 'ethereum', tok: 'LUNC', amount: '', rcpt: '', bal: null, fee: null, feeErr: false };
+const F = { chain: 'ethereum', tok: 'LUNC', amount: '', rcpt: '', bal: null, balKey: '', fee: null, feeKey: '', feeErr: false };
 const addrOf = () => S.ADDR || (S.SAVED && S.SAVED.addr) || '';
-const toMicro = v => { const m = String(v || '').replace(/[\s,]/g, '').match(/^(\d*)(?:\.(\d{0,6}))?$/); return m && (m[1] || m[2]) ? BigInt(m[1] || '0') * 1000000n + BigInt((m[2] || '').padEnd(6, '0') || '0') : null; };
-const fromMicro = (n, d = 2) => (Number(n) / 1e6).toLocaleString('en-US', { maximumFractionDigits: d });
+/* Amounts go through the wallet's own amount.js (#103 review): typed in the
+   interface language ("1,5" in French is one and a half, not fifteen), read
+   once into base units, and shown back with every digit, down to one micro. */
+const DEC = 6;
+function amountRaw(text, lang){ try { return BigInt(parseAmount(text, DEC, lang)); } catch (e) { return null; } }
+function amountErr(text, lang){
+  if (!String(text || '').trim()) return '';
+  try { parseAmount(text, DEC, lang); return ''; } catch (e) { return e.code === 'empty' ? '' : e.message; }
+}
+const showRaw = (n, lang) => formatRaw(n, DEC, lang || currentLang());
+const toMicro = v => amountRaw(v, currentLang());
+const fromMicro = n => showRaw(n);
+// big figures (a route's locked total) in whole coins
+const fromMicroWhole = n => showRaw((BigInt(n) / 1000000n) * 1000000n);
+
+/* A reply counts only for the inputs it was asked for (#103 review): every
+   request takes a ticket, and a reply is used only if its ticket is still the
+   latest and the inputs are still the same. A LUNC balance that comes back
+   after the switch to USTC, or an Ethereum fee after the switch to Solana, is
+   dropped. */
+function gate(){
+  let seq = 0;
+  return { take: key => ({ key, n: ++seq }), ok: (t, keyNow) => t.n === seq && t.key === keyNow };
+}
+const balKey = () => addrOf() + '|' + F.tok;
+const quoteKey = () => F.tok + '|' + F.chain + '|' + String(toMicro(F.amount) || 0n);
+// what the fee tile says: the quote only for the inputs on screen
+function feeView(f, keyNow){
+  if (f.fee != null && f.feeKey === keyNow) return 'live';
+  return f.feeErr && f.feeKey === keyNow ? 'error' : 'loading';
+}
+const balReady = () => F.bal != null && F.balKey === balKey();
 
 function init(){
   sec.innerHTML =
@@ -151,7 +182,7 @@ function init(){
           '<div class="br-form-top"><span class="br-pair"><img id="br-tok-ico" alt="" width="40" height="40"><span id="br-pair-chain"></span></span>' +
             '<div class="br-form-t"><b id="br-title"></b><span id="br-sub"></span></div>' + pill(dot + 'Live route') + '</div>' +
           '<div class="br-seg" role="radiogroup" aria-label="Token"><button type="button" role="radio" data-tok="LUNC">LUNC</button><button type="button" role="radio" data-tok="USTC">USTC</button></div>' +
-          '<div class="br-row2"><div class="br-tile br-amt"><label class="br-lb" for="br-amount">Amount</label><input id="br-amount" inputmode="decimal" autocomplete="off" placeholder="0"><span class="br-unit" id="br-unit"></span><button type="button" class="br-max" id="br-max">MAX</button></div>' +
+          '<div class="br-row2"><div class="br-tile br-amt"><label class="br-lb" for="br-amount">Amount</label><input id="br-amount" inputmode="decimal" autocomplete="off" placeholder="0"><span class="br-unit" id="br-unit"></span><button type="button" class="br-max" id="br-max">MAX</button><p class="br-amt-err" id="br-amt-err" hidden></p></div>' +
             '<div class="br-tile"><span class="br-lb">Available</span><b class="br-v" id="br-bal">—</b></div></div>' +
           '<div class="br-tile br-rcpt"><div class="br-rcpt-in"><label class="br-lb" for="br-rcpt" id="br-rcpt-l"></label><input id="br-rcpt" autocomplete="off" spellcheck="false"></div><span id="br-rcpt-ok"></span></div>' +
           '<div class="br-tiles"><div class="br-tile"><span class="br-lb">You receive</span><b class="br-v" id="br-recv">—</b></div>' +
@@ -178,17 +209,19 @@ function init(){
   sec.querySelectorAll('.r').forEach((el, i) => el.style.setProperty('--i', i));
 
   sec.querySelectorAll('.br-net').forEach(b => b.addEventListener('click', () => { if (SEND.busy) return; F.chain = b.dataset.chain; drop(); draw(); requote(); }));
-  sec.querySelectorAll('.br-seg button').forEach(b => b.addEventListener('click', () => { if (SEND.busy) return; F.tok = b.dataset.tok; F.bal = null; drop(); draw(); loadBal(); requote(); }));
+  sec.querySelectorAll('.br-seg button').forEach(b => b.addEventListener('click', () => { if (SEND.busy) return; F.tok = b.dataset.tok; drop(); draw(); loadBal(); requote(); }));
   $('#br-amount').addEventListener('input', e => { F.amount = e.target.value; drop(); drawNums(); requote(); });
   $('#br-rcpt').addEventListener('input', e => { F.rcpt = e.target.value; drop(); drawRcpt(); drawGo(); });
   $('#br-go').addEventListener('click', press);
   $('#br-max').addEventListener('click', () => {
-    if (F.bal == null) return;
-    // LUNC pays the fee and the gas too, so MAX leaves room for both
+    // only with this token's and this wallet's own balance, and for LUNC a
+    // current fee: MAX leaves room for the fee and the gas
+    if (!balReady()) return;
+    if (F.tok === 'LUNC' && feeView(F, quoteKey()) !== 'live') return;
     let m = F.bal;
-    if (F.tok === 'LUNC') m -= (F.fee || 0n) + BigInt(GAS_EST * 2) * 1000000n;
+    if (F.tok === 'LUNC') m -= F.fee + BigInt(GAS_EST * 2) * 1000000n;
     if (m < 0n) m = 0n;
-    F.amount = (Number(m) / 1e6).toFixed(6).replace(/\.?0+$/, '');
+    F.amount = formatRaw(m, DEC, currentLang(), { group: false });
     $('#br-amount').value = F.amount; drop(); drawNums(); requote();
   });
   draw();
@@ -221,7 +254,12 @@ function draw(){
   $('#br-eta').textContent = C.eta;
   drawRcpt(); drawNums(); drawBal();
 }
-function drawBal(){ $('#br-bal').textContent = F.bal == null ? '—' : fromMicro(F.bal, 2) + ' ' + F.tok; drawGo(); }
+function drawBal(){
+  $('#br-bal').textContent = balReady() ? fromMicro(F.bal) + ' ' + F.tok : '—';
+  const mx = $('#br-max');
+  mx.disabled = !balReady() || (F.tok === 'LUNC' && feeView(F, quoteKey()) !== 'live');
+  drawGo();
+}
 function drawRcpt(){
   const box = $('#br-rcpt-ok'); const C = CHAINS[F.chain];
   if (!F.rcpt.trim()) { box.innerHTML = ''; return; }
@@ -232,38 +270,54 @@ function drawRcpt(){
 }
 function drawNums(){
   const m = toMicro(F.amount);
-  $('#br-recv').textContent = m && m > 0n ? fromMicro(m, 2) + ' ' + F.tok : '—';
+  $('#br-recv').textContent = m && m > 0n ? fromMicro(m) + ' ' + F.tok : '—';
+  const ae = $('#br-amt-err'), why = amountErr(F.amount, currentLang());
+  ae.textContent = why; ae.hidden = !why;
   const fee = $('#br-fee');
-  if (F.fee != null) fee.innerHTML = esc(fromMicro(F.fee, 2)) + ' LUNC' + pill('Live', 'soft tiny');
-  else fee.textContent = F.feeErr ? 'Unavailable' : '…';
+  const v = feeView(F, quoteKey());
+  if (v === 'live') fee.innerHTML = esc(fromMicro(F.fee)) + ' LUNC' + pill('Live', 'soft tiny');
+  else if (v === 'error') fee.textContent = 'Unavailable';
+  else fee.innerHTML = '<span class="br-wait">Updating\u2026</span>';
   const cost = $('#br-cost');
   // the gas from the simulation once there is one; before it, the usual amount
-  const gasTxt = SEND.plan ? fromMicro(BigInt(SEND.plan.gasFee), 2) + ' LUNC (simulated)' : 'about ' + GAS_EST + ' LUNC';
-  cost.textContent = F.fee != null ? 'Plus network gas on Terra Classic, ' + gasTxt + '. Paid above the quote is not refunded, so the transfer attaches exactly this fee.' : '';
+  const gasTxt = SEND.plan ? fromMicro(BigInt(SEND.plan.gasFee)) + ' LUNC (simulated)' : 'about ' + GAS_EST + ' LUNC';
+  cost.textContent = v === 'live' ? 'Plus network gas on Terra Classic, ' + gasTxt + '. Paid above the quote is not refunded, so the transfer attaches exactly this fee.' : '';
   drawGo();
 }
 
 /* ---------- live data ---------- */
-let qSeq = 0, qTimer = null;
+const QUOTE = gate(), BAL = gate();
+let qTimer = null;
 function requote(){
+  // the old fee goes the moment its inputs change, not when the new one lands
   clearTimeout(qTimer);
+  F.fee = null; F.feeErr = false; F.feeKey = '';
+  const t = QUOTE.take(quoteKey());
+  drawNums(); drawBal();
   qTimer = setTimeout(async () => {
-    const my = ++qSeq;
     const m = toMicro(F.amount); const micro = m && m > 0n ? m : 1000000n;
-    try { const q = await quote(F.tok, F.chain, micro); if (my === qSeq) { F.fee = q; F.feeErr = false; drawNums(); } }
-    catch (e) { if (my === qSeq) { F.fee = null; F.feeErr = true; drawNums(); } }
+    let q = null, bad = false;
+    try { q = await quote(F.tok, F.chain, micro); } catch (e) { bad = true; }
+    if (!QUOTE.ok(t, quoteKey())) return;
+    F.fee = q; F.feeErr = bad; F.feeKey = t.key;
+    drawNums(); drawBal();
   }, 350);
 }
 async function loadBal(){
+  F.bal = null; F.balKey = ''; drawBal();
   const a = addrOf(); if (!a) return;
-  try { F.bal = await bankOf(a, ROUTES[F.tok].denom); } catch (e) { F.bal = null; }
-  try { F.lunc = F.tok === 'LUNC' ? F.bal : await bankOf(a, 'uluna'); } catch (e) { F.lunc = null; }
+  const t = BAL.take(balKey());
+  let v = null, lunc = null;
+  try { v = await bankOf(a, ROUTES[F.tok].denom); } catch (e) {}
+  try { lunc = F.tok === 'LUNC' ? v : await bankOf(a, 'uluna'); } catch (e) {}
+  if (!BAL.ok(t, balKey())) return;
+  F.bal = v; F.balKey = v == null ? '' : t.key; F.lunc = lunc;
   drawBal();
 }
 async function routes(){
   const box = $('#br-routes');
   const row = (tok, locked) => '<div class="br-rt r"><img src="' + ROUTES[tok].icon + '" alt="" width="40" height="40"><div><b>' + tok + '</b><span>' +
-    (locked == null ? 'Locked on Terra Classic' : fromMicro(locked, 0) + ' ' + tok + ' locked on Terra Classic') + '</span></div>' +
+    (locked == null ? 'Locked on Terra Classic' : fromMicroWhole(locked) + ' ' + tok + ' locked on Terra Classic') + '</span></div>' +
     '<span class="br-rt-n">' + Object.keys(CHAINS).map(k => chainSvg(k, 22)).join('') + '</span></div>';
   box.innerHTML = row('LUNC', null) + row('USTC', null);
   const [a, b] = await Promise.all(['LUNC', 'USTC'].map(t => bankOf(ROUTES[t].warp, ROUTES[t].denom).catch(() => null)));
@@ -292,12 +346,17 @@ function blocker(){
   const m = toMicro(F.amount);
   if (!addrOf()) return 'Open a wallet first';
   if (!S.MNEMONIC) return 'Unlock the wallet to send (a watched address cannot)';
+  const why = amountErr(F.amount, currentLang());
+  if (why) return why;
   if (!m || m <= 0n) return 'Enter an amount';
   if (!to32(F.chain, F.rcpt)) return 'Enter the recipient on ' + CHAINS[F.chain].short;
   if (isRouteContract(F.chain, F.rcpt)) return 'That is the token contract: coins sent there are lost. Use your wallet address';
-  if (F.fee == null) return F.feeErr ? 'The fee quote is unavailable' : 'Getting the fee…';
-  if (F.bal != null && F.tok === 'LUNC' && m + F.fee + GAS_ROOM > F.bal) return 'Not enough LUNC for the amount, fee and gas';
-  if (F.bal != null && F.tok !== 'LUNC' && m > F.bal) return 'Not enough ' + F.tok;
+  // a fee and a balance only for what is on screen now (#103 review)
+  const fv = feeView(F, quoteKey());
+  if (fv !== 'live') return fv === 'error' ? 'The fee quote is unavailable' : 'Getting the fee…';
+  if (!balReady()) return 'Getting your balance…';
+  if (F.tok === 'LUNC' && m + F.fee + GAS_ROOM > F.bal) return 'Not enough LUNC for the amount, fee and gas';
+  if (F.tok !== 'LUNC' && m > F.bal) return 'Not enough ' + F.tok;
   if (F.lunc != null && F.tok !== 'LUNC' && F.fee + GAS_ROOM > F.lunc) return 'Not enough LUNC for the fee and gas';
   return '';
 }
@@ -325,12 +384,12 @@ function drawReview(){
   const row = (k, v, strong) => '<div class="br-rv-row' + (strong ? ' strong' : '') + '"><span>' + k + '</span><b>' + v + '</b></div>';
   const r = $('#br-review');
   r.innerHTML = '<div class="br-rv-h">' + pill(dot + 'Simulated') + '<span>Check it before you send</span></div>' +
-    row('You send', esc(fromMicro(m, 6)) + ' ' + F.tok) +
-    row('Arrives on ' + esc(C.name), esc(fromMicro(m, 6)) + ' ' + F.tok) +
+    row('You send', esc(fromMicro(m)) + ' ' + F.tok) +
+    row('Arrives on ' + esc(C.name), esc(fromMicro(m)) + ' ' + F.tok) +
     row('To', '<code>' + esc(F.rcpt.trim()) + '</code>') +
-    row('Delivery fee', esc(fromMicro(SEND.fee, 6)) + ' LUNC') +
-    row('Network gas', esc(fromMicro(gas, 2)) + ' LUNC') +
-    row('Total from this wallet', esc(fromMicro(totalLunc, 2)) + ' LUNC' + (F.tok !== 'LUNC' ? ' + ' + esc(fromMicro(m, 6)) + ' ' + F.tok : ''), true) +
+    row('Delivery fee', esc(fromMicro(SEND.fee)) + ' LUNC') +
+    row('Network gas', esc(fromMicro(gas)) + ' LUNC') +
+    row('Total from this wallet', esc(fromMicro(totalLunc)) + ' LUNC' + (F.tok !== 'LUNC' ? ' + ' + esc(fromMicro(m)) + ' ' + F.tok : ''), true) +
     '<p class="br-rv-n">The recipient needs ' + C.gas + ' on ' + esc(C.name) + ' to move the tokens later. A transfer cannot be called back once it is sent.</p>';
   r.hidden = false;
 }
@@ -342,7 +401,7 @@ async function review(){
     const st = steps(fee);
     const plan = await dryRunSwap(addrOf(), st, S.MNEMONIC);
     SEND.fee = fee; SEND.steps = st; SEND.plan = plan;
-    F.fee = fee;
+    F.fee = fee; F.feeKey = quoteKey(); F.feeErr = false;
     drawReview();
   } catch (e) { SEND.plan = null; err('Not possible right now: ' + String(e.message || e)); buzz('error'); }
   SEND.busy = ''; drawNums();
@@ -368,8 +427,8 @@ async function press(){
     // and a higher one goes back to the review instead of being signed
     const now = await quote(F.tok, F.chain, toMicro(F.amount));
     if (now > SEND.fee) {
-      SEND.busy = ''; SEND.plan = null; F.fee = now; $('#br-review').hidden = true;
-      err('The delivery fee went up to ' + fromMicro(now, 2) + ' LUNC. Review again.'); drawNums(); return;
+      SEND.busy = ''; SEND.plan = null; F.fee = now; F.feeKey = quoteKey(); $('#br-review').hidden = true;
+      err('The delivery fee went up to ' + fromMicro(now) + ' LUNC. Review again.'); drawNums(); return;
     }
     sent = await sendSwap(signer, SEND.steps, S.MNEMONIC, undefined, '', SEND.plan.gasFee,
       hash => { t.hash = hash; t.state = 'sent'; save(t); drawFlight(); });
@@ -387,7 +446,7 @@ async function press(){
   save(t); drawFlight(); watch();
   const C = CHAINS[t.chain];
   notify({ key: 'bridge:' + sent.hash, wallet: signer, kind: bad ? 'warn' : (res ? 'success' : 'info'), label: 'Bridge',
-    title: bad ? 'Not sent: ' + t.tok + ' to ' + C.name : fromMicro(BigInt(t.amount), 6) + ' ' + t.tok + ' on its way to ' + C.name,
+    title: bad ? 'Not sent: ' + t.tok + ' to ' + C.name : fromMicro(BigInt(t.amount)) + ' ' + t.tok + ' on its way to ' + C.name,
     text: bad ? t.error : (res ? 'Left Terra Classic in block ' + res.height + '. It lands on ' + C.name + ' in about a minute.' : 'Accepted by the network, not in a block yet.') });
   document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash, addr: signer } }));
   try { refreshBalances(true, ['native:uluna', 'native:uusd']); } catch (e) {}
@@ -422,7 +481,7 @@ function drawFlight(){
     const slow = left && Date.now() - t.at > 30 * 60000;
     const step = (txt, cls) => '<div class="br-st' + (cls ? ' ' + cls : '') + '"><i></i><span>' + txt + '</span></div>';
     return '<div class="br-card br-fl">' +
-      '<div class="br-fl-h"><b>' + esc(fromMicro(BigInt(t.amount), 6)) + ' ' + t.tok + ' → ' + esc(C.name) + '</b>' +
+      '<div class="br-fl-h"><b>' + esc(fromMicro(BigInt(t.amount))) + ' ' + t.tok + ' → ' + esc(C.name) + '</b>' +
       pill(dot + (slow ? 'Taking longer than usual' : left ? 'Crossing networks' : 'Waiting for the block'), slow ? 'warn' : '') + '</div>' +
       '<div class="br-track"><img src="' + ROUTES[t.tok].icon + '" alt="" width="34" height="34"><div class="br-line"><div class="br-flow"></div>' +
         '<div class="br-fill" style="width:' + at + '%"></div><div class="br-pkt" style="--to:' + at + '%"></div></div>' + chainSvg(t.chain, 34) + '</div>' +
@@ -502,7 +561,7 @@ function watch(){
       save(t); drawFlight();
       const C = CHAINS[t.chain];
       notify({ key: 'bridge-in:' + t.hash, wallet: t.wallet, kind: 'success', label: 'Bridge',
-        title: fromMicro(BigInt(t.amount), 6) + ' ' + t.tok + ' arrived on ' + C.name,
+        title: fromMicro(BigInt(t.amount)) + ' ' + t.tok + ' arrived on ' + C.name,
         text: 'Delivered in ' + Math.max(1, Math.round((t.doneAt - t.at) / 60000)) + ' min to ' + t.rcpt.slice(0, 6) + '…' + t.rcpt.slice(-4) + '.' });
     }
     ASKING = false;
@@ -518,7 +577,7 @@ function drawRecent(list){
     const mins = ok && t.doneAt ? ' · ' + Math.max(1, Math.round((t.doneAt - t.at) / 60000)) + ' min' : '';
     return '<div class="br-rc-c"><div class="br-rc-t"><b>' + t.tok + ' → ' + C.short + '</b>' +
       pill(ok ? 'Delivered' : 'Not sent', ok ? 'soft' : 'warn tiny') + '</div>' +
-      '<b class="br-v">' + esc(fromMicro(BigInt(t.amount), 6)) + ' ' + t.tok + '</b>' +
+      '<b class="br-v">' + esc(fromMicro(BigInt(t.amount))) + ' ' + t.tok + '</b>' +
       '<span class="br-rc-m">' + when(t) + mins + '</span>' +
       (ok ? '<a class="br-rc-a" href="' + C.scan + tokOn + '" target="_blank" rel="noopener">' + t.tok + ' token on ' + C.short + ' ↗</a>'
           : '<span class="br-rc-m">' + esc(t.error || '') + '</span>') +

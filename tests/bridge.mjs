@@ -1,4 +1,8 @@
-/* The recipient of a bridge transfer, as the warp route reads it.
+/* Bridge regressions. The recipient of a bridge transfer, as the warp route
+   reads it; and the #103 review cases (amount language and precision, stale
+   balance and fee replies), further down.
+
+   The recipient of a bridge transfer, as the warp route reads it.
 
    A wrong encoding here sends coins to an address nobody holds, so the two
    forms are checked against values worked out independently: an EVM address
@@ -11,6 +15,7 @@
 */
 import fs from 'fs';
 import path from 'path';
+import { formatRaw, parseAmount, currentLang } from '../assets/js/amount.js';
 
 let pass = 0, fail = 0;
 function ok(name, cond, more){
@@ -74,6 +79,63 @@ ok('no event, no id', msgIdOf({ events: [{ type: 'transfer', attributes: [] }] }
   ok('a Solana recipient reads back as base58', sol.rcpt === 'Dd3ajD8WbEyx7z3HqPnDyvUgFqEBzvF1VePjYd1NGnbr', sol.rcpt);
   ok('another contract with the same message is not the bridge', br(Object.assign({}, m, { contract: 'terra1other' }), 'transfer_remote') === null);
 }
+
+// #103 review (Nans): language and precision, stale balance replies, stale fees
+function lift2(start){
+  const i = src.indexOf(start);
+  if (i < 0) throw new Error('not found: ' + start);
+  if (start.startsWith('const ') && !src.slice(i, src.indexOf('\n', i)).includes('{')) return src.slice(i, src.indexOf('\n', i));
+  let d = 0, j = src.indexOf('{', i);
+  for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && !--d) break; }
+  return src.slice(i, j + 1) + (start.startsWith('const') ? ';' : '');
+}
+const codeR = [lift2('const DEC ='), lift2('function amountRaw('), lift2('function amountErr('), lift2('const showRaw ='), lift2('function gate('), lift2('function feeView(')].join('\n');
+const RB = new Function('parseAmount', 'formatRaw', 'currentLang', codeR + '\nreturn { amountRaw, amountErr, showRaw, gate, feeView };')(parseAmount, formatRaw, currentLang);
+
+// 1. language and precision
+ok('French "1,5" is 1.5 LUNC, not 15', RB.amountRaw('1,5', 'fr') === 1500000n, String(RB.amountRaw('1,5', 'fr')));
+ok('English "1.5" is 1.5', RB.amountRaw('1.5', 'en') === 1500000n);
+ok('"0.001" is read as 1000 micro', RB.amountRaw('0.001', 'en') === 1000n);
+ok('and shown back as 0.001, not 0', RB.showRaw(1000n, 'en') === '0.001', RB.showRaw(1000n, 'en'));
+ok('one micro-unit round-trips', RB.showRaw(RB.amountRaw('0.000001', 'en'), 'en') === '0.000001');
+ok('in French too', RB.showRaw(RB.amountRaw('0,000001', 'fr'), 'fr') === '0,000001', RB.showRaw(RB.amountRaw('0,000001', 'fr'), 'fr'));
+ok('a fee is shown with every digit', RB.showRaw(3644617303n, 'en') === '3,644.617303', RB.showRaw(3644617303n, 'en'));
+ok('more decimals than the token has is refused, not cut', RB.amountRaw('0.0000001', 'en') === null && /decimals/.test(RB.amountErr('0.0000001', 'en')));
+ok('"12,345" in English is a question, not 12.345', RB.amountRaw('12,345', 'en') === null && RB.amountErr('12,345', 'en') !== '');
+ok('an empty field is no error', RB.amountErr('', 'en') === '');
+
+// 2. a balance reply for another token is dropped
+{
+  const G = RB.gate();
+  const lunc = G.take('terra1me|LUNC');          // asked, still on its way
+  const ustc = G.take('terra1me|USTC');          // the user switched to USTC
+  ok('the USTC reply, for the USTC screen, is used', G.ok(ustc, 'terra1me|USTC'));
+  ok('the late LUNC reply on the USTC screen is dropped', !G.ok(lunc, 'terra1me|USTC'));
+  ok('even if the user went back to LUNC meanwhile, an older ticket is dropped', !G.ok(lunc, 'terra1me|LUNC'));
+  const other = G.take('terra1other|USTC');
+  ok('a reply for another wallet is dropped', !G.ok(other, 'terra1me|USTC'));
+}
+
+// 3. the fee belongs to the inputs it was quoted for
+{
+  const eth = 'LUNC|ethereum|100000000', sol = 'LUNC|solana|100000000';
+  const F = { fee: 3644617303n, feeKey: eth, feeErr: false };
+  ok('on the Ethereum screen the Ethereum fee is live', RB.feeView(F, eth) === 'live');
+  ok('switched to Solana, the same fee is not live: it is loading', RB.feeView(F, sol) === 'loading');
+  const G = RB.gate();
+  const tEth = G.take(eth), tSol = G.take(sol);
+  ok('a late Ethereum quote is not applied on the Solana screen', !G.ok(tEth, sol));
+  ok('the Solana quote is', G.ok(tSol, sol));
+  ok('a failed quote shows unavailable only for its own inputs', RB.feeView({ fee: null, feeKey: sol, feeErr: true }, sol) === 'error' && RB.feeView({ fee: null, feeKey: eth, feeErr: true }, sol) === 'loading');
+  ok('a changed amount needs a new quote too', RB.feeView(F, 'LUNC|ethereum|5000000') === 'loading');
+}
+
+// the shipped code really uses these: no hand-rolled parser left, requote clears first
+ok('bridge.js reads amounts through amount.js', /from '\.\/amount\.js'/.test(src) && !/replace\(\/\[\\s,\]\/g/.test(src));
+ok('requote drops the old fee before its debounce', /function requote\(\)\{[\s\S]*?F\.fee = null;[\s\S]*?setTimeout/.test(src));
+ok('the balance reply is checked against the current token and wallet', /BAL\.ok\(t, balKey\(\)\)/.test(src));
+ok('MAX waits for a current balance', /if \(!balReady\(\)\) return;/.test(src));
+
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
