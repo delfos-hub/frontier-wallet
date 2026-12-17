@@ -305,6 +305,20 @@ let BAL = null, BOOK = [], MY_OFFERS = [], MY_LIVE = 0n, TAKES = [], TAKES_FOR =
 // while one ran (another wallet opened, a refresh); it runs once that one
 // ends, so the wallet open now always gets its own read (#104 review)
 let LOADING = false, LOAD_GEN = 0, LOAD_AGAIN = false, BAL_FOR = '';
+// The amount available depends on the balance, live offers and pending takes.
+// While refreshing the same wallet its offers can stay visible. A switch or
+// a failed load clears them too.
+function clearOfferRead(loading = false){
+  BAL = null; BAL_FOR = ''; BAL_DOWN = false;
+  $('#tr-bal').textContent = loading ? '…' : 'not available right now';
+  $('#tr-post').disabled = true;
+  $('#tr-max-btn').disabled = true;
+  if (loading) return;
+  BOOK = []; MY_OFFERS = []; MY_LIVE = 0n;
+  $('#tr-offers').innerHTML = '';
+  $('#tr-book').innerHTML = '';
+  $('#tr-book-n').textContent = '';
+}
 async function load(){
   const me = addrOf();
   if (LOADING) { LOAD_AGAIN = true; return; }
@@ -312,8 +326,8 @@ async function load(){
   LOAD_AGAIN = false;
   const gen = ++LOAD_GEN;
   const fresh = () => gen === LOAD_GEN && addrOf() === me;
-  $('#tr-me').textContent = me ? short(me) : '';
   fillAddr(me);
+  clearOfferRead(true);
   checkAddr();
   say('#tr-status', 'Loading');
   loadMarket();
@@ -352,6 +366,8 @@ async function load(){
   } catch (e) {
     report_('tron', e);
     if (fresh()) {
+      // Either Worker request can fail before the balance read finishes.
+      clearOfferRead();
       say('#tr-status', 'Could not load: ' + (e && e.message || e), true);
       // the offers service is down: what this device sent itself still shows,
       // so a lock sent from here can be looked up on Terra (#95 review)
@@ -602,6 +618,14 @@ let ADDR_FOR = null;
 function fillAddr(me){
   if (ADDR_FOR === me) return;
   ADDR_FOR = me;
+  // The new wallet may have to wait for an earlier load to finish.
+  clearOfferRead();
+  $('#tr-me').textContent = me ? short(me) : '';
+  if (TAKES_FOR !== me) {
+    TAKES = []; TAKES_FOR = me; STATS = {};
+    $('#tr-takes').innerHTML = '';
+    $('#tr-record').textContent = '';
+  }
   ADDR_OK = false; ADDR_SEEN = '';
   const a = $('#tr-addr');
   if (a) { let v = ''; try { v = (me && localStorage.getItem(tk('addr'))) || ''; } catch (e) {} a.value = v; }
@@ -681,7 +705,9 @@ function summary(){
   } else box.hidden = true;
   const warn = f.errs.find(e => !/^Enter /.test(e) && !/^Add the Tron/.test(e));
   say('#tr-msg', warn || '', !!warn);
-  $('#tr-post').disabled = !canSign() || f.errs.length > 0 || !TP;
+  const ready = BAL !== null && BAL_FOR === addrOf();
+  $('#tr-max-btn').disabled = !ready;
+  $('#tr-post').disabled = !ready || !canSign() || f.errs.length > 0 || !TP;
 }
 
 /* ---------------- publish and cancel ---------------- */
@@ -691,7 +717,7 @@ function summary(){
 // (#104 review)
 function balanceProblem(who, total){
   if (LOADING) return 'Your LUNC balance is being read again, so this offer was not published. Publish once the balance shows.';
-  if (BAL_DOWN || BAL === null || BAL_FOR !== who) return 'Your LUNC balance on ' + NET.chain + ' could not be read, so this offer was not published. Press refresh to try again.';
+  if (BAL_DOWN || BAL === null || BAL_FOR !== who) return 'The balance, offers and deals for this wallet could not all be read, so this offer was not published. Press refresh to try again.';
   const av = available();
   if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + human(av || 0n, 6) + ' LUNC now, so this offer was not published.';
   return '';
