@@ -2258,7 +2258,7 @@ async function watchBuys(){
           if (n.state !== 'active' || n.foreignCode) continue;
           if (n.status === 'claimed' && BigInt(n.amount || 0) >= BigInt(b.gram)) {
             saveBuyOf(me, id, { sellerPaid: true });
-            notify({ key: 'gram:sellerpaid:' + id, kind: 'success', icon: 'GRAM', label: 'Buy done \u00b7 GRAM',
+            notify({ key: 'gram:sellerpaid:' + id, wallet: me, kind: 'success', icon: 'GRAM', label: 'Buy done \u00b7 GRAM',
               title: 'The seller got the GRAM', text: human(b.gram, 9) + ' GRAM was claimed on TON for this deal.' });
           } else if (n.status === 'refunded' || n.status === 'claimed') {
             // an adverse result: the card comes back even if the buyer closed
@@ -2267,7 +2267,7 @@ async function watchBuys(){
               ? 'The GRAM lock on TON went back to your TON wallet instead of to the seller: the seller was not paid for this deal. Contact the seller or Delfos support to settle it.'
               : 'The GRAM lock on TON was claimed with less than this deal\u2019s GRAM. Contact Delfos support.';
             saveBuyOf(me, id, { sellerPaid: false, problem: problem, seen: false });
-            notify({ key: 'gram:sellernotpaid:' + id, kind: 'warn', icon: 'GRAM', label: 'Buy \u00b7 GRAM',
+            notify({ key: 'gram:sellernotpaid:' + id, wallet: me, kind: 'warn', icon: 'GRAM', label: 'Buy \u00b7 GRAM',
               title: 'The seller was not paid', text: problem });
           }
           continue;
@@ -2304,7 +2304,7 @@ async function watchBuys(){
             if (refused) {
               saveBuyOf(me, id, { stage: 'unanswered', problem: 'The offers service refused this purchase: ' + refused +
                 '. Nothing reached the seller. Your GRAM comes back with "Get my GRAM back" from ' + new Date(b.timeout * 1000).toLocaleString() + '.' });
-              notify({ key: 'gram:refused:' + id, kind: 'warn', icon: 'GRAM', label: 'Buy \u00b7 GRAM', title: 'Purchase not accepted',
+              notify({ key: 'gram:refused:' + id, wallet: me, kind: 'warn', icon: 'GRAM', label: 'Buy \u00b7 GRAM', title: 'Purchase not accepted',
                 text: 'Your GRAM is locked until ' + new Date(b.timeout * 1000).toLocaleString() + ', then you can take it back.' });
             } else saveBuyOf(me, id, { stage: 'announced', problem: null, refusedAt: null });
           } else if (n.state === 'active' && (n.status === 'claimed' || n.status === 'refunded')) {
@@ -2350,7 +2350,7 @@ async function watchBuys(){
           if (l.status === 'claimed') {
             saveBuyOf(me, id, { stage: 'done', problem: null });
             // the LUNC only: the seller's GRAM is reported once TON says so (audit C014)
-            notify({ key: 'gram:bought:' + id, kind: 'success', icon: 'LUNC', label: 'Buy done \u00b7 GRAM',
+            notify({ key: 'gram:bought:' + id, wallet: me, kind: 'success', icon: 'LUNC', label: 'Buy done \u00b7 GRAM',
               title: 'Received ' + human(b.lunc, 6) + ' LUNC',
               text: 'It is on your Frontier address. The GRAM is released to the seller next; Frontier confirms it from TON.' });
             // Activity and the balances read again now, not at the next refresh

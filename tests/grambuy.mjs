@@ -225,4 +225,60 @@ group('#106 review: an adverse TON result after the buyer closed the card');
   const ok1 = await run(done, { lock: { state: 'active', status: 'claimed', amount: 1000n } });
   ok('a good TON claim after the card was closed: the confirmation, the card stays closed', ok1.b.sellerPaid === true && ok1.b.seen === true && ok1.notes.length === 1);
 }
+group('#106 review: a TON result read for wallet A, with wallet B opened meanwhile');
+{
+  // the shipped notify.js queue, with a stub page: a card is "shown" when it
+  // is put on screen, and only the wallet that is open can see one
+  const nsrc = fs.readFileSync(path.join(SRC, 'notify.js'), 'utf8')
+    .replace(/^import .*$/gm, '').replace(/^export \{[^}]*\};?\s*$/m, 'return { notify, done };');
+  function notifier(){
+    const on = {}, els = {}, shown = [];
+    const el = id => els[id] || (els[id] = { hidden: true, textContent: '', innerHTML: '', className: '', appendChild(){}, addEventListener(){} });
+    const document = { addEventListener: (t, f) => { on[t] = f; }, querySelector: () => null, createElement: () => el('x' + Math.random()) };
+    const $ = sel => el(sel);
+    const buzz = () => { shown.push({ title: el('#nt-title').textContent, wallet: OPEN }); };
+    let OPEN = '';
+    const m = new Function('document', 'window', '$', 'buzz', 'iconHTML', 'paintIcons', 'setInterval', 'clearInterval', nsrc)(
+      document, {}, $, buzz, () => '', () => {}, () => 1, () => {});
+    const open = addr => { OPEN = addr; on['frontier:wallet']({ detail: { addr } }); };
+    // the user closes the card on screen (its OK button)
+    const close = () => m.done();
+    return { notify: m.notify, open, shown, close, card: el('#nt-card') };
+  }
+  async function delayed(lock){
+    const N = notifier();
+    N.open(ME);
+    const store = { [ID]: { offerId: 'o1', lunc: '100000000', gram: '1000', timeout: NOW + 30 * 3600, created: NOW - 60, stage: 'done', seen: true } };
+    let open = ME, release;
+    const gate = new Promise(r => { release = r; });
+    const env = {
+      WATCHING_BUYS: false, document: { hidden: false }, REFUSAL_FINAL_SEC: 120,
+      buys: () => store, saveBuy: () => {}, now: () => NOW, addrOf: () => open,
+      readLock: async () => { await gate; return lock; },
+      buysOf: a => (a === ME ? store : {}), saveBuyOf: (a, id, v) => { if (a === ME) store[id] = Object.assign({}, store[id], v); },
+      api: async () => ({}), notify: N.notify, drawBuys: () => {}, sellerLockOk: async () => [], chime: () => {}, buzz: () => {}, load: () => {},
+      getJSON: async () => ({}), relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600,
+      NET: { tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, fetch: async () => ({ ok: true })
+    };
+    const names = Object.keys(env);
+    const f = new Function(...names, lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
+    const round = f();
+    open = 'terra1bee'; N.open('terra1bee');                                  // B opened before TON answers
+    release(); await round;
+    const onB = N.shown.slice();
+    N.open(ME);                                                               // back to A
+    const onA = N.shown.length - onB.length;
+    N.close(); N.open('terra1bee'); N.open(ME);                               // B and A once more
+    return { onB, onA, total: N.shown.length, b: store[ID] };
+  }
+  for (const [name, lock, title] of [
+    ['a good TON claim', { state: 'active', status: 'claimed', amount: 1000n }, /seller got the GRAM/],
+    ['a TON refund', { state: 'active', status: 'refunded', amount: 1000n }, /seller was not paid/],
+    ['a claim for less', { state: 'active', status: 'claimed', amount: 999n }, /seller was not paid/]]) {
+    const r = await delayed(lock);
+    ok(name + ': saved on A\u2019s buy', name === 'a good TON claim' ? r.b.sellerPaid === true : r.b.sellerPaid === false, JSON.stringify(r.b));
+    ok(name + ': B sees no notification', r.onB.length === 0, JSON.stringify(r.onB));
+    ok(name + ': A gets it once when reopened', r.onA === 1 && r.total === 1, r.onA + ' / ' + r.total);
+  }
+}
 report();
