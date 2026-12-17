@@ -2243,19 +2243,24 @@ async function watchBuys(){
   try {
     for (const [id, b] of live) {
       try {
-        if (b.stage === 'done' && now() >= Number(b.timeout) + 86400) {
-          // a day past the TON lock's timeout with no answer: watching stops,
-          // and the card says the seller's side is not confirmed (#106 review)
-          saveBuyOf(me, id, { sellerPaid: 'unconfirmed' });
-          continue;
-        }
         if (b.stage === 'done') {
           // the LUNC is here (Terra said so); the seller is reported paid only
           // from TON: this lock, with the trusted code, claimed with at least
           // the deal's GRAM (it pays its recipient, the seller, on claim).
           // A refund of it means the seller was not paid (audit C014)
-          const n = await readLock(NET.tonApi, id, NET.tonCodeHash);
-          if (n.state !== 'active' || n.foreignCode) continue;
+          // The lock is read first, even late: a closed lock keeps its state,
+          // so a buy opened again days later, or one done before this
+          // version, gets its real answer (#106 review 3)
+          let n = null;
+          try { n = await readLock(NET.tonApi, id, NET.tonCodeHash); } catch (e) {}
+          const answered = n && n.state === 'active' && !n.foreignCode && (n.status === 'claimed' || n.status === 'refunded');
+          if (!answered) {
+            // a day past the TON lock's timeout and this read still gives no
+            // claim or refund: watching stops, and the card says the seller's
+            // side is not confirmed (#106 review)
+            if (now() >= Number(b.timeout) + 86400) saveBuyOf(me, id, { sellerPaid: 'unconfirmed' });
+            continue;
+          }
           if (n.status === 'claimed' && BigInt(n.amount || 0) >= BigInt(b.gram)) {
             saveBuyOf(me, id, { sellerPaid: true });
             notify({ key: 'gram:sellerpaid:' + id, wallet: me, kind: 'success', icon: 'GRAM', label: 'Buy done \u00b7 GRAM',

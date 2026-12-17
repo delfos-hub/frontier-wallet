@@ -30,7 +30,7 @@ async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, r
   const env = {
     WATCHING_BUYS: false, document: { hidden: false }, REFUSAL_FINAL_SEC: 120,
     buys: () => store, saveBuy: (id, v) => { store[id] = Object.assign({}, store[id], v); },
-    readLock: async () => lock, now: () => clock, addrOf: () => (switchTo && addrCalls++ ? switchTo : ME),
+    readLock: async () => { if (lock instanceof Error) throw lock; return lock; }, now: () => clock, addrOf: () => (switchTo && addrCalls++ ? switchTo : ME),
     buysOf: a => (a === ME ? store : {}), saveBuyOf: (a, id, v) => { savedBy.push(a); if (a === ME) store[id] = Object.assign({}, store[id], v); },
     api: async (p) => {
       if (p === '/takes') { if (takes instanceof Error) throw takes; return {}; }   // takes undefined = accepted
@@ -206,8 +206,18 @@ group('audit C014: the seller is reported paid only from TON');
   ok('claimed with less GRAM: no seller credit, one warning', r.b.sellerPaid === false && r.notes.length === 1 && !/seller got/.test(r.notes[0].title));
   r = await run(done, { lock: { state: 'active', foreignCode: true } });
   ok('a lock with other code: nothing claimed for the seller, still pending', r.b.sellerPaid == null && r.notes.length === 0);
-  r = await run(Object.assign({}, done, { timeout: NOW - 90000 }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
-  ok('a day past the TON timeout: watching stops, marked unconfirmed, not paid', r.b.sellerPaid === 'unconfirmed' && r.notes.length === 0, JSON.stringify(r.b));
+  // a day past the TON timeout, and the read still gives no claim or refund
+  for (const [what, lock] of [['the lock still open', { state: 'active', status: 'open', amount: 1000n }], ['the lock unreadable', new Error('toncenter 502')], ['a lock with other code', { state: 'active', foreignCode: true }]]) {
+    r = await run(Object.assign({}, done, { timeout: NOW - 90000 }), { lock });
+    ok('a day past the TON timeout, ' + what + ': watching stops, marked unconfirmed, not paid', r.b.sellerPaid === 'unconfirmed' && r.notes.length === 0, JSON.stringify(r.b));
+  }
+  // #106 review 3: the lock is read before anything is marked
+  r = await run(Object.assign({}, done, { timeout: NOW - 2 * 86400 }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('#106 review 3: first round two days late, the lock claimed: seller paid, one confirmation', r.b.sellerPaid === true && r.notes.length === 1 && /seller got the GRAM/.test(r.notes[0].title), JSON.stringify(r.b));
+  r = await run(Object.assign({}, done, { timeout: NOW - 2 * 86400 }), { lock: { state: 'active', status: 'refunded', amount: 1000n } });
+  ok('#106 review 3: first round two days late, the lock refunded: not paid, one warning', r.b.sellerPaid === false && r.notes.length === 1 && /not paid/.test(r.notes[0].title), JSON.stringify(r.b));
+  r = await run(Object.assign({}, done, { timeout: NOW - 30 * 86400 }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('#106 review 3: a buy done before this version, a month past its timeout: read, seller paid', r.b.sellerPaid === true && r.notes.length === 1, JSON.stringify(r.b));
   r = await run(Object.assign({}, done, { timeout: NOW - 90000, sellerPaid: 'unconfirmed' }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
   ok('unconfirmed: not watched again', r.b.sellerPaid === 'unconfirmed' && r.notes.length === 0);
 }
