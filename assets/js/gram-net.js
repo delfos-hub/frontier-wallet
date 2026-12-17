@@ -10,7 +10,8 @@ const NETS = {
     name: 'testnet',
     chain: 'rebel-2',
     claim_gas_max: 400000,          // the buyer's own claim of the LUNC: gas ceiling
-    lcd: 'https://lcd.luncblaze.com',
+    // Hexxagon's rebel-2 node: lcd.luncblaze.com answered 502 from 17 Dec 2026
+    lcd: 'https://lcd.terra-classic.hexxagon.dev',
     // offers Worker (delfos-hub/widgets offers-worker), Delfos Hub account
     worker: 'https://htlc-offers-testnet.delfoshub-team.workers.dev',
     // contracts/htlc-swap on rebel-2, instantiated with no admin
