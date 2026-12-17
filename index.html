@@ -489,11 +489,13 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 
 <div class="warn sunset" id="usdc-sunset" hidden>
   <button class="sunset-x" id="usdc-sunset-x" type="button" aria-label="Close">&times;</button>
-  <!-- neutral status, no deadline to act on (audit C077, 13 Dec 2026): the
-       dates are Circle's announced CCTP v1 schedule, the route Noble USDC is
-       redeemed through, not a Frontier deadline; USDC.inj is another token -->
-  <b>Noble USDC (USDC.n): its redemption route is closing</b>
-  <span>You hold <span id="usdc-sunset-amt"></span>. Circle announced that CCTP v1, the route Noble USDC is redeemed through, is paused from 1 December 2026 and suspended from 12 January 2027 (UTC). Injective USDC (USDC.inj) is a different token, not the same asset: whether to move, and how, depends on the routes, costs and limits open to you at the time.</span>
+  <!-- neutral status, no deadline and no date (audit C077, #106 review):
+       Circle's CCTP v1 deprecation exempts Noble from the 1 Dec 2026
+       depositForBurn shutdown, and 12 Jan 2027 is the end of burn
+       replacement, not a pause of Noble redemptions, so no date is stated
+       here without a Noble-specific primary source -->
+  <b>You hold Noble USDC (USDC.n)</b>
+  <span>You hold <span id="usdc-sunset-amt"></span>. Community liquidity on Terra Classic moved to Injective USDC (USDC.inj) under Prop 12226. USDC.inj is a different token, not the same asset: whether to move, and how, depends on the routes, costs and limits open to you at the time.</span>
   <a id="usdc-sunset-more" href="https://discourse.luncgoblins.com/t/prop-12226-update-rehearsal-roundtrip-completed-successfully-usdc-n-injective-usdc/549">Community discussion of the move (Prop 12226)</a>
 </div>
 <div class="head"><h2><svg class="sh-fx" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 9l-9 13L3 9z" fill="url(#fw-dv)"/><path d="M12 2 16 9H8z" fill="url(#fw-lv)"/><path d="M8 9h8l-4 13z" fill="url(#fw-cy)"/></svg><span>Core assets</span></h2></div>

@@ -201,12 +201,28 @@ group('audit C014: the seller is reported paid only from TON');
   ok('the same receipt again: no second confirmation', r.notes.length === 0);
   // a TON return, a short claim, a foreign lock
   r = await run(done, { lock: { state: 'active', status: 'refunded', amount: 1000n } });
-  ok('TON refunded: no seller credit, a visible follow-up', r.b.sellerPaid === false && /not paid/.test(r.b.problem || '') && r.notes.length === 0, r.b.problem);
+  ok('TON refunded: no seller credit, a visible follow-up and one warning', r.b.sellerPaid === false && /not paid/.test(r.b.problem || '') && r.notes.length === 1 && !/seller got/.test(r.notes[0].title), r.b.problem);
   r = await run(done, { lock: { state: 'active', status: 'claimed', amount: 999n } });
-  ok('claimed with less GRAM: no seller credit', r.b.sellerPaid === false && r.notes.length === 0);
+  ok('claimed with less GRAM: no seller credit, one warning', r.b.sellerPaid === false && r.notes.length === 1 && !/seller got/.test(r.notes[0].title));
   r = await run(done, { lock: { state: 'active', foreignCode: true } });
   ok('a lock with other code: nothing claimed for the seller, still pending', r.b.sellerPaid == null && r.notes.length === 0);
   r = await run(Object.assign({}, done, { timeout: NOW - 90000 }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
-  ok('a day past the TON timeout: no longer watched', r.b.sellerPaid == null);
+  ok('a day past the TON timeout: watching stops, marked unconfirmed, not paid', r.b.sellerPaid === 'unconfirmed' && r.notes.length === 0, JSON.stringify(r.b));
+  r = await run(Object.assign({}, done, { timeout: NOW - 90000, sellerPaid: 'unconfirmed' }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('unconfirmed: not watched again', r.b.sellerPaid === 'unconfirmed' && r.notes.length === 0);
+}
+
+group('#106 review: an adverse TON result after the buyer closed the card');
+{
+  const done = { stage: 'done', gram: '1000', seen: true };                   // the card was dismissed
+  for (const [name, lock] of [['a TON refund', { state: 'active', status: 'refunded', amount: 1000n }], ['a claim for less', { state: 'active', status: 'claimed', amount: 999n }]]) {
+    let r = await run(done, { lock });
+    ok(name + ': the card comes back', r.b.seen === false && r.b.sellerPaid === false, JSON.stringify(r.b));
+    ok(name + ': the buyer is told once', r.notes.length === 1 && /seller was not paid/.test(r.notes[0].title) && /^gram:sellernotpaid:/.test(r.notes[0].key), JSON.stringify(r.notes));
+    r = await run(Object.assign({}, done, { sellerPaid: false, seen: false }), { lock });
+    ok(name + ': read again, no second warning', r.notes.length === 0);
+  }
+  const ok1 = await run(done, { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('a good TON claim after the card was closed: the confirmation, the card stays closed', ok1.b.sellerPaid === true && ok1.b.seen === true && ok1.notes.length === 1);
 }
 report();

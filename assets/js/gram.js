@@ -2132,7 +2132,9 @@ function drawBuys(){
       '<p>Received on your Frontier address for ' + human(b.gram, 9) + ' GRAM, with no gas of your own.</p>' +
       // the seller's side, as TON says it (audit C014)
       '<p>' + (b.sellerPaid === true ? 'The seller got the GRAM \u2713 (claimed on TON).'
-        : b.sellerPaid === false ? 'The seller has not received the GRAM.' : 'The seller\u2019s GRAM: waiting for its claim on TON.') + '</p>' +
+        : b.sellerPaid === false ? 'The seller has not received the GRAM.'
+        : b.sellerPaid === 'unconfirmed' ? 'The seller\u2019s GRAM is not confirmed: Frontier stopped checking TON a day after the lock\u2019s timeout without seeing it claimed.'
+        : 'The seller\u2019s GRAM: Frontier is checking TON for its claim.') + '</p>' +
       problemHtml(b) +
       stepsHtml(3, true) +
       '<div class="gx-hero-links"><a href="' + NET.tonExplorer + esc(b.address) + '" target="_blank" rel="noopener">GRAM lock on TON</a>' +
@@ -2235,12 +2237,18 @@ async function watchBuys(){
   // GRAM, up to a day past the TON lock's timeout (audit C014)
   const live = Object.entries(all).filter(([, b]) => ['paying', 'sent', 'announced', 'claiming', 'refunding', 'unanswered'].includes(b.stage)
     || (b.stage === 'cancelled' && b.validUntil && now() < b.validUntil + 3600)
-    || (b.stage === 'done' && b.sellerPaid == null && now() < Number(b.timeout) + 86400));
+    || (b.stage === 'done' && b.sellerPaid == null));
   if (!live.length) return;
   WATCHING_BUYS = true;
   try {
     for (const [id, b] of live) {
       try {
+        if (b.stage === 'done' && now() >= Number(b.timeout) + 86400) {
+          // a day past the TON lock's timeout with no answer: watching stops,
+          // and the card says the seller's side is not confirmed (#106 review)
+          saveBuyOf(me, id, { sellerPaid: 'unconfirmed' });
+          continue;
+        }
         if (b.stage === 'done') {
           // the LUNC is here (Terra said so); the seller is reported paid only
           // from TON: this lock, with the trusted code, claimed with at least
@@ -2252,10 +2260,15 @@ async function watchBuys(){
             saveBuyOf(me, id, { sellerPaid: true });
             notify({ key: 'gram:sellerpaid:' + id, kind: 'success', icon: 'GRAM', label: 'Buy done \u00b7 GRAM',
               title: 'The seller got the GRAM', text: human(b.gram, 9) + ' GRAM was claimed on TON for this deal.' });
-          } else if (n.status === 'refunded') {
-            saveBuyOf(me, id, { sellerPaid: false, problem: 'The GRAM lock on TON went back to your TON wallet instead of to the seller: the seller was not paid for this deal. Contact the seller or Delfos support to settle it.' });
-          } else if (n.status === 'claimed') {
-            saveBuyOf(me, id, { sellerPaid: false, problem: 'The GRAM lock on TON was claimed with less than this deal\u2019s GRAM. Contact Delfos support.' });
+          } else if (n.status === 'refunded' || n.status === 'claimed') {
+            // an adverse result: the card comes back even if the buyer closed
+            // it, and the buyer is told once (#106 review)
+            const problem = n.status === 'refunded'
+              ? 'The GRAM lock on TON went back to your TON wallet instead of to the seller: the seller was not paid for this deal. Contact the seller or Delfos support to settle it.'
+              : 'The GRAM lock on TON was claimed with less than this deal\u2019s GRAM. Contact Delfos support.';
+            saveBuyOf(me, id, { sellerPaid: false, problem: problem, seen: false });
+            notify({ key: 'gram:sellernotpaid:' + id, kind: 'warn', icon: 'GRAM', label: 'Buy \u00b7 GRAM',
+              title: 'The seller was not paid', text: problem });
           }
           continue;
         }
