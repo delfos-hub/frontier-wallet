@@ -301,11 +301,15 @@ function homeMine(){
 // against a balance not known (rebel-2 LCD down, 17 Dec 2026)
 let BAL_DOWN = false;
 let BAL = null, BOOK = [], MY_OFFERS = [], MY_LIVE = 0n, TAKES = [], TAKES_FOR = '', STATS = {}, TAX_BPS = null;
-let LOADING = false, LOAD_GEN = 0;
+// BAL_FOR: the wallet BAL was read for. LOAD_AGAIN: a load was asked for
+// while one ran (another wallet opened, a refresh); it runs once that one
+// ends, so the wallet open now always gets its own read (#104 review)
+let LOADING = false, LOAD_GEN = 0, LOAD_AGAIN = false, BAL_FOR = '';
 async function load(){
   const me = addrOf();
-  if (LOADING) return;
+  if (LOADING) { LOAD_AGAIN = true; return; }
   LOADING = true;
+  LOAD_AGAIN = false;
   const gen = ++LOAD_GEN;
   const fresh = () => gen === LOAD_GEN && addrOf() === me;
   $('#tr-me').textContent = me ? short(me) : '';
@@ -323,8 +327,12 @@ async function load(){
     if (!fresh()) return;
     await loadPolicy();
     try { TAX_BPS = Number((await terraPolicy()).tax_bps); } catch (e) {}
+    // another wallet opened during the policy reads: these results are the
+    // previous wallet's and are dropped; the load below reads the new one (#104 review)
+    if (!fresh()) return;
     BAL_DOWN = bal === null;
     BAL = BAL_DOWN ? null : BigInt((bal.balance && bal.balance.amount) || '0');
+    BAL_FOR = me;
     $('#tr-bal').textContent = BAL_DOWN ? 'not available right now' : human(BAL, 6) + ' LUNC';
     const offers = book.offers || [];
     MY_OFFERS = offers.filter(o => o.maker === me);
@@ -350,7 +358,10 @@ async function load(){
       if (TAKES_FOR !== me) { TAKES = []; TAKES_FOR = me; }
       drawTakes();
     }
-  } finally { if (gen === LOAD_GEN) LOADING = false; }
+  } finally {
+    if (gen === LOAD_GEN) LOADING = false;
+    if (!LOADING && (LOAD_AGAIN || addrOf() !== me)) { LOAD_AGAIN = false; load(); }
+  }
 }
 
 function drawOffers(){
@@ -674,6 +685,17 @@ function summary(){
 }
 
 /* ---------------- publish and cancel ---------------- */
+// The balance an offer is published against, checked again right before
+// signing: a refresh still reading it, a read that failed, a read made for
+// another wallet or an amount the balance no longer covers stops the offer
+// (#104 review)
+function balanceProblem(who, total){
+  if (LOADING) return 'Your LUNC balance is being read again, so this offer was not published. Publish once the balance shows.';
+  if (BAL_DOWN || BAL === null || BAL_FOR !== who) return 'Your LUNC balance on ' + NET.chain + ' could not be read, so this offer was not published. Press refresh to try again.';
+  const av = available();
+  if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + human(av || 0n, 6) + ' LUNC now, so this offer was not published.';
+  return '';
+}
 async function post(){
   // the form must be the open wallet's: never publish one wallet's offer with
   // another wallet's payout address
@@ -685,6 +707,7 @@ async function post(){
   const moved = () => addrOf() !== who || ADDR_FOR !== who;
   const MOVED = 'Another wallet was opened, so this offer was not published. Check the form and publish again.';
   if (f.errs.length) { say('#tr-msg', f.errs[0], true); buzz('error'); return; }
+  { const bp = balanceProblem(who, f.total); if (bp) { say('#tr-msg', bp, true); buzz('error'); return; } }
   if (!TP) { say('#tr-msg', (TP_ERR || 'The Tron swap rules could not be loaded.') + ' Not publishing.', true); return; }
   if (!(await needTerms())) { say('#tr-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
   if (moved()) { say('#tr-msg', MOVED, true); return; }
@@ -710,6 +733,9 @@ async function post(){
     posted = await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
       if (moved()) throw new Error(MOVED);
+      // no await between this check and the signature request
+      const bp = balanceProblem(who, f.total);
+      if (bp) throw new Error(bp);
       const signed = await signArbitrary(m, who, payload);
       // kept and read back before posting: no live offer this device cannot answer (audit D7)
       const oid = await sha256hex(new TextEncoder().encode(payload));
