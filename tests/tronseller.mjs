@@ -46,7 +46,7 @@ function load(env){
     currentLang: () => 'en', formatRaw: (r) => String(r), rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
     api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
     consent: async (title, lines, payload, run) => { consented.push(payload); (env.lines || []).push(lines); return run('m', () => {}); },
-    say: () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: env.feeFor || (async () => null), feeLine: () => ['Fee', '-'],
+    say: env.say ? (sel, text) => { P.el(sel.replace('#', '')).textContent = text; } : () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: env.feeFor || (async () => null), feeLine: () => ['Fee', '-'],
     lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
     relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
     checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
@@ -516,6 +516,30 @@ group('#100 review 3: expiries and answer windows while the app stays open, read
     await E.M.watchTakes(); await E.M.homeMarket(false); await flush();
     ok('A still open, window closed, reads failing: badge and prompt gone', E.P.el('xc-tron-n').hidden && !(homeOf(E).mine && /waiting for your answer/.test(homeOf(E).line)));
   } finally { Date.now = real; }
+}
+
+group('the Terra node down (17 Dec 2026) does not take the Tron screen with it');
+{
+  let down = true;
+  const offer = { id: 'of1', maker: A, maker_tron: 'TQ' + 'a'.repeat(32), price: '1000000', remaining_lunc: '5000000000', total_lunc: '5000000000',
+    min_lunc: '1000000', max_lunc: '5000000000', expires: Math.floor(Date.now() / 1000) + 3600, live: true };
+  const E = load({ say: true,
+    getJSON: async url => { if (/\/balances\//.test(url) && down) throw new TypeError('Failed to fetch'); return /\/balances\//.test(url) ? { balance: { amount: '9000000000' } } : {}; },
+    api: async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [offer] } });
+  await E.M.load(); await flush();
+  ok('the balance read fails: the screen still loads, no "Could not load"', !/Could not load/.test(E.P.el('tr-status').textContent), E.P.el('tr-status').textContent);
+  ok('the seller is told the balance is not read, and how to retry', /balance could not be read from rebel-2/.test(E.P.el('tr-status').textContent) && /refresh/.test(E.P.el('tr-status').textContent));
+  ok('the balance line says so, not 0', E.P.el('tr-bal').textContent === 'not available right now', E.P.el('tr-bal').textContent);
+  ok('the seller’s own live offer still shows', /data-offer="of1"/.test(E.P.el('tr-offers').innerHTML));
+  E.P.el('tr-sell').value = '1000'; E.P.el('tr-get').value = '1';
+  const f = E.M.readForm();
+  ok('a new offer is refused while the balance is not known', f.errs.some(e => /could not be read, so no offer can be made/.test(e)), JSON.stringify(f.errs));
+  await E.M.post().catch(() => {});
+  ok('nothing signed for it', !E.consented.some(x => /htlc-offer-tron/.test(x)));
+  down = false;
+  await E.M.load(); await flush();
+  ok('the node back: the balance shows and the notice goes', E.P.el('tr-bal').textContent === '9000 LUNC' && E.P.el('tr-status').textContent === '', E.P.el('tr-bal').textContent + ' | ' + E.P.el('tr-status').textContent);
+  ok('and the form no longer refuses for it', !E.M.readForm().errs.some(e => /could not be read/.test(e)));
 }
 
 report();

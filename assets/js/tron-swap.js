@@ -296,6 +296,10 @@ function homeMine(){
 }
 
 /* ---------------- loading the screen ---------------- */
+// BAL_DOWN: the last read of the LUNC balance failed (the Terra node did not
+// answer): the book, the form and the takes still show, nothing is offered
+// against a balance not known (rebel-2 LCD down, 17 Dec 2026)
+let BAL_DOWN = false;
 let BAL = null, BOOK = [], MY_OFFERS = [], MY_LIVE = 0n, TAKES = [], TAKES_FOR = '', STATS = {}, TAX_BPS = null;
 let LOADING = false, LOAD_GEN = 0;
 async function load(){
@@ -314,13 +318,14 @@ async function load(){
     const [book, takes, bal] = await Promise.all([
       api('/tron/offers').then(b => { takeBook(bookAsk, b); return b; }),
       me ? api('/tron/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} }),
-      me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2) : Promise.resolve({})
+      me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2).catch(e => { report_('tron', e); return null; }) : Promise.resolve({})
     ]);
     if (!fresh()) return;
     await loadPolicy();
     try { TAX_BPS = Number((await terraPolicy()).tax_bps); } catch (e) {}
-    BAL = BigInt((bal.balance && bal.balance.amount) || '0');
-    $('#tr-bal').textContent = human(BAL, 6) + ' LUNC';
+    BAL_DOWN = bal === null;
+    BAL = BAL_DOWN ? null : BigInt((bal.balance && bal.balance.amount) || '0');
+    $('#tr-bal').textContent = BAL_DOWN ? 'not available right now' : human(BAL, 6) + ' LUNC';
     const offers = book.offers || [];
     MY_OFFERS = offers.filter(o => o.maker === me);
     MY_LIVE = MY_OFFERS.reduce((s, o) => s + BigInt(o.remaining_lunc), 0n);
@@ -332,7 +337,9 @@ async function load(){
     drawOffers();
     drawBook();
     drawTakes();
-    say('#tr-status', TP_ERR ? TP_ERR + ' Not trading under these rules.' : '', !!TP_ERR);
+    say('#tr-status', TP_ERR ? TP_ERR + ' Not trading under these rules.'
+      : BAL_DOWN ? 'Your LUNC balance could not be read from ' + NET.chain + ' (its node does not answer). The offers and your deals still show; a new offer waits until the balance is read. Press refresh to try again.' : '',
+      !!TP_ERR || BAL_DOWN);
     summary();
   } catch (e) {
     report_('tron', e);
@@ -641,6 +648,7 @@ function readForm(){
   if (out.min > out.total) out.errs.push('The smallest part cannot be more than the total.');
   out.hours = HOURS;
   const av = available();
+  if (BAL_DOWN && out.total > 0n) out.errs.push('Your LUNC balance on ' + NET.chain + ' could not be read, so no offer can be made against it yet. Press refresh to try again.');
   if (av !== null && out.total > av) out.errs.push('You can offer up to ' + human(av, 6) + ' LUNC (balance after the burn tax, minus your other live Tron offers and takes waiting for you, and ' + human(GAS_RESERVE, 6) + ' LUNC kept for gas).');
   return out;
 }
