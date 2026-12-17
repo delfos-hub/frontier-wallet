@@ -164,4 +164,13 @@ group('#86: what a buy costs before signing');
   const n = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 100, trxUsd: null });
   ok('no TRX price: TRX only, no USD or share', n.feesUsd === null && n.pct === null && n.trxSun === 22360000n);
 }
+group('audit C022: relayState reads the relayer’s answer');
+{
+  const t = { chain: 'tron', terraLockId: 1, lock: 'ab', done: false };
+  ok('200 with withheld: held', T.relayState(200, Object.assign({}, t, { withheld: true })) === 'held');
+  ok('202 pending: retrying', T.relayState(202, Object.assign({}, t, { pending: true })) === 'retrying');
+  ok('200, no hold: accepted', T.relayState(200, t) === 'accepted');
+  ok('200 with no usable body: unknown', T.relayState(200, null) === 'unknown' && T.relayState(200, {}) === 'unknown' && T.relayState(200, 'ok') === 'unknown');
+  ok('429 and 503: unavailable', T.relayState(429, { error: 'x' }) === 'unavailable' && T.relayState(503, null) === 'unavailable');
+}
 report();

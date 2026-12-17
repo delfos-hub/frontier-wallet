@@ -113,6 +113,38 @@ export function sellerLockProblems({ reads, b, me, taxBps, terraGap, claimMargin
   return p;
 }
 
+/* ---------- the relayer's answer and the buyer's own claim (audit C022, C024) ---------- */
+// what the relayer's answer to POST /tron/claim says, read from its body:
+//   held      - it keeps the secret back (too close to a timeout): it will not claim
+//   retrying  - accepted, the first try did not go through (202, pending)
+//   accepted  - accepted and sent on
+//   unknown   - no usable answer (an older relayer, an empty or odd body)
+// HTTP errors are 'unavailable', worded by the caller. Paid is never read
+// from here: only Terra saying the lock was claimed moves the buy on.
+export function relayState(status, body){
+  if (!(status >= 200 && status < 300)) return 'unavailable';
+  if (!body || typeof body !== 'object' || body.chain !== 'tron') return 'unknown';
+  if (body.withheld === true) return 'held';
+  if (status === 202 || body.pending === true) return 'retrying';
+  return 'accepted';
+}
+// whether the buyer may claim the LUNC themselves, from a fresh read of the
+// seller's lock: the same test for the button and, after the review, right
+// before signing. The relayer gets SELF_CLAIM_AFTER s first, unless it said
+// it holds back.
+export const SELF_CLAIM_AFTER = 180;
+export function selfClaimProblems({ l, b, me, now, claimMargin, canSign }){
+  const p = [];
+  if (!canSign) p.push('this wallet is watch-only here');
+  if (!l) { p.push('the seller’s lock could not be read right now'); return p; }
+  if (l.status !== 'open') p.push('the seller’s lock is ' + (l.status || 'not open'));
+  if (String(l.hash || '').toLowerCase() !== String(b.hash || '').toLowerCase()) p.push('the lock has another hash');
+  if (l.recipient !== me) p.push('the lock does not pay this account');
+  if (b.relay !== 'held' && !(now - (b.since || now) > SELF_CLAIM_AFTER)) p.push('the relayer is still claiming');
+  if (!(Number(l.timeout) - now > claimMargin / 2)) p.push('too close to the end of the seller’s lock to claim safely');
+  return p;
+}
+
 /* ---------- TronGrid ---------- */
 const hexMsg = m => { try { return /^[0-9a-f]+$/i.test(m || '') ? decodeURIComponent(m.replace(/(..)/g, '%$1')) : (m || ''); } catch (e) { return m || ''; } };
 async function post(net, path, body, fetchImpl){
