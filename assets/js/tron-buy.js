@@ -768,17 +768,20 @@ async function selfClaim(me, id, btn){
       ['Contract', short(NET.htlc)], ['Network fee', 'at most ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC']],
       JSON.stringify({ claim: { id: b.terraLockId, secret: '(hidden: the secret kept on this device)' } }), async function (m, st) {
         st(0);
-        // the review may have stayed open: the account, the lock and the time
-        // left are checked again now, right before signing (audit C024)
-        if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
+        // the review may have stayed open: the lock is read again, and the clock
+        // checked; then, after the last wait and with none before the handoff,
+        // the account, signing and the time left are checked once more, on that
+        // fresh read, and the claim goes out from the reviewed account only
+        // (audit C024, #105 review)
         let l = null;
         try { l = await terraLockRead(b.terraLockId); } catch (e) {}
-        const problems = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
-        if (problems.length) throw new Error(problems.join('; ') + '. Nothing was signed.');
         const clk = await clockProblem(true);
         if (clk) throw new Error(clk + '. Nothing was signed.');
+        if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
+        const problems = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
+        if (problems.length) throw new Error(problems.join('; ') + '. Nothing was signed.');
         let s2;
-        try { s2 = await sendSwap(addrOf(), [step], m, NET, '', fee); }
+        try { s2 = await sendSwap(me, [step], m, NET, '', fee); }
         catch (e) {
           if (/shown in the review/.test(String(e && e.message)))
             throw new Error('the network fee is now above the ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC ceiling shown. Nothing was signed; try again in a minute.');

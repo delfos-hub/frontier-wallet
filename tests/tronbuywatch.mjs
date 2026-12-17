@@ -999,6 +999,34 @@ group('audit C023 and C024: the buyer’s own claim, reviewed before any estimat
   }
 }
 
+group('#105 review: the claim is checked again after the last wait, and goes out from the reviewed account');
+{
+  const ME = A, OTHER = 'terra1' + 'y'.repeat(38);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const attempt = async ({ left = 151, during = null, wait = 0 } = {}) => {
+    const S = { ADDR: ME, SAVED: { blob: 'x', addr: ME }, MNEMONIC: 'm' };
+    const sends = [], errs = [];
+    const timeout = t0() + left;
+    const E = load({ S, api: async () => ({}),
+      buys: record('claiming', t0() + 5000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: timeout, since: t0() - 200, relay: 'accepted' }),
+      getJSON: async u => /\/smart\//.test(u) ? { data: { status: 'open', hash: 'ab'.repeat(32), recipient: ME, timeout } } : { data: {} },
+      // the last network wait before the handoff: the clock lookup
+      clockProblem: async () => { if (wait) await sleep(wait); if (during) during(S); return ''; },
+      sendSwap: async from => { sends.push(from); return { hash: 'AB'.repeat(32), wait: async () => ({}) }; },
+      consent: async (t, l, p, go) => { try { await go('m', () => {}); } catch (e) { errs.push(e.message); } } });
+    await E.M.selfClaim(ME, ID, { disabled: false }); await flush();
+    return { sends, errs };
+  };
+  const ctl = await attempt();
+  ok('control: 151 s left, the account unchanged: one handoff, from the reviewed account', ctl.sends.length === 1 && ctl.sends[0] === ME, JSON.stringify(ctl));
+  const slow = await attempt({ left: 151, wait: 2100 });
+  ok('a 2 s clock lookup takes it from 151 to 149 s left: no handoff', slow.sends.length === 0 && /too close/.test(slow.errs[0] || ''), JSON.stringify(slow));
+  const acct = await attempt({ during: S => { S.ADDR = OTHER; S.SAVED.addr = OTHER; } });
+  ok('the account switched during the lookup: no handoff', acct.sends.length === 0 && /account changed/.test(acct.errs[0] || ''), JSON.stringify(acct));
+  const watch = await attempt({ during: S => { delete S.SAVED.blob; delete S.MNEMONIC; } });
+  ok('switched to watch-only during the lookup: no handoff', watch.sends.length === 0 && /watch-only/.test(watch.errs[0] || ''), JSON.stringify(watch));
+}
+
 group('refundOutcome');
 const RO = REAL_TX.refundOutcome, n = t0();
 ok('refunded', RO({ state: 'refunded', now: n }).next === 'refunded');
