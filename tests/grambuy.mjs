@@ -183,4 +183,30 @@ ok('a hold that has passed does not stop the buy', p.sent.length === 1, p.msgs.j
 p = await pay(true, NOW - 420);
 ok('a clock 7 min off stops the buy: the TON wallet would refuse it anyway (validUntil 6 min)', p.sent.length === 0 && p.msgs.some(m => /clock is 7 min off/.test(m)), p.msgs.join(' | '));
 
+group('audit C014: the seller is reported paid only from TON');
+{
+  const LCD_CLAIMED = { status: 'claimed', timeout: NOW + 3600 };
+  // F09-28: Terra says claimed, nothing read on TON yet
+  let r = await run({ stage: 'claiming', terraLockId: 5, gram: '1000' }, { lcd: LCD_CLAIMED, lock: OPEN });
+  ok('Terra claimed: the buy is done, the seller not reported paid', r.b.stage === 'done' && r.b.sellerPaid == null, JSON.stringify(r.b));
+  ok('the note says the LUNC arrived, and the GRAM is still to be confirmed', r.notes.length === 1 && /confirms it from TON/.test(r.notes[0].text) && !/seller got/.test(r.notes[0].text), JSON.stringify(r.notes));
+  // the TON lock still open: keeps watching
+  r = await run({ stage: 'done', gram: '1000' }, { lock: { state: 'active', status: 'open', amount: 1000n } });
+  ok('TON still open: still pending, no confirmation', r.b.sellerPaid == null && r.notes.length === 0);
+  // claimed on TON with the deal's GRAM, read twice
+  const done = { stage: 'done', gram: '1000' };
+  r = await run(done, { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('claimed on TON with the deal\u2019s GRAM: seller paid, one confirmation', r.b.sellerPaid === true && r.notes.length === 1 && /seller got the GRAM/.test(r.notes[0].title), JSON.stringify(r.notes));
+  r = await run(Object.assign({}, done, { sellerPaid: true }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('the same receipt again: no second confirmation', r.notes.length === 0);
+  // a TON return, a short claim, a foreign lock
+  r = await run(done, { lock: { state: 'active', status: 'refunded', amount: 1000n } });
+  ok('TON refunded: no seller credit, a visible follow-up', r.b.sellerPaid === false && /not paid/.test(r.b.problem || '') && r.notes.length === 0, r.b.problem);
+  r = await run(done, { lock: { state: 'active', status: 'claimed', amount: 999n } });
+  ok('claimed with less GRAM: no seller credit', r.b.sellerPaid === false && r.notes.length === 0);
+  r = await run(done, { lock: { state: 'active', foreignCode: true } });
+  ok('a lock with other code: nothing claimed for the seller, still pending', r.b.sellerPaid == null && r.notes.length === 0);
+  r = await run(Object.assign({}, done, { timeout: NOW - 90000 }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('a day past the TON timeout: no longer watched', r.b.sellerPaid == null);
+}
 report();

@@ -2130,6 +2130,10 @@ function drawBuys(){
       '<div class="gx-hero-top"><span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'LUNC' }) + '</span><span>Purchase complete</span></div>' +
       '<b class="gx-hero-big">+' + human(b.lunc, 6) + ' LUNC</b>' +
       '<p>Received on your Frontier address for ' + human(b.gram, 9) + ' GRAM, with no gas of your own.</p>' +
+      // the seller's side, as TON says it (audit C014)
+      '<p>' + (b.sellerPaid === true ? 'The seller got the GRAM \u2713 (claimed on TON).'
+        : b.sellerPaid === false ? 'The seller has not received the GRAM.' : 'The seller\u2019s GRAM: waiting for its claim on TON.') + '</p>' +
+      problemHtml(b) +
       stepsHtml(3, true) +
       '<div class="gx-hero-links"><a href="' + NET.tonExplorer + esc(b.address) + '" target="_blank" rel="noopener">GRAM lock on TON</a>' +
       '<a href="' + NET.terraExplorer.replace(/tx\/$/, 'address/') + esc(addrOf()) + '" target="_blank" rel="noopener">Your LUNC on ' + NET.chain + '</a></div>' +
@@ -2227,13 +2231,34 @@ async function watchBuys(){
   const all = buysOf(me);
   // a buy called off by the phone's clock stays watched for an hour: the TON
   // wallet checks validUntil against chain time, which may be behind (review of #21)
+  // a finished buy stays watched until TON says whether the seller got the
+  // GRAM, up to a day past the TON lock's timeout (audit C014)
   const live = Object.entries(all).filter(([, b]) => ['paying', 'sent', 'announced', 'claiming', 'refunding', 'unanswered'].includes(b.stage)
-    || (b.stage === 'cancelled' && b.validUntil && now() < b.validUntil + 3600));
+    || (b.stage === 'cancelled' && b.validUntil && now() < b.validUntil + 3600)
+    || (b.stage === 'done' && b.sellerPaid == null && now() < Number(b.timeout) + 86400));
   if (!live.length) return;
   WATCHING_BUYS = true;
   try {
     for (const [id, b] of live) {
       try {
+        if (b.stage === 'done') {
+          // the LUNC is here (Terra said so); the seller is reported paid only
+          // from TON: this lock, with the trusted code, claimed with at least
+          // the deal's GRAM (it pays its recipient, the seller, on claim).
+          // A refund of it means the seller was not paid (audit C014)
+          const n = await readLock(NET.tonApi, id, NET.tonCodeHash);
+          if (n.state !== 'active' || n.foreignCode) continue;
+          if (n.status === 'claimed' && BigInt(n.amount || 0) >= BigInt(b.gram)) {
+            saveBuyOf(me, id, { sellerPaid: true });
+            notify({ key: 'gram:sellerpaid:' + id, kind: 'success', icon: 'GRAM', label: 'Buy done \u00b7 GRAM',
+              title: 'The seller got the GRAM', text: human(b.gram, 9) + ' GRAM was claimed on TON for this deal.' });
+          } else if (n.status === 'refunded') {
+            saveBuyOf(me, id, { sellerPaid: false, problem: 'The GRAM lock on TON went back to your TON wallet instead of to the seller: the seller was not paid for this deal. Contact the seller or Delfos support to settle it.' });
+          } else if (n.status === 'claimed') {
+            saveBuyOf(me, id, { sellerPaid: false, problem: 'The GRAM lock on TON was claimed with less than this deal\u2019s GRAM. Contact Delfos support.' });
+          }
+          continue;
+        }
         if (b.stage === 'cancelled') {
           const n = await readLock(NET.tonApi, id, NET.tonCodeHash);
           if (n.state === 'active' && n.status === 'open') saveBuyOf(me, id, { stage: 'sent', problem: null });   // it landed after all
@@ -2311,9 +2336,10 @@ async function watchBuys(){
           if (l.status === 'open') b.terraTimeout = Number(l.timeout);
           if (l.status === 'claimed') {
             saveBuyOf(me, id, { stage: 'done', problem: null });
+            // the LUNC only: the seller's GRAM is reported once TON says so (audit C014)
             notify({ key: 'gram:bought:' + id, kind: 'success', icon: 'LUNC', label: 'Buy done \u00b7 GRAM',
               title: 'Received ' + human(b.lunc, 6) + ' LUNC',
-              text: 'It is on your Frontier address. The seller got the GRAM.' });
+              text: 'It is on your Frontier address. The GRAM is released to the seller next; Frontier confirms it from TON.' });
             // Activity and the balances read again now, not at the next refresh
             document.dispatchEvent(new CustomEvent('frontier:tx', { detail: {} }));
             load();

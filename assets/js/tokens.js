@@ -1366,8 +1366,8 @@ export { fiatOf, forget, registry, remember, heldTokens, luncRaw, luncUsd, openW
 })();
 
 // Noble USDC notice: the link and the close button. Closing lasts until the
-// app is reopened - the deadline does not move, so neither should the reminder
-// for long.
+// app is reopened. The notice states the announced route schedule and tells
+// nobody to move by a date (audit C077).
 (function () {
   const close = $('#usdc-sunset-x');
   if (close) close.addEventListener('click', function () {
