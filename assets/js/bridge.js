@@ -139,6 +139,33 @@ function bridgeIcon(size, speed){
     '<circle cx="12" cy="17" r="1.7" fill="#ecfeff"/><circle cx="36" cy="17" r="1.7" fill="#fdf4ff"/>' +
     '<circle r="4.5" fill="url(#' + u + 'h)"><animateMotion dur="' + speed + '" repeatCount="indefinite" path="' + arc + '"/></circle></svg>';
 }
+// the link between networks (Nans's art): Terra's cyan cube and the other
+// network's magenta one on Frontier's own spike, a pulse running across
+function linkArt(w, speed){
+  const u = 'lk' + (++UID), h = Math.round(w * 124 / 464);
+  const g = (id, x2, y2, a, b) => '<linearGradient id="' + u + id + '" x1="0" y1="0" x2="' + x2 + '" y2="' + y2 + '"><stop offset="0" stop-color="' + a + '"/><stop offset="1" stop-color="' + b + '"/></linearGradient>';
+  const path = 'M-210 -25.5 L-151 -24.5 L-86 -22.5 L-53 -22 L-28.5 0 L8 0 L32.5 -22 L71 -22.5 L155 -24.5 L204 -25.5';
+  return '<svg class="br-link" width="' + w + '" height="' + h + '" viewBox="0 0 464 124" aria-hidden="true"><defs>' +
+    g('a', 1, 1, '#ecfeff', '#67e8f9') + g('b', 0, 1, '#22d3ee', '#0e7490') + g('c', 0, 1, '#0891b2', '#083344') +
+    g('d', 1, 1, '#fdf4ff', '#f0abfc') + g('e', 0, 1, '#d946ef', '#86198f') + g('f', 0, 1, '#a21caf', '#4a044e') +
+    '<radialGradient id="' + u + 'h"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#ddd6fe"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/></radialGradient>' +
+    '<linearGradient id="' + u + 't"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>' +
+    '<filter id="' + u + 'g" x="0" y="0" width="464" height="124" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="5.6"/></filter>' +
+    '<image id="' + u + 's" href="assets/letters/spike.png" width="41" height="431" transform="translate(451.5 50) rotate(90)"/>' +
+    '<g id="' + u + 'p"><path d="M-19 0 Q-8 -.55 -1 -2.6 L-1 2.6 Q-8 .55 -19 0Z" fill="url(#' + u + 't)"/><circle r="10.5" fill="url(#' + u + 'h)"/><circle r="3.3" fill="#fff"/></g>' +
+    '</defs>' +
+    '<g filter="url(#' + u + 'g)" opacity=".63"><use href="#' + u + 's"/></g><use href="#' + u + 's"/>' +
+    '<g transform="translate(239 81.5)"><g class="lk-flow">' +
+      '<animateMotion begin="-1.02s" dur="' + speed + '" path="' + path + '" rotate="auto" calcMode="paced" repeatCount="indefinite"/>' +
+      '<animate begin="-1.02s" attributeName="opacity" values="0;1;1;0" keyTimes="0;.07;.93;1" dur="' + speed + '" repeatCount="indefinite"/>' +
+      '<use href="#' + u + 'p"/></g><use class="lk-rest" href="#' + u + 'p" display="none"/></g>' +
+    '<g transform="translate(154 60) scale(3.55) translate(-12 -28.2)">' +
+      '<path d="M4 23.6L12 28.2V37.4L4 32.8z" fill="url(#' + u + 'b)"/><path d="M20 23.6L12 28.2V37.4L20 32.8z" fill="url(#' + u + 'c)"/><path d="M12 19L20 23.6L12 28.2L4 23.6z" fill="url(#' + u + 'a)"/>' +
+      '<path d="M4 23.6L12 19L20 23.6M12 28.2V37.4" stroke="#fff" stroke-width=".6" fill="none" opacity=".7"/></g>' +
+    '<g transform="translate(305 60) scale(3.55) translate(-36 -28.2)">' +
+      '<path d="M28 23.6L36 28.2V37.4L28 32.8z" fill="url(#' + u + 'e)"/><path d="M44 23.6L36 28.2V37.4L44 32.8z" fill="url(#' + u + 'f)"/><path d="M36 19L44 23.6L36 28.2L28 23.6z" fill="url(#' + u + 'd)"/>' +
+      '<path d="M28 23.6L36 19L44 23.6M36 28.2V37.4" stroke="#fff" stroke-width=".6" fill="none" opacity=".7"/></g></svg>';
+}
 // official marks from the Hyperlane registry (chains/*/logo.svg), each on a round badge
 const chainSvg = (k, s) => '<img class="br-chain" src="assets/chains/' + k + '.svg" width="' + s + '" height="' + s + '" alt="">';
 const pill = (txt, cls) => '<span class="br-pill' + (cls ? ' ' + cls : '') + '">' + txt + '</span>';
@@ -183,7 +210,7 @@ const balReady = () => F.bal != null && F.balKey === balKey();
 function init(){
   sec.innerHTML =
     '<div class="br-hero" aria-hidden="true"><div class="br-hero-glow"></div><div class="br-hero-ring"></div><div class="br-hero-ring b"></div>' +
-      '<div class="br-hero-ico">' + bridgeIcon(160, '0.9s') + '</div>' +
+      '<div class="br-hero-ico">' + linkArt(464, '1.3s') + '</div>' +
       '<div class="br-hero-cap"><b>CONNECTING NETWORKS</b><span>Terra Classic · BSC · Ethereum · Solana</span></div></div>' +
     '<div class="br-grid">' +
       '<div class="br-nets r" role="radiogroup" aria-label="Destination network"><span class="br-lb">To</span>' +
@@ -192,7 +219,7 @@ function init(){
       '<div class="br-main">' +
         '<div class="br-card br-head r"><div class="br-head-t"><h2>Bridge</h2><p>Move tokens between networks via Hyperlane, no custodian</p></div>' +
           '<div class="br-route"><div class="br-chip from"><img src="assets/tokens/LUNC.png" alt="" width="40" height="40"><div><span class="br-lb">From</span><b>Terra Classic</b></div></div>' +
-          '<span class="br-land" id="br-land">' + bridgeIcon(56, '2s') + '</span>' +
+          '<span class="br-land" id="br-land">' + linkArt(172, '2.4s') + '</span>' +
           '<div class="br-chip to"><span id="br-to-ico"></span><div><span class="br-lb">To</span><b id="br-to-name"></b></div></div></div></div>' +
         '<div class="br-card br-form r">' +
           '<div class="br-form-top"><span class="br-pair"><img id="br-tok-ico" alt="" width="40" height="40"><span id="br-pair-chain"></span></span>' +
