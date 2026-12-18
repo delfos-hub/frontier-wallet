@@ -30,7 +30,7 @@ const short = a => a && a.length > 20 ? a.slice(0, 12) + '…' + a.slice(-6) : (
    node, and columbus-5 is refused (here and in tx.js). Gas price and
    adjustment are bounded again in tx.js (devGas). */
 const DEFAULT_PROFILE = {
-  id: 'rebel-2', name: 'rebel-2 (public)', lcd: 'https://lcd.luncblaze.com',
+  id: 'rebel-2', name: 'rebel-2 (public)', lcd: 'https://lcd.terra-classic.hexxagon.dev',
   gasPrice: 28.325, gasAdjust: 1.3,
   explorer: 'https://finder.terraclassic.community/{chain}/tx/{hash}',
   faucet: 'https://frontier-faucet.delfoshub-team.workers.dev'
