@@ -180,5 +180,9 @@ ok('MAX waits for a current balance', /if \(!balReady\(\)\) return;/.test(src));
 ok('no fallback hook and no silent fee filter left', !/catch \(e\) \{\}\s*\n\s*const d = await smartQ\(MAILBOX/.test(src) && !/\.filter\(c => c\.denom === 'uluna'\)/.test(src));
 ok('MAX is drawn through maxOff', /mx\.disabled = maxOff\(F, quoteKey\(\), balReady\(\)\)/.test(src));
 
+// the rail (Nans's idea): a soft streak gliding down the left edge, quiet under reduced motion
+ok('rail: the streak runs down the left of the column', /class="br-rail" aria-hidden="true"><i><\/i><\/span>/.test(src) && /railH\(\);/.test(src));
+ok('rail: its run covers the column height', /--br-rail-h/.test(src));
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
