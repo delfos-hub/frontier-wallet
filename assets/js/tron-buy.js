@@ -30,7 +30,7 @@ import { notify } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, human, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS,
   clockProblem } from './gram.js';
-import { pinTronPolicy, lockState, usdtFor, tronFeeFor, tronHex as tronHexOf } from './tron-htlc.js';
+import { pinTronPolicy, lockState, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
 import * as TW from './tron-wallet.js';
 
@@ -555,7 +555,37 @@ async function handToRelayer(me, id, b){
   if (Object.keys(patch).length) saveBuyOf(me, id, patch);
 }
 
-const LIVE = ['paying', 'sent', 'announced', 'claiming', 'received', 'unanswered', 'refunding'];
+const LIVE = ['paying', 'sent', 'announced', 'claiming', 'received', 'unanswered', 'refunding', 'recovered'];
+
+/* A buy this device does not hold (made on another device, or the browser's
+   storage cleared) is found from the offers service (audit C020/C036): every
+   buy paying this Terra address, with its terms. Such a buy has no secret
+   here, so the only thing offered is the refund, once the Tron lock has
+   ended: read from Tron, never taken from the service. A lock id that does
+   not match its terms, or a buy already known here, is left alone. */
+const RECOVER_EVERY = 600;
+let RECOVERED = { addr: '', at: 0 };
+async function recoverBuys(me){
+  if (!TRON || !me || (RECOVERED.addr === me && now() - RECOVERED.at < RECOVER_EVERY)) return 0;
+  RECOVERED = { addr: me, at: now() };
+  let r;
+  // the service down: asked again in a minute, not on every round
+  try { r = await api('/tron/takes?taker=' + encodeURIComponent(me)); } catch (e) { RECOVERED.at = now() - RECOVER_EVERY + 60; return 0; }
+  let found = 0;
+  for (const t of (r && r.buys) || []) {
+    const id = String(t.lock_id || '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(id) || buysOf(me)[id] || t.lock_end || !t.terms) continue;
+    let ok = false;
+    try { ok = (await tronLockIdOf(t.terms)) === id; } catch (e) {}
+    if (!ok) continue;
+    saveBuyOf(me, id, { created: Number(t.created) || now(), stage: 'recovered', recovered: true, terms: t.terms,
+      usdt: String(t.usdt || t.terms.amount), fee: String(t.fee || t.terms.fee), lunc: String(t.lunc || '0'), hash: String(t.terms.hash),
+      htlc: TRON.htlc, lookedAt: 0 });
+    found++;
+  }
+  if (found) drawBuys();
+  return found;
+}
 // the LUNC is here; the seller's USDT is claimed on Tron with the published
 // secret. Reported as paid only once Tron says so. Never a refund from here:
 // the buyer has the LUNC.
@@ -568,6 +598,7 @@ let WATCHING = false;
 async function watchBuys(){
   const me = addrOf();
   if (!TRON || !me || WATCHING) return;
+  await recoverBuys(me);
   const all = buysOf(me);
   const ids = Object.keys(all).filter(k => LIVE.includes(all[k].stage));
   if (!ids.length) return;
@@ -576,7 +607,22 @@ async function watchBuys(){
     for (const id of ids) {
       const b = all[id];
       try {
-        if (b.stage === 'paying' || b.stage === 'sent') {
+        if (b.stage === 'recovered') {
+          // read from Tron on the current contract, else on the one it replaced
+          if (b.lookedAt && now() - b.lookedAt < 300) continue;
+          let st = await lockState(netOf(b), id);
+          if (st === 'none' && TRON.htlc_before && b.htlc !== TRON.htlc_before) {
+            const before = await lockState(Object.assign({}, TRON, { htlc: TRON.htlc_before }), id);
+            if (before !== 'none') { st = before; saveBuyOf(me, id, { htlc: TRON.htlc_before }); }
+          }
+          if (st === 'open' && now() >= Number(b.terms.timeout)) saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(),
+            problem: 'Found on the offers service: this device does not hold this buy, so it can only send your USDT back. Your Tron lock has ended.' });
+          else if (st === 'open') saveBuyOf(me, id, { lookedAt: now() });
+          // already settled, or nothing locked: kept out of the list
+          else if (st === 'refunded') saveBuyOf(me, id, { stage: 'refunded', closed: true });
+          else if (st === 'claimed') saveBuyOf(me, id, { stage: 'done', closed: true });
+          else saveBuyOf(me, id, { stage: 'cancelled', closed: true });
+        } else if (b.stage === 'paying' || b.stage === 'sent') {
           const st = await lockState(netOf(b), id);
           if (st === 'open' && now() >= Number(b.terms.timeout)) {
             // never announced (the offers service down), and now expired: the
@@ -674,6 +720,7 @@ function line(b){
     if (b.relay === 'retrying') return head + ' The relayer accepted the claim; its first try did not go through and it tries again.' + ends;
     return head + ' Handing the claim to the relayer: not confirmed by it yet.' + ends;
   }
+  if (b.stage === 'recovered') return 'Found on the offers service, not on this device. This device does not hold the secret, so the LUNC cannot be claimed from here; your USDT can come back after the Tron lock ends (' + clock(Number(b.terms.timeout)) + ').';
   if (b.stage === 'unanswered') return 'The seller did not answer. Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.');
   if (b.stage === 'refunding') return 'Refund sent. The USDT goes back to ' + short(b.terms.refund_to) + ' in a minute.';
   if (b.stage === 'received') return 'Received ' + human(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';

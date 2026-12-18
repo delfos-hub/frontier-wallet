@@ -16,6 +16,7 @@ import { ok, group, report } from './harness.mjs';
 const SRC = path.resolve('assets/js');
 const src = fs.readFileSync(path.join(SRC, 'tron-buy.js'), 'utf8');
 const REAL_TX = await import(pathToFileURL(path.join(SRC, 'tron-tx.js')).href);
+const REAL_HTLC = await import(pathToFileURL(path.join(SRC, 'tron-htlc.js')).href);
 const A = 'terra1' + 'a'.repeat(38);
 const BUYER_TRON = 'TLJpMBDgaXN7XufujoNFEwB4kjfKQgoM4N', MY_TRON = 'TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWD';
 const FEE_TO = 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp', RELAYER = 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp', HTLC = 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1', HTLC_NEW = 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j';
@@ -56,10 +57,11 @@ function load(env){
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
     sendSwap: env.sendSwap || (async () => ({})), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => '0'), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
     currentLang: () => 'en', formatRaw: r => String(r),
-    api: env.api, consent: env.consent || (async () => null), say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
+    // the buyer's own buys from the service (audit C020/C036): none unless the case gives some
+    api: async (p, b) => { if (/^\/tron\/takes\?taker=/.test(p)) { if (env.buysList) return env.buysList(p); return { buys: [] }; } if (!env.api) throw new Error('no api in this test'); return env.api(p, b); }, consent: env.consent || (async () => null), say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
     PAUSED_MSG: '', LABS: false, clockProblem: env.clockProblem || (async () => ''), feeFor: async () => null, feeLine: () => [],
-    pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
+    pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, tronLockIdOf: env.lockIdOf || REAL_HTLC.lockIdOf, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
     localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: () => 0,
     navigator: {}, fetch: env.fetch || (async () => { throw new Error('no fetch in this test'); }), crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
@@ -1035,5 +1037,61 @@ ok('failed receipt: retry', RO({ state: 'open', receipt: { ok: false, result: 'R
 ok('good receipt, state behind: wait', RO({ state: 'open', receipt: { ok: true }, now: n }).next === 'wait');
 ok('no receipt, before expiration and grace: wait', RO({ state: 'open', receipt: null, expiration: n * 1000 - 30000, now: n }).next === 'wait');
 ok('no receipt, past expiration and grace: retry', RO({ state: 'open', receipt: null, expiration: n * 1000 - 61000, now: n }).next === 'retry');
+
+
+group('audit C020/C036: a buy this device does not hold is found on the offers service, refund only');
+{
+  const T = terms(t0() + 3600);
+  const RID = await REAL_HTLC.lockIdOf(T);
+  const listed = (over = {}) => async () => ({ buys: [Object.assign({ lock_id: RID, status: 'locked', created: t0() - 600, tron_timeout: T.timeout,
+    lunc: '10000000', usdt: '381', fee: '1000000', terra_lock_id: 5, terms: T }, over)] });
+  const relayed = [];
+  const fetchSpy = async u => { relayed.push(String(u)); throw new Error('no relayer here'); };
+  let E = load({ buys: {}, buysList: listed(), lockState: async () => 'open', fetch: fetchSpy });
+  await E.M.watchBuys(); await flush();
+  let b = E.M.buysOf(A)[RID];
+  ok('found: kept as recovered, with the terms the lock id matches', b && b.stage === 'recovered' && b.recovered && b.terms.refund_to === BUYER_TRON && b.htlc === HTLC_NEW, JSON.stringify(b));
+  ok('no secret, nothing handed to the relayer, no claim offered', !b.secret && !relayed.length && !/tr-selfclaim/.test(E.html()));
+  ok('before the Tron lock ends: no refund button, the card says why', !/tr-refund-buy/.test(E.html()) && /cannot be claimed from here/.test(E.html()));
+  // the lock has ended: the refund, as for any buy
+  b.terms.timeout = t0() - 60; b.lookedAt = 0;
+  E.store.set(KEY, JSON.stringify({ [RID]: b }));
+  await E.M.watchBuys(); await flush();
+  b = E.M.buysOf(A)[RID];
+  ok('the lock ended and Tron says open: Get my USDT back', b.stage === 'unanswered' && b.refundable && /tr-refund-buy/.test(E.html()), JSON.stringify(b));
+  ok('and the card says it was found on the service', /Found on the offers service/.test(b.problem || ''));
+  await E.M.refund(A, RID, { disabled: false }); await flush();
+  ok('the refund goes to the current contract', E.calls.some(c => c[0] === 'build' && c[2] === HTLC_NEW), JSON.stringify(E.calls));
+}
+{
+  const T = terms(t0() - 60);
+  const RID = await REAL_HTLC.lockIdOf(T);
+  const one = o => async () => ({ buys: [Object.assign({ lock_id: RID, status: 'unanswered', created: t0() - 9000, lunc: '1', usdt: '381', fee: '1000000', terms: T }, o)] });
+  let E = load({ buys: {}, buysList: one({ lock_id: 'ab'.repeat(32) }), lockState: async () => 'open' });
+  await E.M.watchBuys(); await flush();
+  ok('a lock id that does not match its terms: ignored', !Object.keys(E.M.buysOf(A)).length);
+  E = load({ buys: {}, buysList: one({ lock_end: 'refunded' }), lockState: async () => 'open' });
+  await E.M.watchBuys(); await flush();
+  ok('a lock the service read closed: ignored', !Object.keys(E.M.buysOf(A)).length);
+  E = load({ buys: { [RID]: { created: t0() - 9000, stage: 'refunded', closed: true, terms: T, usdt: '381', fee: '1000000', lunc: '1' } }, buysList: one({}), lockState: async () => 'open' });
+  await E.M.watchBuys(); await flush();
+  ok('a buy known here is left as it is', E.M.buysOf(A)[RID].stage === 'refunded' && !E.M.buysOf(A)[RID].recovered);
+  E = load({ buys: {}, buysList: one({}), lockState: async () => 'refunded' });
+  await E.M.watchBuys(); await flush(); await E.M.watchBuys(); await flush();
+  ok('already refunded on Tron: closed, not shown', E.M.buysOf(A)[RID].stage === 'refunded' && E.M.buysOf(A)[RID].closed && !/data-buy/.test(E.html()));
+  // a buy on the contract before the redeploy
+  E = load({ buys: {}, buysList: one({}), lockState: async net => (net.htlc === HTLC ? 'open' : 'none') });
+  await E.M.watchBuys(); await flush(); await E.M.watchBuys(); await flush();
+  const b = E.M.buysOf(A)[RID];
+  ok('found on the contract it replaced: kept there, the refund offered', b.htlc === HTLC && b.stage === 'unanswered' && b.refundable, JSON.stringify(b));
+  await E.M.refund(A, RID, { disabled: false }); await flush();
+  ok('and the refund goes there', E.calls.some(c => c[0] === 'build' && c[2] === HTLC), JSON.stringify(E.calls));
+}
+{
+  let asked = 0;
+  const E = load({ buys: {}, buysList: async () => { asked++; throw Object.assign(new Error('503'), { status: 503 }); }, lockState: async () => 'open' });
+  for (let k = 0; k < 4; k++) { await E.M.watchBuys(); await flush(); }
+  ok('the service down: asked once, again a minute later, not every round', asked === 1, String(asked));
+}
 
 report();
