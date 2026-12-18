@@ -54,17 +54,19 @@ export const amt=(r,d)=>Number(r||0)/Math.pow(10,d);
 export const fmt=v=>v.toLocaleString('en-US',{maximumFractionDigits:v<1?6:2});
 export const smart=(a,m)=>globalThis.__smart(a,m);`,
   'onboarding.js': `export const PIN_LEN=8; export const digitsOnly=e=>e.value; export const dots=()=>{}; export const focusPin=()=>{};`,
-  'shell.js': `const el=()=>({addEventListener(){},classList:{contains:()=>false},hidden:true,style:{},textContent:'',innerHTML:'',value:''});
-export const $=()=>el(); export const buzz=()=>{}; export const go=()=>{}; export const libs=async()=>{}; export const report=()=>{};`,
+  'shell.js': `const ELS={};
+const el=sel=>({addEventListener(t,f){(globalThis.__on||(globalThis.__on={}))[sel+':'+t]=f;},appendChild(){},classList:{contains:c=>sel==='#st-p2p'&&c==='on'&&!!globalThis.__screenOn},hidden:true,style:{},textContent:'',innerHTML:'',value:''});
+export const $=sel=>ELS[sel]||(ELS[sel]=el(sel)); export const buzz=()=>{}; export const go=()=>{}; export const libs=async()=>{}; export const report=()=>{};`,
   'state.js': `export const S={ADDR:'${ME}',MNEMONIC:'x',SAVED:{addr:'${ME}',blob:{}}};`,
   'storage.js': `export const decryptSeed=async()=>'x';`,
-  'tx.js': `export const dryRunSwap=async()=>({gasFee:1}); export const sendSwap=async()=>({});`,
+  'tx.js': `export const dryRunSwap=async()=>({gasFee:1}); export const sendSwap=async(a)=>{(globalThis.__sent||(globalThis.__sent=[])).push(a);return {hash:'AB'.repeat(32),wait:async()=>true};};`,
 };
 for (const [f, src] of Object.entries(stubs)) fs.writeFileSync(path.join(dir, f), src);
 
 const shipped = fs.readFileSync(path.resolve('assets/js/p2p.js'), 'utf8')
   .replace(/\?v=[0-9a-f]+/g, '');
-globalThis.window = { addEventListener(){} };
+const LISTENERS = [];
+globalThis.window = { addEventListener(t, f){ if (t === 'message') LISTENERS.push(f); } };
 globalThis.location = { origin: 'https://delfos-hub.github.io' };
 globalThis.atob = s => Buffer.from(s, 'base64').toString('binary');
 
@@ -216,6 +218,82 @@ await expect('sweep of two orders summed as one trade', async () => {
   if (!/^0\.00002 TUSD/.test(lineOf(p, 'Worst price'))) throw new Error(lineOf(p, 'Worst price'));
   if (!/^0\.000016 TUSD/.test(lineOf(p, 'Average price'))) throw new Error(lineOf(p, 'Average price'));
 });
+
+console.log('\nnetwork and account (widgets EMBEDDING.md)');
+{
+  const { S } = await import(pathToFileURL(path.join(dir, 'state.js')).href);
+  const FRAMEWIN = { posted: [], postMessage(msg, origin){ this.posted.push({ msg, origin }); } };
+  const dom = { createElement: () => ({ setAttribute(){}, contentWindow: FRAMEWIN, className: '', textContent: '', appendChild(){} }), addEventListener(){} };
+  globalThis.document = dom;
+  const w = await load(P2P);
+  const onMessage = LISTENERS[LISTENERS.length - 1];
+  w.openMarket();
+  const ORIGIN = (fs.readFileSync(path.resolve('assets/js/p2p.js'), 'utf8').match(/const WIDGET_ORIGIN = '([^']+)'/) || [])[1];
+  const send = data => { FRAMEWIN.posted.length = 0; onMessage({ source: FRAMEWIN, origin: ORIGIN, data: Object.assign({ channel: 'delfos-p2p-wallet' }, data) }); return FRAMEWIN.posted[0] && FRAMEWIN.posted[0].msg; };
+  const tick = () => new Promise(r => setTimeout(r, 20));
+  const cancel9 = { contract: P2P, msg: { cancel_order: { order_id: 9 } }, funds: [] };
+
+  await expect('the address reply names the network', async () => {
+    const r = send({ type: 'get-address', id: 'a1', chainId: 'columbus-5' });
+    if (!r || r.type !== 'address' || r.address !== ME || r.chainId !== 'columbus-5') throw new Error(JSON.stringify(r));
+  });
+  await expect('an older widget (no chainId) still gets the address', async () => {
+    const r = send({ type: 'get-address', id: 'a2' });
+    if (!r || r.type !== 'address' || r.address !== ME) throw new Error(JSON.stringify(r));
+  });
+  await expect('a widget built for another network gets no address', async () => {
+    const r = send({ type: 'get-address', id: 'a3', chainId: 'rebel-2' });
+    if (!r || r.type !== 'error' || r.status !== 'rejected' || !/wrong network.*rebel-2/.test(r.message) || r.address) throw new Error(JSON.stringify(r));
+  });
+  await expect('execute for another network refused before anything is shown', async () => {
+    globalThis.__screenOn = true;
+    const r = send(Object.assign({ type: 'execute', id: 'e1', chainId: 'rebel-2', expectedAddress: ME }, cancel9));
+    if (!r || r.type !== 'error' || r.status !== 'rejected' || !/wrong network/.test(r.message)) throw new Error(JSON.stringify(r));
+  });
+  await expect('execute for another account refused before anything is shown', async () => {
+    const r = send(Object.assign({ type: 'execute', id: 'e2', chainId: 'columbus-5', expectedAddress: SOMEONE }, cancel9));
+    if (!r || r.type !== 'error' || r.status !== 'rejected' || !/wrong account/.test(r.message)) throw new Error(JSON.stringify(r));
+  });
+  await expect('execute-batch for another account refused', async () => {
+    const r = send({ type: 'execute-batch', id: 'e3', chainId: 'columbus-5', expectedAddress: SOMEONE, msgs: [fillMsg(7, '1', '1'), fillMsg(10, '1', '1')] });
+    if (!r || r.type !== 'error' || r.status !== 'rejected' || !/wrong account/.test(r.message)) throw new Error(JSON.stringify(r));
+  });
+  await expect('an expectedAddress that is not a string refused', async () => {
+    const r = send(Object.assign({ type: 'execute', id: 'e4', chainId: 'columbus-5', expectedAddress: { a: ME } }, cancel9));
+    if (!r || r.status !== 'rejected' || !/wrong account/.test(r.message)) throw new Error(JSON.stringify(r));
+  });
+  await expect('the right network and account: signed and confirmed', async () => {
+    globalThis.__sent = [];
+    const r = send(Object.assign({ type: 'execute', id: 'e5', chainId: 'columbus-5', expectedAddress: ME }, cancel9));
+    if (r) throw new Error('answered at once: ' + JSON.stringify(r));
+    await tick();
+    const { $ } = await import(pathToFileURL(path.join(dir, 'shell.js')).href);
+    $('#p2p-pin').value = '12345678';
+    await globalThis.__on['#p2p-pin:input']();
+    await tick();
+    const done = FRAMEWIN.posted.find(p => p.msg.id === 'e5');
+    if (!done || done.msg.type !== 'execute-result' || globalThis.__sent.length !== 1) throw new Error(JSON.stringify(FRAMEWIN.posted));
+  });
+  await expect('the wallet changed while the sheet was open: refused at the PIN, nothing signed', async () => {
+    globalThis.__sent = [];
+    send(Object.assign({ type: 'execute', id: 'e6', chainId: 'columbus-5', expectedAddress: ME }, cancel9));
+    await tick();
+    const was = S.ADDR;
+    S.ADDR = SOMEONE;
+    const { $ } = await import(pathToFileURL(path.join(dir, 'shell.js')).href);
+    $('#p2p-pin').value = '12345678';
+    await globalThis.__on['#p2p-pin:input']();
+    S.ADDR = was;
+    await tick();
+    const done = FRAMEWIN.posted.find(p => p.msg.id === 'e6');
+    if (!done || done.msg.type !== 'error' || done.msg.status !== 'rejected' || !/wrong account/.test(done.msg.message) || globalThis.__sent.length) throw new Error(JSON.stringify(FRAMEWIN.posted));
+  });
+  await expect('replies go to the widget origin only', async () => {
+    send({ type: 'get-address', id: 'a4', chainId: 'columbus-5' });
+    if (!FRAMEWIN.posted.length || FRAMEWIN.posted.some(p => p.origin !== ORIGIN)) throw new Error(JSON.stringify(FRAMEWIN.posted));
+  });
+  globalThis.__screenOn = false;
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
