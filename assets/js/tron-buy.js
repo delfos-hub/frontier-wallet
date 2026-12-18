@@ -193,6 +193,23 @@ function costOf(q, qt, allowed){
   return TX.buyCost({ usdt: q.usdt, fee: q.fee, networkFee: BigInt(qt.network_fee), energyPrice: qt.energy_price, trxUsd: qt.trx_usd,
     approve: !(allowed !== null && allowed !== undefined && allowed >= need) });
 }
+// What moved since the review, part by part (audit C021): the relayer's flat
+// fee in sun, the energy price in sun per unit, the USDT needed in micro-USDT,
+// and whether an approve is now needed, decided by the allowance itself.
+function quoteChanges(seen, cur){
+  const out = [];
+  if (cur.fee > seen.fee) out.push('the relayer\u2019s network fee is now ' + trxTxt(cur.fee) + ' TRX (it was ' + trxTxt(seen.fee) + ')');
+  if (seen.energyPrice != null && cur.energyPrice != null && Number(cur.energyPrice) > Number(seen.energyPrice)) out.push('the Tron energy price rose from ' + seen.energyPrice + ' to ' + cur.energyPrice + ' sun per unit');
+  if (seen.need != null && cur.need > seen.need) out.push('the USDT needed is now ' + usdtTxt(cur.need) + ' (it was ' + usdtTxt(seen.need) + ')');
+  if (cur.approve && seen.approve === false) out.push('the USDT approved for the swap is no longer enough, so it now needs at least ' + trxTxt(cur.trxSun) + ' TRX (it was ' + trxTxt(seen.trxSun) + ')');
+  return out;
+}
+// whether this buy asks for an approve, from the allowance read at Pay
+function approveLine(cur){
+  return cur.approve
+    ? 'An approve comes first, then the lock: ' + usdtTxt(cur.allowed || 0n) + ' USDT is approved, ' + usdtTxt(cur.need) + ' is needed (two prompts in the Tron wallet).'
+    : 'No new approve: ' + usdtTxt(cur.allowed) + ' USDT is approved already, ' + usdtTxt(cur.need) + ' is needed (one prompt, the lock).';
+}
 function buyTerms(){
   const o = BUYING;
   if (!o) return null;
@@ -215,7 +232,9 @@ function quote(){
   const c = nf !== null ? costOf(q, live, ALLOW && w0 && ALLOW.addr === w0.address ? ALLOW.v : null) : null;
   // nothing to buy (an empty or zero amount): no total, no share (#102 review)
   const some = q.lunc > 0n && q.usdt > 0n;
-  SHOWN = c && live ? { offer: live.offer, fee: nf, trxSun: c.trxSun } : null;
+  const allowShown = ALLOW && w0 && ALLOW.addr === w0.address ? ALLOW.v : null;
+  // each part of the cost as shown, so a revision names the part that moved (audit C021)
+  SHOWN = c && live ? { offer: live.offer, fee: nf, trxSun: c.trxSun, energyPrice: live.energy_price, need: q.usdt + q.fee, approve: c.approve, allowed: allowShown } : null;
   $('#tr-bb-sum').innerHTML =
     '<div><span>You pay</span><b>' + usdtTxt(q.usdt + q.fee) + ' USDT' + (nf !== null ? ' + ' + trxTxt(nf) + ' TRX' : '') + '</b></div>' +
     '<div><span>Price</span><b>' + usdtTxt(q.usdt) + ' USDT to the seller</b></div>' +
@@ -401,11 +420,15 @@ async function pay(){
     const cost = costOf(q, qt, allowed);
     QUOTE = Object.assign({}, qt, { offer: fresh.id });
     ALLOW = { addr: w.address, v: allowed };
-    if (!shownCost || nf > shown || cost.trxSun > shownCost.trxSun) {
+    const cur = { fee: nf, energyPrice: qt.energy_price, need: q.usdt + q.fee, approve: cost.approve, allowed: allowed, trxSun: cost.trxSun };
+    const changes = seen ? quoteChanges(seen, cur) : [];
+    if (!shownCost || changes.length || cost.trxSun > shownCost.trxSun) {
       quote();
-      sayHere('#tr-bb-msg', (shown !== null && nf > shown ? 'The network fee is now ' + trxTxt(nf) + ' TRX (it was ' + trxTxt(shown) + '). '
-        : shownCost && cost.trxSun > shownCost.trxSun ? 'This buy now needs at least ' + trxTxt(cost.trxSun) + ' TRX (it was ' + trxTxt(shownCost.trxSun) + '): the USDT approved for the swap is no longer enough, so an approve comes first. '
-        : 'The network fee is ' + trxTxt(nf) + ' TRX. ') + 'Check the new total above and press Pay again. Nothing was paid.', true);
+      // the part that moved is named, with whether an approve is needed; nothing
+      // is registered or signed before Pay is pressed again on the new total
+      sayHere('#tr-bb-msg', (!shownCost ? 'The network fee is ' + trxTxt(nf) + ' TRX. '
+        : 'This buy changed since you saw it: ' + (changes.length ? changes.join('; ') : 'it now needs at least ' + trxTxt(cost.trxSun) + ' TRX (it was ' + trxTxt(shownCost.trxSun) + ')') + '. ' + approveLine(cur) + ' ')
+        + 'Check the new total above and press Pay again. Nothing was paid.', true);
       return;
     }
     if (usdt < q.usdt + q.fee) { sayHere('#tr-bb-msg', w.name + ' holds ' + usdtTxt(usdt) + ' USDT; this buy needs ' + usdtTxt(q.usdt + q.fee) + '.', true); return; }
@@ -699,7 +722,8 @@ function drawBuys(){
     const step = STEP[b.stage];
     const steps = step === undefined ? '' : '<div class="gx-steps">' + STEP_NAMES.map((n, k) => '<span class="' + (k < step ? 'ok' : k === step ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
     let btn = '';
-    if (b.stage === 'unanswered' && b.refundable && now() >= Number(b.terms.timeout)) btn = '<button class="btn solid gx-answer tr-refund-buy" type="button" data-id="' + esc(id) + '">Get my USDT back</button>';
+    if (b.stage === 'unanswered' && b.refundable && now() >= Number(b.terms.timeout))
+      btn = REVIEW && REVIEW.me === me && REVIEW.id === id ? refundReviewHtml(id, b) : '<button class="btn solid gx-answer tr-refund-buy" type="button" data-id="' + esc(id) + '">Get my USDT back</button>';
     else if (b.stage === 'claiming' && selfClaimOk(b))
       btn = '<button class="btn solid gx-answer tr-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>';
     else if (FINAL[b.stage]) btn = '<button class="gx-link tr-close-buy" type="button" data-id="' + esc(id) + '">close</button>';
@@ -718,9 +742,47 @@ async function onBuys(e){
   const c = e.target.closest('.tr-close-buy');
   if (c) { saveBuyOf(me, c.dataset.id, { closed: true }); drawBuys(); return; }
   const r = e.target.closest('.tr-refund-buy');
-  if (r) return refund(me, r.dataset.id, r);
+  if (r) return openRefundReview(me, r.dataset.id);
+  const go = e.target.closest('.tr-refund-go');
+  if (go) { REVIEW = null; return refund(me, go.dataset.id, go); }
+  if (e.target.closest('.tr-refund-cancel')) { REVIEW = null; drawBuys(); return; }
   const s = e.target.closest('.tr-selfclaim');
   if (s) return selfClaim(me, s.dataset.id, s);
+}
+
+/* The refund is reviewed on its card before the Tron wallet is asked (audit
+   C025): who signs, the contract the buy was locked on, who gets the USDT
+   back and how much, the relayer's fee that was paid with the lock and is not
+   returned, and the TRX this refund costs the signing wallet, an estimate,
+   with the fee limit shown apart as the cap it is. Cancel leaves the card as
+   it was. */
+let REVIEW = null;
+const REFUND_ENERGY = 35000n;                            // energy of a refund, an estimate
+async function openRefundReview(me, id){
+  const b = buysOf(me)[id];
+  if (!b) return;
+  REVIEW = { me: me, id: id, energyPrice: null };
+  drawBuys();
+  // the energy price, for the estimate; without it only the cap is shown
+  try { const q = await api('/tron/quote?offer=' + encodeURIComponent(b.offerId || '')); if (REVIEW && REVIEW.id === id && q && Number(q.energy_price) > 0) REVIEW.energyPrice = Number(q.energy_price); } catch (e) {}
+  if (REVIEW && REVIEW.id === id) drawBuys();
+}
+function refundReviewHtml(id, b){
+  const w = TW.current();
+  const htlc = htlcOf(b);
+  const extra = REVIEW.energyPrice ? REFUND_ENERGY * BigInt(REVIEW.energyPrice) + TX.BANDWIDTH_SUN : null;
+  const row = (k, v) => '<div><span>' + k + '</span><b>' + v + '</b></div>';
+  return '<div class="tr-review gx-sum" data-review="' + esc(id) + '">' +
+    row('Signed by', w ? esc(short(w.address)) + ' (' + esc(w.name) + ')' : 'no Tron wallet connected') +
+    row('Contract', esc(short(htlc)) + (htlc !== TRON.htlc ? ' (the one this buy was locked on)' : '')) +
+    row('USDT back to', esc(short(b.terms.refund_to)) + ': ' + usdtTxt(BigInt(b.usdt) + BigInt(b.fee)) + ' USDT') +
+    row('Relayer\u2019s fee', trxTxt(BigInt(b.terms.network_fee || 0)) + ' TRX, paid with the lock and not returned') +
+    row('This refund costs', (extra !== null ? 'about ' + trxTxt(extra) + ' TRX of energy and bandwidth (an estimate)' : 'some TRX of energy and bandwidth') + ', paid by the signing wallet') +
+    row('Fee limit', trxTxt(BigInt(REFUND_LIMIT)) + ' TRX: a cap the refund cannot pass, not its cost') +
+    '<button class="btn solid gx-answer tr-refund-go" type="button" data-id="' + esc(id) + '"' + (w ? '' : ' disabled') + '>Send the refund</button>' +
+    '<button class="gx-link tr-refund-cancel" type="button">Cancel</button>' +
+    (w ? '' : '<p class="gx-hint">Connect a Tron wallet above to send it (any Tron wallet: the USDT goes back to ' + esc(short(b.terms.refund_to)) + ').</p>') +
+  '</div>';
 }
 
 // anyone may call refund once the lock has timed out; it pays refund_to

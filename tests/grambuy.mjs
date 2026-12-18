@@ -24,7 +24,7 @@ function lift(s, header){
 const NOW = 1_800_000_000, ID = '0:' + 'cc'.repeat(32), ME = 'terra1me';
 const httpError = (status, msg) => Object.assign(new Error(msg), { status });
 
-async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, relay }){
+async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, relay, receipt }){
   const store = { [ID]: Object.assign({ offerId: 'o1', lunc: '100000000', gram: '1', timeout: NOW + 30 * 3600, created: NOW - 60 }, buy) };
   const notes = [], savedBy = []; let addrCalls = 0;
   const env = {
@@ -38,11 +38,14 @@ async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, r
       return takeRecord;
     },
     notify: n => notes.push(n), drawBuys: () => {}, sellerLockOk: async () => [], chime: () => {}, buzz: () => {}, load: () => {},
-    getJSON: async () => (lcd ? { data: lcd } : {}), relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600,
+    // the claim's transaction (audit C015): given by the case, else not found
+    getJSON: async u => (/\/cosmos\/tx\/v1beta1\/txs\?/.test(u) ? (receipt instanceof Error ? (() => { throw receipt; })() : { tx_responses: receipt ? [receipt] : [] }) : lcd ? { data: lcd } : {}),
+    relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600, RECEIPT_EVERY: 300, RECEIPT_TRIES: 24, encodeURIComponent,
     NET: { tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, fetch: relay || (async () => ({ ok: true }))
   };
   const names = Object.keys(env);
-  const f = new Function(...names, lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
+  const helpers = ['function receiptOf(t){', 'async function claimReceipt(b){', 'function receiptFields(rc, me){', 'function needsReceipt(b){', 'async function readReceipt(me, id, b){'].map(h => lift(src, h)).join('\n');
+  const f = new Function(...names, helpers + '\n' + lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
   await f();
   return { b: store[ID], notes, savedBy };
 }
@@ -271,7 +274,8 @@ group('#106 review: a TON result read for wallet A, with wallet B opened meanwhi
       NET: { tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, fetch: async () => ({ ok: true })
     };
     const names = Object.keys(env);
-    const f = new Function(...names, lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
+    const helpers = ['function receiptOf(t){', 'async function claimReceipt(b){', 'function receiptFields(rc, me){', 'function needsReceipt(b){', 'async function readReceipt(me, id, b){'].map(h => lift(src, h)).join('\n');
+  const f = new Function(...names, helpers + '\n' + lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
     const round = f();
     open = 'terra1bee'; N.open('terra1bee');                                  // B opened before TON answers
     release(); await round;
@@ -290,5 +294,37 @@ group('#106 review: a TON result read for wallet A, with wallet B opened meanwhi
     ok(name + ': B sees no notification', r.onB.length === 0, JSON.stringify(r.onB));
     ok(name + ': A gets it once when reopened', r.onA === 1 && r.total === 1, r.onA + ' / ' + r.total);
   }
+}
+
+group('audit C015: who paid the Terra gas of the claim, from its receipt');
+{
+  const humanReal = (v, d) => { const x = BigInt(v), u = 10n ** BigInt(d); const f = (x % u).toString().padStart(d, '0').replace(/0+$/, ''); return (x / u).toString() + (f ? '.' + f : ''); };
+  const gasLine = new Function('human', 'BigInt', lift(src, 'function gasLine(b){') + '\nreturn gasLine;')(humanReal, BigInt);
+  const tx = (signer, fee, payer) => ({ txhash: 'CLAIMTX', code: 0, tx: { body: { messages: [{ sender: signer }] }, auth_info: { fee: Object.assign({ amount: [{ denom: 'uluna', amount: fee }] }, payer ? { payer } : {}) } } });
+  const LCD_CLAIMED = { status: 'claimed', timeout: NOW + 3600 };
+  // the relayer claimed: its receipt names it as the payer
+  let r = await run({ stage: 'claiming', terraLockId: 7 }, { lock: OPEN, lcd: LCD_CLAIMED, receipt: tx('terra1relayerxxxxxxxxxxxxxxxx', '7000000') });
+  ok('relay-paid: route and payer from the receipt', r.b.stage === 'done' && r.b.claimRoute === 'relay' && r.b.claimPayer === 'terra1relayerxxxxxxxxxxxxxxxx' && r.b.claimFee === '7000000', JSON.stringify(r.b));
+  let line = gasLine(r.b);
+  ok('the card gives the relayer the gas, and calls nothing free', /relayer paid the Terra gas/.test(line) && !/free|no gas/i.test(line), line);
+  // the buyer's own claim: the cost in LUNC is the receipt's uluna
+  r = await run({ stage: 'done', terraLockId: 7, claimRoute: 'self', claimFeeCeiling: '11330000', sellerPaid: true }, { lock: OPEN, receipt: tx(ME, '9876543') });
+  ok('direct claim: the fee from the receipt', r.b.claimRoute === 'self' && r.b.claimFee === '9876543', JSON.stringify(r.b));
+  line = gasLine(r.b);
+  ok('the card: 9.876543 LUNC paid, the ceiling apart, nothing free', /You paid 9\.876543 LUNC of Terra gas/.test(line) && /ceiling shown was 11\.33 LUNC/.test(line) && !/free|no gas/i.test(line), line);
+  // an older record: no route, the receipt not readable yet
+  const old = { stage: 'done', terraLockId: 7, sellerPaid: true };
+  r = await run(old, { lock: OPEN, receipt: new Error('LCD down') });
+  ok('an older claim, its receipt unreadable: still pending, a try counted', r.b.claimRoute == null && r.b.receiptTries === 1, JSON.stringify(r.b));
+  line = gasLine(r.b);
+  ok('and the card claims no zero cost', /pending/.test(line) && !/free|no gas/i.test(line), line);
+  r = await run(r.b, { lock: OPEN, receipt: tx('terra1relayerxxxxxxxxxxxxxxxx', '6500000') });
+  ok('the next look inside five minutes does not read again', r.b.claimRoute == null && r.b.receiptTries === 1);
+  r = await run(r.b, { lock: OPEN, clock: NOW + 301, receipt: tx('terra1relayerxxxxxxxxxxxxxxxx', '6500000') });
+  ok('after the wallet restarts and five minutes: read, relay-paid', r.b.claimRoute === 'relay' && r.b.claimFee === '6500000', JSON.stringify(r.b));
+  // the buyer's own claim, its receipt not read yet: pending, with the ceiling
+  line = gasLine({ claimRoute: 'self', claimFeeCeiling: '11330000' });
+  ok('own claim before its receipt: pending, at most the ceiling', /pending until its receipt is read, at most 11\.33 LUNC/.test(line), line);
+  ok('the hero no longer says "no gas of your own"', !/with no gas of your own/.test(src));
 }
 report();
