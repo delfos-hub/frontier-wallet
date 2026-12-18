@@ -235,5 +235,9 @@ ok('MAX is drawn through maxOff', /mx\.disabled = maxOff\(F, quoteKey\(\), balRe
 ok('review and send stop on an unavailable quote (inside their try)', /try \{\s*const fee = await quote\(/.test(src) && /try \{[\s\S]*?const now = await quote\(/.test(src));
 
 
+// the rail (Nans's idea): a soft streak gliding down the left edge, quiet under reduced motion
+ok('rail: the streak runs down the left of the column', /class="br-rail" aria-hidden="true"><i><\/i><\/span>/.test(src) && /railH\(\);/.test(src));
+ok('rail: its run covers the column height', /--br-rail-h/.test(src));
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

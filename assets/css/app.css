@@ -3828,6 +3828,18 @@ html.dk .br-net{width:66px;flex:none}
   .br-chip b{font-size:12.5px;white-space:normal;line-height:1.2}.br-land .br-link{width:96px;height:26px}
   .br-form-top{flex-wrap:wrap}.br-form-t span{display:none}.br-form-top .br-pill{margin-left:auto}}
 
+/* the rail (Nans's idea): a soft streak in the logo's violet and cyan,
+   gliding down the left edge of the section and starting over */
+.br-main{position:relative}
+.br-rail{position:absolute;left:-20px;top:0;bottom:0;width:20px;overflow:hidden;pointer-events:none;
+  -webkit-mask:linear-gradient(180deg,transparent,#000 6%,#000 94%,transparent);mask:linear-gradient(180deg,transparent,#000 6%,#000 94%,transparent)}
+.br-rail i{position:absolute;left:8px;top:0;width:4px;height:220px;border-radius:4px;
+  background:linear-gradient(180deg,rgba(124,92,255,0),#7c5cff 35%,#22d3ee 75%,rgba(34,211,238,0));
+  box-shadow:0 0 10px rgba(124,92,255,.55),0 0 4px rgba(34,211,238,.5);
+  animation:br-rail 3.2s ease-in-out infinite}
+@keyframes br-rail{0%{transform:translateY(-240px);opacity:0}15%{opacity:1}85%{opacity:1}100%{transform:translateY(var(--br-rail-h,900px));opacity:0}}
+@media (max-width:720px){.br-rail{left:-17px}.br-rail i{width:3px;height:170px}}
+@media (prefers-reduced-motion:reduce){.br-rail{display:none}}
 /* the opening: the first visit plays the link between networks, later ones only lift the cards */
 .br-hero{position:absolute;inset:0;z-index:5;pointer-events:none;display:none}
 #st-bridge.br-play .br-hero{display:block}
