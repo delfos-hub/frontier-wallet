@@ -27,7 +27,7 @@ import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
 import { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS } from './gram.js';
-import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor } from './tron-htlc.js';
+import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor, luncBoundsFor } from './tron-htlc.js';
 
 const NET = GRAM_NET;
 const TRON = NET.tron || null;
@@ -667,15 +667,17 @@ function readForm(){
   // never asks more than the maximum (the Worker refuses an offer that cannot)
   const lim = { min: TP && TP.min_deal ? BigInt(TP.min_deal) : 0n, max: TP && TP.max_deal ? BigInt(TP.max_deal) : 0n };
   if (out.price > 0n) {
-    const luncAt = u => u * 1000000000000n / out.price;
+    // both bounds inclusive, a take's USDT rounded up, as the Worker (audit C026):
+    // floor is the least LUNC worth the minimum deal, ceil the most within the maximum
+    const bounds = luncBoundsFor(out.price, lim.min, lim.max);
     if (lim.min) {
-      const floor = luncAt(lim.min) + 1n;
+      const floor = bounds.lo;
       if (!minTxt && out.min < floor) out.min = floor;
       if (out.total < floor) out.errs.push('An offer must be worth at least ' + usdtTxt(lim.min) + ' USDT here.');
       else if (out.min < floor) out.errs.push('The smallest part must be worth at least ' + usdtTxt(lim.min) + ' USDT (' + human(floor, 6) + ' LUNC at your price).');
     }
     if (lim.max) {
-      const ceil = luncAt(lim.max);
+      const ceil = bounds.hi;
       if (out.max > ceil) out.max = ceil;
       if (out.min > ceil) out.errs.push('The smallest part can be worth at most ' + usdtTxt(lim.max) + ' USDT.');
     }
