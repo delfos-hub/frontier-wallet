@@ -194,6 +194,7 @@ function init(){
         Object.keys(CHAINS).map(k => '<button type="button" role="radio" class="br-net" data-chain="' + k + '">' + chainSvg(k, 34) + '<span>' + CHAINS[k].short + '</span></button>').join('') +
       '</div>' +
       '<div class="br-main">' +
+        '<span class="br-rail" aria-hidden="true"><i></i></span>' +
         '<div class="br-card br-head r"><div class="br-head-t"><h2>Bridge</h2><p>Move tokens between networks via Hyperlane, no custodian</p></div>' +
           '<div class="br-route"><div class="br-chip from"><img src="assets/tokens/LUNC.png" alt="" width="40" height="40"><div><span class="br-lb">From</span><b>Terra Classic</b></div></div>' +
           '<span class="br-land" id="br-land">' + linkArt(172, '2.4s') + '</span>' +
@@ -356,7 +357,7 @@ function adsOut(){
 let seen = false;
 function enter(){
   adsIn();
-  loadBal(); requote();
+  loadBal(); requote(); railH();
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   sec.classList.remove('br-play', 'br-quick');
   void sec.offsetWidth;
@@ -378,6 +379,8 @@ function enter(){
     });
   } else sec.classList.add('br-quick');
 }
+// the rail's streak runs the full height of the column, however tall it is
+function railH(){ const m = sec.querySelector('.br-main'); if (m) sec.style.setProperty('--br-rail-h', (m.offsetHeight + 20) + 'px'); }
 function leave(){ sec.classList.remove('br-play', 'br-quick'); adsOut(); }
 
 // last: everything above is declared by now
