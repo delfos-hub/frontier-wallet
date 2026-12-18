@@ -29,7 +29,7 @@ import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, human, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS,
-  clockProblem, feeFor, feeLine } from './gram.js';
+  clockProblem } from './gram.js';
 import { pinTronPolicy, lockState, usdtFor, tronFeeFor, tronHex as tronHexOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
 import * as TW from './tron-wallet.js';
@@ -526,18 +526,33 @@ async function sellerLock(b, take){
   try { taxBps = await taxBpsFor(await terraPolicy()); } catch (e) { return [e.message]; }
   return TX.sellerLockProblems({ reads: reads, b: b, me: addrOf(), taxBps: taxBps, terraGap: NET.policy.terra_gap_sec, claimMargin: CLAIM_MARGIN, now: now() });
 }
+// a fresh read of the seller's lock, null if it cannot be read
+async function terraLockRead(id){
+  const q = btoa(JSON.stringify({ lock: { id: Number(id) } }));
+  const d = await getJSON(NET.lcd + '/cosmwasm/wasm/v1/contract/' + NET.htlc + '/smart/' + q, 8000, 1);
+  return (d && d.data) || null;
+}
 async function terraLock(id){
   const q = btoa(JSON.stringify({ lock: { id: Number(id) } }));
   return (await getJSON(NET.lcd + '/cosmwasm/wasm/v1/contract/' + NET.htlc + '/smart/' + q, 8000, 1)).data || {};
 }
+// The relayer's answer is read, not only its HTTP status: a 200 that holds the
+// secret back is shown as such, with the deadline and the buyer's own claim,
+// never as the relayer claiming (audit C022)
 async function handToRelayer(me, id, b){
-  let problem = null;
+  let problem = null, relay = 'unavailable';
   try {
     const r = await fetch(relayerUrl() + '/tron/claim', { method: 'POST', headers: { 'content-type': 'application/json' },
       signal: AbortSignal.timeout(15000), body: JSON.stringify({ terraLockId: b.terraLockId, lock: id, secret: b.secret }) });
-    if (!r.ok) { let m = ''; try { m = (await r.json()).error || ''; } catch (e) {} problem = r.status >= 500 || r.status === 429 ? 'The relayer is busy (' + r.status + '), trying again.' : 'The relayer refused: ' + (m || r.status); }
+    let body = null;
+    try { body = await r.json(); } catch (e) {}
+    relay = TX.relayState(r.status, body);
+    if (!r.ok) problem = r.status >= 500 || r.status === 429 ? 'The relayer is busy (' + r.status + '), trying again.' : 'The relayer refused: ' + ((body && body.error) || r.status);
   } catch (e) { problem = 'The relayer is not reachable; Frontier keeps trying. If it stays down, claim the LUNC yourself when the button appears.'; }
-  if (problem !== (b.problem || null)) saveBuyOf(me, id, { problem: problem });
+  const patch = {};
+  if (problem !== (b.problem || null)) patch.problem = problem;
+  if (relay !== b.relay) patch.relay = relay;
+  if (Object.keys(patch).length) saveBuyOf(me, id, patch);
 }
 
 const LIVE = ['paying', 'sent', 'announced', 'claiming', 'received', 'unanswered', 'refunding'];
@@ -593,7 +608,7 @@ async function watchBuys(){
           if (t.status === 'locked' && fresh) {
             const problems = await sellerLock(b, t);
             if (problems.length) { saveBuyOf(me, id, { problem: 'The seller’s lock did not pass the check: ' + problems.join('; ') + '. The secret stays on this device; your USDT comes back after the timeout.' }); continue; }
-            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now() });
+            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null });
             buzz('success');
             await handToRelayer(me, id, buysOf(me)[id]);
           } else if (t.status === 'unanswered' && b.stage === 'announced') saveBuyOf(me, id, { stage: 'unanswered' });
@@ -650,7 +665,15 @@ function line(b){
   if (b.stage === 'paying') return 'Sign in your Tron wallet. If you already did, this wallet finds the lock on Tron by itself.';
   if (b.stage === 'sent') return 'Your USDT is on its way into the lock on Tron. The seller is told as soon as it lands. Keep Frontier open until the LUNC arrives.';
   if (b.stage === 'announced') return 'The seller has been told. Waiting for them to lock your LUNC (up to ' + left(NET.policy.answer_window_sec) + '). Keep Frontier open: it hands the secret to the relayer once it has checked the seller’s lock.';
-  if (b.stage === 'claiming') return 'The seller locked your LUNC and this wallet checked it ✓. The relayer is claiming it for you now.';
+  if (b.stage === 'claiming') {
+    const ends = b.terraTimeout ? ' The seller’s lock ends at ' + clock(b.terraTimeout) + '.' : '';
+    const head = 'The seller locked your LUNC and this wallet checked it ✓.';
+    if (b.relay === 'held') return head + ' The relayer holds back and will not claim it: too little time is left to do it safely.' + ends +
+      (selfClaimOk(b) ? ' Claim it yourself below before then.' : ' If it is not claimed, your USDT comes back after the Tron lock’s timeout (' + clock(Number(b.terms.timeout)) + ').');
+    if (b.relay === 'accepted') return head + ' The relayer accepted the claim and is sending it.' + ends;
+    if (b.relay === 'retrying') return head + ' The relayer accepted the claim; its first try did not go through and it tries again.' + ends;
+    return head + ' Handing the claim to the relayer: not confirmed by it yet.' + ends;
+  }
   if (b.stage === 'unanswered') return 'The seller did not answer. Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.');
   if (b.stage === 'refunding') return 'Refund sent. The USDT goes back to ' + short(b.terms.refund_to) + ' in a minute.';
   if (b.stage === 'received') return 'Received ' + human(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';
@@ -658,6 +681,11 @@ function line(b){
   if (b.stage === 'refunded') return usdtTxt(BigInt(b.usdt) + BigInt(b.fee)) + ' USDT went back to ' + short(b.terms.refund_to) + '.';
   return 'Nothing was locked.';
 }
+const clock = t => new Date(Number(t) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+// the button, from what this device last read of the lock; the same test runs
+// on a fresh read after the review (audit C024)
+const selfClaimOk = b => !!b.terraTimeout && !TX.selfClaimProblems({ b, me: addrOf(), now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign(),
+  l: { status: 'open', hash: b.hash, recipient: addrOf(), timeout: b.terraTimeout } }).length;
 function drawBuys(){
   const me = addrOf();
   const box = $('#tr-buys');
@@ -672,7 +700,7 @@ function drawBuys(){
     const steps = step === undefined ? '' : '<div class="gx-steps">' + STEP_NAMES.map((n, k) => '<span class="' + (k < step ? 'ok' : k === step ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
     let btn = '';
     if (b.stage === 'unanswered' && b.refundable && now() >= Number(b.terms.timeout)) btn = '<button class="btn solid gx-answer tr-refund-buy" type="button" data-id="' + esc(id) + '">Get my USDT back</button>';
-    else if (b.stage === 'claiming' && canSign() && b.terraTimeout && now() - (b.since || now()) > 180 && b.terraTimeout - now() > CLAIM_MARGIN / 2)
+    else if (b.stage === 'claiming' && selfClaimOk(b))
       btn = '<button class="btn solid gx-answer tr-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>';
     else if (FINAL[b.stage]) btn = '<button class="gx-link tr-close-buy" type="button" data-id="' + esc(id) + '">close</button>';
     return '<div class="gx-item gx-deal" data-buy="' + esc(id) + '">' +
@@ -722,18 +750,43 @@ const refundAgain = why => ({ stage: 'unanswered', refundable: true, refundTx: n
 // the relayer is late: claim the LUNC with this wallet's own Terra key. The
 // claim makes the secret public on Terra; the relayer, which watches the
 // pair, then claims the seller's USDT with it.
+// the ceiling for the buyer's own claim, as in gram.js
+const CLAIM_FEE_MAX = Math.ceil((NET.claim_gas_max || 400000) * 28.325);
 async function selfClaim(me, id, btn){
   const b = buysOf(me)[id];
+  if (!b || !b.terraLockId) return;
   const step = { contract: NET.htlc, msg: { claim: { id: b.terraLockId, secret: b.secret } }, funds: [] };
   btn.disabled = true;
   try {
-    const fee = await feeFor([step]);
-    await consent('Claim your LUNC', [['Terra lock', '#' + b.terraLockId], ['You receive', human(b.lunc, 6) + ' LUNC'], feeLine(fee)],
+    // No estimate before the review: the claim carries the secret, and a
+    // simulation would hand it to the node before the buyer agreed (audit
+    // C023). The review shows a ceiling and who is paid; sendSwap simulates
+    // only when sending, and refuses a fee above it. It lets a fee through up
+    // to 1.25x the one given, so the ceiling / 1.25 is given.
+    const fee = Math.floor(CLAIM_FEE_MAX / 1.25);
+    await consent('Claim your LUNC', [['Terra lock', '#' + b.terraLockId], ['You receive', human(b.lunc, 6) + ' LUNC'], ['Paid to', short(me) + ' (this account)'],
+      ['Contract', short(NET.htlc)], ['Network fee', 'at most ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC']],
       JSON.stringify({ claim: { id: b.terraLockId, secret: '(hidden: the secret kept on this device)' } }), async function (m, st) {
         st(0);
+        // the review may have stayed open: the lock is read again, and the clock
+        // checked; then, after the last wait and with none before the handoff,
+        // the account, signing and the time left are checked once more, on that
+        // fresh read, and the claim goes out from the reviewed account only
+        // (audit C024, #105 review)
+        let l = null;
+        try { l = await terraLockRead(b.terraLockId); } catch (e) {}
         const clk = await clockProblem(true);
-        if (clk) throw new Error(clk + '. Nothing was sent.');
-        const s2 = await sendSwap(addrOf(), [step], m, NET, '', fee);
+        if (clk) throw new Error(clk + '. Nothing was signed.');
+        if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
+        const problems = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
+        if (problems.length) throw new Error(problems.join('; ') + '. Nothing was signed.');
+        let s2;
+        try { s2 = await sendSwap(me, [step], m, NET, '', fee); }
+        catch (e) {
+          if (/shown in the review/.test(String(e && e.message)))
+            throw new Error('the network fee is now above the ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC ceiling shown. Nothing was signed; try again in a minute.');
+          throw e;
+        }
         st(1);
         const res = await s2.wait();
         if (!res) throw new Error('the claim was sent but is not confirmed yet (tx ' + s2.hash.slice(0, 10) + '…). Refresh in a minute.');

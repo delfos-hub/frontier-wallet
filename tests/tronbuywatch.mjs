@@ -54,18 +54,18 @@ function load(env){
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
-    sendSwap: async () => ({}), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => '0'), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
+    sendSwap: env.sendSwap || (async () => ({})), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => '0'), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
     currentLang: () => 'en', formatRaw: r => String(r),
-    api: env.api, consent: async () => null, say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
+    api: env.api, consent: env.consent || (async () => null), say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
-    PAUSED_MSG: '', LABS: false, clockProblem: async () => '', feeFor: async () => null, feeLine: () => [],
+    PAUSED_MSG: '', LABS: false, clockProblem: env.clockProblem || (async () => ''), feeFor: async () => null, feeLine: () => [],
     pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
     localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: () => 0,
-    navigator: {}, crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
+    navigator: {}, fetch: env.fetch || (async () => { throw new Error('no fetch in this test'); }), crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
+    + '\nreturn { handToRelayer, selfClaim, watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
@@ -897,6 +897,134 @@ group('#102, Pablo: the cost line as the buyer reads it, with the real amount fo
   ok('keep at least 22.36 TRX; approve and lock', h.includes('at least 22.36 TRX') && h.includes('about 12 TRX of energy (approve and lock)'));
   const l = await view(10n ** 12n);
   ok('enough approved: 20.06 TRX, $6.44, 6.44%, lock only', l.includes('about $6.44, 6.44% of the deal (1 USDT + 20.06 TRX at $0.271)') && l.includes('(lock only: enough is approved already)'), (l.match(/All fees<\/span><b>([^<]*)/) || [])[1]);
+}
+
+group('audit C022: the relayer’s answer is read, a hold is shown as a hold');
+{
+  const claiming = (extra = {}) => record('claiming', t0() + 5000, Object.assign({ hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: t0() + 1200, since: t0() }, extra));
+  const relayer = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => { if (body === undefined) throw new Error('no body'); return body; } });
+  const TRON = { chain: 'tron', terraLockId: 7, lock: ID, terra: {}, tron: {}, done: false, stuck: false, log: [] };
+  // 1. HTTP 200 with the secret held back
+  {
+    const E = load({ buys: claiming(), fetch: relayer(200, Object.assign({}, TRON, { withheld: true })), api: async () => ({}) });
+    await E.M.handToRelayer(A, ID, E.buy());
+    const h = E.html();
+    ok('a 200 hold is recorded as held', E.buy().relay === 'held', E.buy().relay);
+    ok('the buyer reads that the relayer will not claim, with the lock’s end', /holds back and will not claim it/.test(h) && /The seller’s lock ends at/.test(h) && !/accepted the claim|is sending it|is claiming/.test(h), h);
+    ok('their own claim is offered at once, not after 180 s', /tr-selfclaim/.test(h));
+    ok('reopened: still held, the same deadline', /holds back/.test(E.html()) && E.buy().terraTimeout === claiming()[ID].terraTimeout);
+  }
+  // 2. accepted, no hold: accepted first, paid only once Terra says claimed
+  {
+    let claimed = false;
+    const E = load({ buys: claiming(), fetch: relayer(200, TRON), api: async () => ({}),
+      getJSON: async u => /\/smart\//.test(u) ? { data: { status: claimed ? 'claimed' : 'open', timeout: t0() + 1200 } } : { data: {} } });
+    await E.M.handToRelayer(A, ID, E.buy());
+    ok('accepted: shown as accepted, not as received', /accepted the claim and is sending it/.test(E.html()) && E.buy().stage === 'claiming');
+    await E.M.watchBuys(); await flush();
+    ok('Terra still open: no receipt claimed', E.buy().stage === 'claiming');
+    claimed = true;
+    await E.M.watchBuys(); await flush();
+    ok('Terra says claimed: only now received', E.buy().stage === 'received');
+  }
+  // 3. a 429, and an older relayer's 200 with no usable body
+  for (const [name, f] of [['429', relayer(429, { error: 'too many requests' })], ['an empty 200', relayer(200, {})], ['a 200 with no body', relayer(200, undefined)]]) {
+    const E = load({ buys: claiming({ since: t0() - 200 }), fetch: f, api: async () => ({}) });
+    await E.M.handToRelayer(A, ID, E.buy());
+    const h = E.html();
+    ok(name + ': not confirmed, never claiming', /not confirmed by it yet/.test(h) && !/accepted the claim|holds back/.test(h), h);
+    ok(name + ': the buyer’s own claim stays there after 180 s', /tr-selfclaim/.test(h));
+    if (name === '429') ok('429: the retry warning stays', /busy \(429\), trying again/.test(E.buy().problem || ''), E.buy().problem);
+  }
+}
+
+group('audit C023 and C024: the buyer’s own claim, reviewed before any estimate, checked again before signing');
+{
+  const ME = A;
+  const base = extra => record('claiming', t0() + 5000, Object.assign({ hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: t0() + 1200, since: t0() - 200, relay: 'accepted' }, extra));
+  const lockOk = () => ({ status: 'open', hash: 'ab'.repeat(32), recipient: ME, timeout: t0() + 1200 });
+  const run = async ({ buys, agree = true, lock = lockOk, during, S, sendErr } = {}) => {
+    const ev = [], errs = [];
+    let E;
+    const env = { buys: buys || base(), api: async () => ({}), S,
+      getJSON: async u => { if (/\/smart\//.test(u)) { ev.push('lock-read'); const l = lock(); if (l instanceof Error) throw l; return { data: l }; } ev.push('other:' + u); return { data: {} }; },
+      sendSwap: async (from, steps, m, net, memo, fee) => { ev.push('send:' + fee); if (sendErr) throw new Error(sendErr); return { hash: 'AB'.repeat(32), wait: async () => ({}) }; },
+      consent: async (title, lines, payload, go) => {
+        ev.push('consent'); E.lines = lines; E.payload = payload;
+        if (during) during(E);
+        if (agree) { try { await go('m', () => {}); } catch (e) { errs.push(e.message); } }
+      } };
+    E = load(env);
+    await E.M.selfClaim(ME, ID, { disabled: false }); await flush();
+    return { E, ev, errs, sends: ev.filter(x => x.startsWith('send')).length };
+  };
+  // C023
+  {
+    const r = await run({ agree: false });
+    ok('C023: nothing estimated or read with the secret before the review', r.ev[0] === 'consent' && !r.ev.some(x => x.startsWith('send')), JSON.stringify(r.ev));
+    ok('C023: the review shows the ceiling and who is paid', r.E.lines.some(l => l[0] === 'Network fee' && /^at most /.test(l[1])) && r.E.lines.some(l => l[0] === 'Paid to' && /this account/.test(l[1])) && r.E.lines.some(l => l[0] === 'Contract'), JSON.stringify(r.E.lines));
+    ok('C023: the secret is not in the reviewed payload', !/ee{10}/.test(r.E.payload));
+    ok('C023: dismissed: no estimate, nothing handed to the wallet', r.sends === 0);
+    const hi = await run({ sendErr: 'the network fee is now 9 LUNC, more than the 1 LUNC shown in the review. Nothing was signed; review it again.' });
+    ok('C023: agreed, then above the ceiling: stopped, worded against the ceiling shown', hi.sends === 1 && /above the .* LUNC ceiling shown. Nothing was signed/.test(hi.errs[0] || ''), JSON.stringify(hi.errs));
+    ok('C023: the agreement comes before the estimate', hi.ev.indexOf('consent') < hi.ev.findIndex(x => x.startsWith('send')));
+  }
+  // C024
+  {
+    const r = await run({ buys: base({ since: t0() - 181, terraTimeout: t0() + 151 }), lock: () => Object.assign(lockOk(), { timeout: t0() + 151 }) });
+    ok('C024: eligible at 181 s and 151 s left: a fresh lock read after the review, then one handoff', r.sends === 1 && r.ev.indexOf('consent') < r.ev.indexOf('lock-read') && r.ev.indexOf('lock-read') < r.ev.findIndex(x => x.startsWith('send')), JSON.stringify(r.ev));
+    const cases = [
+      ['180 s elapsed', { buys: base({ since: t0() - 180 }) }, /still claiming/],
+      ['150 s left on a fresh read', { lock: () => Object.assign(lockOk(), { timeout: t0() + 150 }) }, /too close/],
+      ['151 to 150 s during the review', { buys: base({ terraTimeout: t0() + 151 }), lock: () => Object.assign(lockOk(), { timeout: t0() + 150 }) }, /too close/],
+      ['the account changed during the review', { during: () => { /* set below */ } }, /account changed/],
+      ['another beneficiary', { lock: () => Object.assign(lockOk(), { recipient: 'terra1' + 'z'.repeat(38) }) }, /does not pay this account/],
+      ['the lock already claimed', { lock: () => Object.assign(lockOk(), { status: 'claimed' }) }, /is claimed/],
+      ['the read failing', { lock: () => new Error('502') }, /could not be read/],
+      ['a watch-only account', { S: { ADDR: A, SAVED: { addr: A } } }, /watch-only/],
+    ];
+    for (const [name, o, why] of cases) {
+      if (name === 'the account changed during the review') {
+        const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
+        o.S = S; o.during = () => { S.ADDR = 'terra1' + 'y'.repeat(38); };
+      }
+      const x = await run(o);
+      ok('C024: ' + name + ': nothing handed off, told why', x.sends === 0 && why.test(x.errs[0] || '') && /Nothing was signed/.test(x.errs[0] || ''), JSON.stringify(x.errs));
+    }
+    const clk = await (async () => { const ev = []; let E; E = load({ buys: base(), api: async () => ({}), clockProblem: async () => 'this device’s clock is 4 min off',
+      getJSON: async u => ({ data: lockOk() }), sendSwap: async () => { ev.push('send'); return { hash: 'AB'.repeat(32), wait: async () => ({}) }; },
+      consent: async (t, l, p, go) => { try { await go('m', () => {}); } catch (e) { ev.push(e.message); } } });
+      await E.M.selfClaim(ME, ID, { disabled: false }); return ev; })();
+    ok('C024: clock drift: nothing handed off', !clk.includes('send') && /clock/.test(clk[0] || ''), JSON.stringify(clk));
+  }
+}
+
+group('#105 review: the claim is checked again after the last wait, and goes out from the reviewed account');
+{
+  const ME = A, OTHER = 'terra1' + 'y'.repeat(38);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const attempt = async ({ left = 151, during = null, wait = 0 } = {}) => {
+    const S = { ADDR: ME, SAVED: { blob: 'x', addr: ME }, MNEMONIC: 'm' };
+    const sends = [], errs = [];
+    const timeout = t0() + left;
+    const E = load({ S, api: async () => ({}),
+      buys: record('claiming', t0() + 5000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: timeout, since: t0() - 200, relay: 'accepted' }),
+      getJSON: async u => /\/smart\//.test(u) ? { data: { status: 'open', hash: 'ab'.repeat(32), recipient: ME, timeout } } : { data: {} },
+      // the last network wait before the handoff: the clock lookup
+      clockProblem: async () => { if (wait) await sleep(wait); if (during) during(S); return ''; },
+      sendSwap: async from => { sends.push(from); return { hash: 'AB'.repeat(32), wait: async () => ({}) }; },
+      consent: async (t, l, p, go) => { try { await go('m', () => {}); } catch (e) { errs.push(e.message); } } });
+    await E.M.selfClaim(ME, ID, { disabled: false }); await flush();
+    return { sends, errs };
+  };
+  const ctl = await attempt();
+  ok('control: 151 s left, the account unchanged: one handoff, from the reviewed account', ctl.sends.length === 1 && ctl.sends[0] === ME, JSON.stringify(ctl));
+  const slow = await attempt({ left: 151, wait: 2100 });
+  ok('a 2 s clock lookup takes it from 151 to 149 s left: no handoff', slow.sends.length === 0 && /too close/.test(slow.errs[0] || ''), JSON.stringify(slow));
+  const acct = await attempt({ during: S => { S.ADDR = OTHER; S.SAVED.addr = OTHER; } });
+  ok('the account switched during the lookup: no handoff', acct.sends.length === 0 && /account changed/.test(acct.errs[0] || ''), JSON.stringify(acct));
+  const watch = await attempt({ during: S => { delete S.SAVED.blob; delete S.MNEMONIC; } });
+  ok('switched to watch-only during the lookup: no handoff', watch.sends.length === 0 && /watch-only/.test(watch.errs[0] || ''), JSON.stringify(watch));
 }
 
 group('refundOutcome');
