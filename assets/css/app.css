@@ -3718,6 +3718,11 @@ html.dk .br-net{width:66px;flex:none}
 .br-land{display:flex;align-items:center;justify-content:center;flex:1 1 120px;min-width:0}
 .br-route{flex:1 1 auto;justify-content:flex-end}
 .br-land .br-link{width:100%;max-width:230px;height:auto}
+/* smaller desktops: the side panel goes under the form, so the destination and the link keep their room */
+@media (min-width:1100px) and (max-width:1439px){
+  html.dk .br-grid{grid-template-columns:82px minmax(0,1fr)}
+  html.dk .br-side{grid-column:2}
+}
 /* the link art: drawn on the card itself, no box of its own */
 .br-link{display:block;overflow:visible}
 .br-hero-ico .br-link{width:100%;height:auto}
@@ -3812,6 +3817,12 @@ html.dk .br-net{width:66px;flex:none}
 .br-hero-cap span{display:block;font-size:12px;color:#7F93B8;margin-top:6px}
 /* on a phone the section is far taller than the screen: the opening sits in the first screenful, not at 38% of the page */
 @media (max-width:720px){.br-hero-ico,.br-hero-glow,.br-hero-ring{top:290px}.br-hero-cap{top:374px;width:300px;margin-left:-150px}}
+/* landscape phones and small tablets: artwork and caption placed by the screen height, above the tab bar */
+@media (max-width:1099px) and (max-height:700px) and (orientation:landscape){
+  .br-hero{--intro-y:min(290px,calc(50svh - 42px))}
+  .br-hero-ico,.br-hero-glow,.br-hero-ring{top:var(--intro-y)}
+  .br-hero-cap{top:calc(var(--intro-y) + 84px)}
+}
 #st-bridge.br-play .r{animation:br-rise .65s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(.95s + var(--i,0) * 55ms)}
 #st-bridge.br-play .br-land{animation:br-land .5s cubic-bezier(.2,.8,.2,1) 1.42s both}
 #st-bridge.br-quick .r{animation:br-rise .45s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 35ms)}
