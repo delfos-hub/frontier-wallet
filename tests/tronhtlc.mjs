@@ -122,4 +122,21 @@ ok('the solidified read asks the walletsolidity endpoint, same call', (await H.s
   && fake.last.url === 'https://nile.test/walletsolidity/triggerconstantcontract' && fake.last.body.function_selector === 'state(bytes32)');
 r = await check(await take(), { state: async () => 'unconfirmed' });
 ok('open in the latest block only: refused for now, with a wait', r.problems.some(p => /not confirmed yet: try again in a minute/.test(p)), JSON.stringify(r.problems));
+group('audit C026: luncBoundsFor agrees with the Worker, both bounds inclusive, USDT rounded up');
+{
+  const admit = (l, p, mn, mx) => { const u = H.usdtFor(l, p); return (!mn || u >= mn) && (!mx || u <= mx); };
+  let bad = 0, n = 0;
+  for (const p of [1n, 7n, 40n, 99n, 100n, 333n, 40000000n, 100000000n, 123456789n, 3000000000n]) {
+    for (const [mn, mx] of [[100000000n, 500000000n], [1n, 2n], [999999n, 1000001n], [12345678n, 87654321n]]) {
+      const b = H.luncBoundsFor(p, mn, mx); n++;
+      if (!(admit(b.lo, p, mn, 0n) && !admit(b.lo - 1n, p, mn, 0n) && admit(b.hi, p, 0n, mx) && !admit(b.hi + 1n, p, 0n, mx))) { bad++; console.log('  off at', String(p), String(mn), String(mx), JSON.stringify(b, (k, v) => typeof v === 'bigint' ? String(v) : v)); }
+    }
+  }
+  ok(`lo is the least LUNC the Worker admits, hi the most, at ${n} prices and bounds`, bad === 0, bad + ' off');
+  const b = H.luncBoundsFor(100000000n, 100000000n, 500000000n);
+  ok('F10-51: at 100 micro-USDT per LUNC the minimum is 999,999.990001 LUNC, so 1,000,000 LUNC reaches 100 USDT', b.lo === 999999990001n && b.lo <= 1000000000000n, String(b.lo));
+  ok('and 500 USDT is 5,000,000 LUNC', b.hi === 5000000000000n, String(b.hi));
+  ok('bounds not set give 0', H.luncBoundsFor(100n, null, null).lo === 0n && H.luncBoundsFor(100n, null, null).hi === 0n);
+}
+
 report();

@@ -125,6 +125,17 @@ export async function lockIdOf(t){
 const ceilDiv = (a, b) => (a + b - 1n) / b;
 // micro-USDT a buyer locks for `lunc` uluna at `price` micro-USDT per 1M LUNC (the Worker's usdtFor)
 export const usdtFor = (lunc, price) => ceilDiv(BigInt(lunc) * BigInt(price), 1000000000000n);
+// The LUNC range a deal's USDT bounds allow at a price (audit C026, agreed by
+// Nans on 17 Dec and Pablo on 18 Dec 2026): both bounds inclusive, a take's
+// USDT is usdtFor() (rounded up). lo is the least LUNC whose USDT reaches
+// minDeal, hi the most whose USDT stays within maxDeal; the Worker admits
+// exactly lo..hi. 0n for a bound not set.
+export function luncBoundsFor(price, minDeal, maxDeal){
+  const p = BigInt(price), U = 1000000000000n;
+  const lo = minDeal && BigInt(minDeal) > 0n ? (BigInt(minDeal) - 1n) * U / p + 1n : 0n;
+  const hi = maxDeal && BigInt(maxDeal) > 0n ? BigInt(maxDeal) * U / p : 0n;
+  return { lo, hi };
+}
 // the Delfos fee on that much USDT: fee_bps, at least min_fee (the Worker's tronFeeFor)
 export const tronFeeFor = (p, usdt) => { const f = BigInt(usdt) * BigInt(p.fee_bps) / 10000n; return f > BigInt(p.min_fee) ? f : BigInt(p.min_fee); };
 // taker_ref = sha256("<taker Terra>|<offer id>|<uluna>"), as on TON

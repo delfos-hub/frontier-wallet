@@ -27,7 +27,7 @@ import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
 import { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS } from './gram.js';
-import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor } from './tron-htlc.js';
+import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor, luncBoundsFor } from './tron-htlc.js';
 
 const NET = GRAM_NET;
 const TRON = NET.tron || null;
@@ -296,16 +296,38 @@ function homeMine(){
 }
 
 /* ---------------- loading the screen ---------------- */
+// BAL_DOWN: the last read of the LUNC balance failed (the Terra node did not
+// answer): the book, the form and the takes still show, nothing is offered
+// against a balance not known (rebel-2 LCD down, 17 Dec 2026)
+let BAL_DOWN = false;
 let BAL = null, BOOK = [], MY_OFFERS = [], MY_LIVE = 0n, TAKES = [], TAKES_FOR = '', STATS = {}, TAX_BPS = null;
-let LOADING = false, LOAD_GEN = 0;
+// BAL_FOR: the wallet BAL was read for. LOAD_AGAIN: a load was asked for
+// while one ran (another wallet opened, a refresh); it runs once that one
+// ends, so the wallet open now always gets its own read (#104 review)
+let LOADING = false, LOAD_GEN = 0, LOAD_AGAIN = false, BAL_FOR = '';
+// The amount available depends on the balance, live offers and pending takes.
+// While refreshing the same wallet its offers can stay visible. A switch or
+// a failed load clears them too.
+function clearOfferRead(loading = false){
+  BAL = null; BAL_FOR = ''; BAL_DOWN = false;
+  $('#tr-bal').textContent = loading ? '…' : 'not available right now';
+  $('#tr-post').disabled = true;
+  $('#tr-max-btn').disabled = true;
+  if (loading) return;
+  BOOK = []; MY_OFFERS = []; MY_LIVE = 0n;
+  $('#tr-offers').innerHTML = '';
+  $('#tr-book').innerHTML = '';
+  $('#tr-book-n').textContent = '';
+}
 async function load(){
   const me = addrOf();
-  if (LOADING) return;
+  if (LOADING) { LOAD_AGAIN = true; return; }
   LOADING = true;
+  LOAD_AGAIN = false;
   const gen = ++LOAD_GEN;
   const fresh = () => gen === LOAD_GEN && addrOf() === me;
-  $('#tr-me').textContent = me ? short(me) : '';
   fillAddr(me);
+  clearOfferRead(true);
   checkAddr();
   say('#tr-status', 'Loading');
   loadMarket();
@@ -314,13 +336,18 @@ async function load(){
     const [book, takes, bal] = await Promise.all([
       api('/tron/offers').then(b => { takeBook(bookAsk, b); return b; }),
       me ? api('/tron/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} }),
-      me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2) : Promise.resolve({})
+      me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2).catch(e => { report_('tron', e); return null; }) : Promise.resolve({})
     ]);
     if (!fresh()) return;
     await loadPolicy();
     try { TAX_BPS = Number((await terraPolicy()).tax_bps); } catch (e) {}
-    BAL = BigInt((bal.balance && bal.balance.amount) || '0');
-    $('#tr-bal').textContent = human(BAL, 6) + ' LUNC';
+    // another wallet opened during the policy reads: these results are the
+    // previous wallet's and are dropped; the load below reads the new one (#104 review)
+    if (!fresh()) return;
+    BAL_DOWN = bal === null;
+    BAL = BAL_DOWN ? null : BigInt((bal.balance && bal.balance.amount) || '0');
+    BAL_FOR = me;
+    $('#tr-bal').textContent = BAL_DOWN ? 'not available right now' : human(BAL, 6) + ' LUNC';
     const offers = book.offers || [];
     MY_OFFERS = offers.filter(o => o.maker === me);
     MY_LIVE = MY_OFFERS.reduce((s, o) => s + BigInt(o.remaining_lunc), 0n);
@@ -332,18 +359,25 @@ async function load(){
     drawOffers();
     drawBook();
     drawTakes();
-    say('#tr-status', TP_ERR ? TP_ERR + ' Not trading under these rules.' : '', !!TP_ERR);
+    say('#tr-status', TP_ERR ? TP_ERR + ' Not trading under these rules.'
+      : BAL_DOWN ? 'Your LUNC balance could not be read from ' + NET.chain + ' (its node does not answer). The offers and your deals still show; a new offer waits until the balance is read. Press refresh to try again.' : '',
+      !!TP_ERR || BAL_DOWN);
     summary();
   } catch (e) {
     report_('tron', e);
     if (fresh()) {
+      // Either Worker request can fail before the balance read finishes.
+      clearOfferRead();
       say('#tr-status', 'Could not load: ' + (e && e.message || e), true);
       // the offers service is down: what this device sent itself still shows,
       // so a lock sent from here can be looked up on Terra (#95 review)
       if (TAKES_FOR !== me) { TAKES = []; TAKES_FOR = me; }
       drawTakes();
     }
-  } finally { if (gen === LOAD_GEN) LOADING = false; }
+  } finally {
+    if (gen === LOAD_GEN) LOADING = false;
+    if (!LOADING && (LOAD_AGAIN || addrOf() !== me)) { LOAD_AGAIN = false; load(); }
+  }
 }
 
 function drawOffers(){
@@ -584,6 +618,14 @@ let ADDR_FOR = null;
 function fillAddr(me){
   if (ADDR_FOR === me) return;
   ADDR_FOR = me;
+  // The new wallet may have to wait for an earlier load to finish.
+  clearOfferRead();
+  $('#tr-me').textContent = me ? short(me) : '';
+  if (TAKES_FOR !== me) {
+    TAKES = []; TAKES_FOR = me; STATS = {};
+    $('#tr-takes').innerHTML = '';
+    $('#tr-record').textContent = '';
+  }
   ADDR_OK = false; ADDR_SEEN = '';
   const a = $('#tr-addr');
   if (a) { let v = ''; try { v = (me && localStorage.getItem(tk('addr'))) || ''; } catch (e) {} a.value = v; }
@@ -625,15 +667,17 @@ function readForm(){
   // never asks more than the maximum (the Worker refuses an offer that cannot)
   const lim = { min: TP && TP.min_deal ? BigInt(TP.min_deal) : 0n, max: TP && TP.max_deal ? BigInt(TP.max_deal) : 0n };
   if (out.price > 0n) {
-    const luncAt = u => u * 1000000000000n / out.price;
+    // both bounds inclusive, a take's USDT rounded up, as the Worker (audit C026):
+    // floor is the least LUNC worth the minimum deal, ceil the most within the maximum
+    const bounds = luncBoundsFor(out.price, lim.min, lim.max);
     if (lim.min) {
-      const floor = luncAt(lim.min) + 1n;
+      const floor = bounds.lo;
       if (!minTxt && out.min < floor) out.min = floor;
       if (out.total < floor) out.errs.push('An offer must be worth at least ' + usdtTxt(lim.min) + ' USDT here.');
       else if (out.min < floor) out.errs.push('The smallest part must be worth at least ' + usdtTxt(lim.min) + ' USDT (' + human(floor, 6) + ' LUNC at your price).');
     }
     if (lim.max) {
-      const ceil = luncAt(lim.max);
+      const ceil = bounds.hi;
       if (out.max > ceil) out.max = ceil;
       if (out.min > ceil) out.errs.push('The smallest part can be worth at most ' + usdtTxt(lim.max) + ' USDT.');
     }
@@ -641,6 +685,7 @@ function readForm(){
   if (out.min > out.total) out.errs.push('The smallest part cannot be more than the total.');
   out.hours = HOURS;
   const av = available();
+  if (BAL_DOWN && out.total > 0n) out.errs.push('Your LUNC balance on ' + NET.chain + ' could not be read, so no offer can be made against it yet. Press refresh to try again.');
   if (av !== null && out.total > av) out.errs.push('You can offer up to ' + human(av, 6) + ' LUNC (balance after the burn tax, minus your other live Tron offers and takes waiting for you, and ' + human(GAS_RESERVE, 6) + ' LUNC kept for gas).');
   return out;
 }
@@ -662,10 +707,23 @@ function summary(){
   } else box.hidden = true;
   const warn = f.errs.find(e => !/^Enter /.test(e) && !/^Add the Tron/.test(e));
   say('#tr-msg', warn || '', !!warn);
-  $('#tr-post').disabled = !canSign() || f.errs.length > 0 || !TP;
+  const ready = BAL !== null && BAL_FOR === addrOf();
+  $('#tr-max-btn').disabled = !ready;
+  $('#tr-post').disabled = !ready || !canSign() || f.errs.length > 0 || !TP;
 }
 
 /* ---------------- publish and cancel ---------------- */
+// The balance an offer is published against, checked again right before
+// signing: a refresh still reading it, a read that failed, a read made for
+// another wallet or an amount the balance no longer covers stops the offer
+// (#104 review)
+function balanceProblem(who, total){
+  if (LOADING) return 'Your LUNC balance is being read again, so this offer was not published. Publish once the balance shows.';
+  if (BAL_DOWN || BAL === null || BAL_FOR !== who) return 'The balance, offers and deals for this wallet could not all be read, so this offer was not published. Press refresh to try again.';
+  const av = available();
+  if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + human(av || 0n, 6) + ' LUNC now, so this offer was not published.';
+  return '';
+}
 async function post(){
   // the form must be the open wallet's: never publish one wallet's offer with
   // another wallet's payout address
@@ -677,6 +735,7 @@ async function post(){
   const moved = () => addrOf() !== who || ADDR_FOR !== who;
   const MOVED = 'Another wallet was opened, so this offer was not published. Check the form and publish again.';
   if (f.errs.length) { say('#tr-msg', f.errs[0], true); buzz('error'); return; }
+  { const bp = balanceProblem(who, f.total); if (bp) { say('#tr-msg', bp, true); buzz('error'); return; } }
   if (!TP) { say('#tr-msg', (TP_ERR || 'The Tron swap rules could not be loaded.') + ' Not publishing.', true); return; }
   if (!(await needTerms())) { say('#tr-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
   if (moved()) { say('#tr-msg', MOVED, true); return; }
@@ -702,6 +761,9 @@ async function post(){
     posted = await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
       if (moved()) throw new Error(MOVED);
+      // no await between this check and the signature request
+      const bp = balanceProblem(who, f.total);
+      if (bp) throw new Error(bp);
       const signed = await signArbitrary(m, who, payload);
       // kept and read back before posting: no live offer this device cannot answer (audit D7)
       const oid = await sha256hex(new TextEncoder().encode(payload));

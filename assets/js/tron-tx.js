@@ -113,6 +113,38 @@ export function sellerLockProblems({ reads, b, me, taxBps, terraGap, claimMargin
   return p;
 }
 
+/* ---------- the relayer's answer and the buyer's own claim (audit C022, C024) ---------- */
+// what the relayer's answer to POST /tron/claim says, read from its body:
+//   held      - it keeps the secret back (too close to a timeout): it will not claim
+//   retrying  - accepted, the first try did not go through (202, pending)
+//   accepted  - accepted and sent on
+//   unknown   - no usable answer (an older relayer, an empty or odd body)
+// HTTP errors are 'unavailable', worded by the caller. Paid is never read
+// from here: only Terra saying the lock was claimed moves the buy on.
+export function relayState(status, body){
+  if (!(status >= 200 && status < 300)) return 'unavailable';
+  if (!body || typeof body !== 'object' || body.chain !== 'tron') return 'unknown';
+  if (body.withheld === true) return 'held';
+  if (status === 202 || body.pending === true) return 'retrying';
+  return 'accepted';
+}
+// whether the buyer may claim the LUNC themselves, from a fresh read of the
+// seller's lock: the same test for the button and, after the review, right
+// before signing. The relayer gets SELF_CLAIM_AFTER s first, unless it said
+// it holds back.
+export const SELF_CLAIM_AFTER = 180;
+export function selfClaimProblems({ l, b, me, now, claimMargin, canSign }){
+  const p = [];
+  if (!canSign) p.push('this wallet is watch-only here');
+  if (!l) { p.push('the seller’s lock could not be read right now'); return p; }
+  if (l.status !== 'open') p.push('the seller’s lock is ' + (l.status || 'not open'));
+  if (String(l.hash || '').toLowerCase() !== String(b.hash || '').toLowerCase()) p.push('the lock has another hash');
+  if (l.recipient !== me) p.push('the lock does not pay this account');
+  if (b.relay !== 'held' && !(now - (b.since || now) > SELF_CLAIM_AFTER)) p.push('the relayer is still claiming');
+  if (!(Number(l.timeout) - now > claimMargin / 2)) p.push('too close to the end of the seller’s lock to claim safely');
+  return p;
+}
+
 /* ---------- TronGrid ---------- */
 const hexMsg = m => { try { return /^[0-9a-f]+$/i.test(m || '') ? decodeURIComponent(m.replace(/(..)/g, '%$1')) : (m || ''); } catch (e) { return m || ''; } };
 async function post(net, path, body, fetchImpl){
@@ -251,3 +283,28 @@ export async function waitReceipt(net, txid, { tries = 30, pause = 3000, sleep =
   }
   return null;
 }
+
+/* ---------- what a buy costs, before anything is signed (#86, Nans) ----------
+   The relayer's network fee (the quote for this offer), the buyer's own approve
+   and lock (energy measured on Nile, 10 Dec 2026, at the quote's energy price,
+   plus bandwidth), and, when the TRX price is known, all of it in USD with the
+   Delfos fee and as a share of the deal. Amounts in sun / micro-USDT. */
+export const LOCK_ENERGY = 87000n, APPROVE_ENERGY = 23000n, BANDWIDTH_SUN = 1000000n;
+export function buyCost({ usdt, fee, networkFee, energyPrice, trxUsd, approve = true }){
+  const own = (LOCK_ENERGY + (approve ? APPROVE_ENERGY : 0n)) * BigInt(energyPrice || 0) + BANDWIDTH_SUN;
+  const trx = BigInt(networkFee) + own;
+  const px = Number(trxUsd);
+  if (!(px > 0)) return { ownSun: own, trxSun: trx, approve: !!approve, trxUsd: null, feesUsd: null, pct: null };
+  const trxUsdMicro = BigInt(Math.round(Number(trx) * px));
+  const feesUsd = BigInt(fee) + trxUsdMicro;
+  // the share, rounded once to a hundredth of a percent (half up), as shown
+  return { ownSun: own, trxSun: trx, approve: !!approve, trxUsd: trxUsdMicro, feesUsd: feesUsd,
+    pct: BigInt(usdt) > 0n ? Number((feesUsd * 20000n / BigInt(usdt) + 1n) / 2n) / 100 : null };
+}
+// micro-USD as shown to the buyer: rounded once to cents, half up ("$7.06") (#102, Pablo)
+export function usdTxt(micro){
+  const c = (BigInt(micro) + 5000n) / 10000n;
+  return '$' + (c / 100n).toLocaleString('en-US') + '.' + String(c % 100n).padStart(2, '0');
+}
+// the share as shown: two decimals of the already rounded pct ("7.06%")
+export const pctTxt = pct => pct.toFixed(2) + '%';
