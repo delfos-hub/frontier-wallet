@@ -8,6 +8,7 @@
 import fs from 'fs';
 import path from 'path';
 import { ok, group, report } from './harness.mjs';
+import { luncBoundsFor } from '../assets/js/tron-htlc.js';
 
 const src = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
 const A = 'terra1' + 'a'.repeat(38), B = 'terra1' + 'b'.repeat(38);
@@ -50,8 +51,8 @@ function load(env){
     lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
     relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
     checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
-    pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: null, max_deal: null }), lockState: env.lockState || (async () => 'open'), solidLockState: env.solidLockState || env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
-    usdtFor: (l, p) => BigInt(l) * BigInt(p) / 1000000000000n,
+    pinTronPolicy: env.pinTronPolicy || (() => ({ answer_window_sec: 900, min_deal: null, max_deal: null })), lockState: env.lockState || (async () => 'open'), solidLockState: env.solidLockState || env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
+    usdtFor: (l, p) => BigInt(l) * BigInt(p) / 1000000000000n, luncBoundsFor,
     localStorage, document: P.document, setInterval: () => 0, setTimeout: (f) => 0, CSS: { escape: x => x },
     fetch: env.fetch || (async () => ({ ok: false, status: 404 })), crypto: globalThis.crypto, TextEncoder, location: { search: '' }
   };
@@ -62,6 +63,26 @@ function load(env){
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
   return { M, P, S, store, consented, deps };
+}
+
+group('audit C026: the offer form at the USDT deal bounds, as the Worker admits them');
+{
+  // 100 and 500 USDT; at 1,000,000 LUNC for 100 USDT the price is 100 micro-USDT per LUNC
+  const E = load({ pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: '100000000', max_deal: '500000000' }) });
+  await E.M.loadPolicy();
+  const form = (sell, get, min) => { E.P.el('tr-sell').value = sell; E.P.el('tr-get').value = get; E.P.el('tr-min').value = min || ''; return E.M.readForm(); };
+  const dealErr = f => f.errs.find(e => /worth at (least|most)/.test(e));
+  let f = form('1000000', '100');
+  ok('an offer worth exactly the minimum deal is accepted (F10-51: was refused, its floor 1,000,000.000001 LUNC)', !dealErr(f), JSON.stringify(f.errs));
+  ok('its smallest part is the least LUNC worth 100 USDT, not one uluna above the whole offer', f.min === 999999990001n, String(f.min));
+  f = form('999999.99', '99.999999');
+  ok('one micro-USDT under the minimum deal: refused', /at least 100 USDT/.test(dealErr(f) || ''), JSON.stringify(f.errs));
+  f = form('1000000', '100', '999999.990001');
+  ok('a smallest part at the least LUNC worth 100 USDT: accepted', !dealErr(f), JSON.stringify(f.errs));
+  f = form('1000000', '100', '999999.99');
+  ok('a smallest part one uluna less (99.999999 USDT): refused', /smallest part must be worth at least/.test(dealErr(f) || ''), JSON.stringify(f.errs));
+  f = form('6000000', '600');
+  ok('the largest take is held to the most LUNC within 500 USDT', f.max === 5000000000000n, String(f.max));
 }
 
 group('the Tron payout address follows the wallet');
