@@ -92,11 +92,27 @@ async function quote(tok, chainKey, micro){
   const R = ROUTES[tok], C = CHAINS[chainKey];
   const router = C.kind === 'evm' ? R.to[chainKey].slice(2).toLowerCase().padStart(64, '0') : b58hex(R.to[chainKey]);
   const body = '0'.repeat(64) + BigInt(micro).toString(16).padStart(64, '0');
-  let hook = null;
-  try { hook = (await smartQ(R.warp, { connection: { get_hook: {} } })).hook || null; } catch (e) {}
+  // a failed or malformed hook lookup stops the quote: no fallback fee shown as live
+  const hook = hookOf(await smartQ(R.warp, { connection: { get_hook: {} } }));
   const d = await smartQ(MAILBOX, { hook: { quote_dispatch: { sender: R.warp,
     msg: { dest_domain: C.domain, recipient_addr: router, msg_body: body, hook, metadata: null } } } });
-  return (d.fees || []).filter(c => c.denom === 'uluna').reduce((a, c) => a + BigInt(c.amount), 0n);
+  return feeOf(d);
+}
+// the route's hook: an explicit null is valid, anything else must be a non-empty address
+function hookOf(r){
+  const hook = r && typeof r === 'object' ? r.hook : undefined;
+  if (hook !== null && (typeof hook !== 'string' || !hook.trim())) throw new Error('Invalid route hook');
+  return hook;
+}
+// the mailbox fee, in uluna only: a missing or empty list, another currency or a bad
+// amount is no quote (never a partial total or 0 LUNC); an explicit "0" stays valid
+function feeOf(d){
+  const fees = d && typeof d === 'object' ? d.fees : undefined;
+  if (!Array.isArray(fees) || !fees.length) throw new Error('Missing bridge fee');
+  return fees.reduce((total, coin) => {
+    if (!coin || coin.denom !== 'uluna' || typeof coin.amount !== 'string' || !/^[0-9]+$/.test(coin.amount)) throw new Error('Unsupported or invalid bridge fee');
+    return total + BigInt(coin.amount);
+  }, 0n);
 }
 
 /* ---------- icons ---------- */
@@ -257,9 +273,11 @@ function draw(){
 function drawBal(){
   $('#br-bal').textContent = balReady() ? fromMicro(F.bal) + ' ' + F.tok : '—';
   const mx = $('#br-max');
-  mx.disabled = !balReady() || (F.tok === 'LUNC' && feeView(F, quoteKey()) !== 'live');
+  mx.disabled = maxOff(F, quoteKey(), balReady());
   drawGo();
 }
+// MAX needs a current balance; for LUNC also a live fee, since MAX leaves room for it
+function maxOff(f, keyNow, balOk){ return !balOk || (f.tok === 'LUNC' && feeView(f, keyNow) !== 'live'); }
 function drawRcpt(){
   const box = $('#br-rcpt-ok'); const C = CHAINS[F.chain];
   if (!F.rcpt.trim()) { box.innerHTML = ''; return; }
