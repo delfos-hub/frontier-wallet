@@ -3651,23 +3651,27 @@ html.dk .to-top{right:34px;bottom:30px}
 .tr-refund-note{color:#E8C840}
 
 /* ============ Bridge (bridge.js) ============ */
-/* the menu row: framed in the bridge's three colours so it reads as its own
-   kind of place, with a two-line label; on a phone it is an ordinary tab */
+/* the menu row: at rest it sits like the other rows (no frame, no fill, the
+   same grey label), set apart only by its own icon and a quiet second line;
+   the frame in the bridge's three colours shows on hover and lights up only
+   while the section is open; on a phone it is an ordinary tab */
 .tab-bridge .br-s{display:none}
-html.dk .tabs .tab.tab-bridge{height:62px!important;margin:4px 0!important;padding:0 12px 0 8px!important;gap:10px!important;
-  border:1.5px solid transparent!important;
-  background:linear-gradient(135deg,#15143c,#0e1030 70%) padding-box,
-    linear-gradient(120deg,rgba(34,211,238,.5),rgba(124,92,255,.5) 55%,rgba(217,70,239,.5)) border-box!important;
+html.dk .tabs .tab.tab-bridge{height:56px!important;margin:2px 0!important;padding:0 12px 0 4px!important;gap:11px!important;
+  border:1.5px solid transparent!important;background:transparent!important;
   transition:box-shadow .25s,background .25s}
-html.dk .tabs .tab.tab-bridge>svg.tab-fx{width:42px!important;height:42px!important;margin:0!important;opacity:1}
-html.dk .tabs .tab.tab-bridge .br-tx{display:flex;flex-direction:column;justify-content:center;gap:5px;min-width:0;white-space:nowrap;text-align:left}
-html.dk .tabs .tab.tab-bridge .br-t{font-size:14px;font-weight:700;letter-spacing:.22em;line-height:1;color:#fff;text-transform:uppercase}
-html.dk .tabs .tab.tab-bridge .br-s{display:block;font-size:10.5px;font-weight:500;letter-spacing:.02em;line-height:1.2;color:#8D90B8;text-transform:none}
-html.dk .tabs .tab.tab-bridge:hover{background:linear-gradient(135deg,#1a1850,#121338 70%) padding-box,
-    linear-gradient(120deg,#22d3ee,#7c5cff 55%,#d946ef) border-box!important;box-shadow:0 0 16px rgba(124,92,255,.35)}
+html.dk .tabs .tab.tab-bridge>svg.tab-fx{width:36px!important;height:36px!important;margin:0 0 0 6px!important;opacity:.82}
+html.dk .tabs .tab.tab-bridge .br-tx{display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:0;white-space:nowrap;text-align:left}
+html.dk .tabs .tab.tab-bridge .br-t{font-size:12px;font-weight:600;letter-spacing:.14em;line-height:1;color:#8C9AC0;text-transform:uppercase;transition:color .2s}
+html.dk .tabs .tab.tab-bridge .br-s{display:block;font-size:10px;font-weight:500;letter-spacing:.02em;line-height:1.2;color:#5E6A90;text-transform:none;transition:color .2s}
+html.dk .tabs .tab.tab-bridge:hover{background:linear-gradient(135deg,rgba(26,24,80,.55),rgba(18,19,56,.35) 70%) padding-box,
+    linear-gradient(120deg,rgba(34,211,238,.35),rgba(124,92,255,.35) 55%,rgba(217,70,239,.35)) border-box!important}
+html.dk .tabs .tab.tab-bridge:hover>svg.tab-fx{opacity:1}
+html.dk .tabs .tab.tab-bridge:hover .br-t{color:#C9D2EA}
 html.dk .tabs .tab.tab-bridge.sel{background:linear-gradient(135deg,#1b1650,#121338 70%) padding-box,
     linear-gradient(120deg,#22d3ee,#7c5cff 55%,#d946ef) border-box!important;box-shadow:0 0 22px rgba(124,92,255,.45)!important}
-html.dk .tabs .tab.tab-bridge.sel .br-s,html.dk .tabs .tab.tab-bridge:hover .br-s{color:#A5F3FC}
+html.dk .tabs .tab.tab-bridge.sel>svg.tab-fx{opacity:1}
+html.dk .tabs .tab.tab-bridge.sel .br-t{color:#fff}
+html.dk .tabs .tab.tab-bridge.sel .br-s{color:#A5F3FC}
 
 /* the screen */
 html.dk #st-bridge{max-width:min(1400px,calc(100vw - var(--rail) - 80px))!important;margin:0 auto!important;padding-top:30px!important}
@@ -3710,7 +3714,13 @@ html.dk .br-net{width:66px;flex:none}
 .br-chip.to{border-color:rgba(232,121,249,.35)}
 .br-chip img{width:40px;height:40px;border-radius:50%;flex:none}
 .br-chip b{display:block;font-size:14px;margin-top:2px;white-space:nowrap}
-.br-land{display:flex}
+.br-land{display:flex;align-items:center;justify-content:center;flex:1 1 120px;min-width:0}
+.br-route{flex:1 1 auto;justify-content:flex-end}
+.br-land .br-link{width:100%;max-width:230px;height:auto}
+/* the link art: drawn on the card itself, no box of its own */
+.br-link{display:block;overflow:visible}
+.br-hero-ico .br-link{width:100%;height:auto}
+@media (prefers-reduced-motion:reduce){.br-link .lk-flow{display:none}.br-link .lk-rest{display:inline}}
 
 /* the form */
 .br-form{display:flex;flex-direction:column;gap:12px}
@@ -3765,20 +3775,22 @@ html.dk .br-net{width:66px;flex:none}
 @media (max-width:600px){.br-tiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.br-acts,.br-row2{grid-template-columns:minmax(0,1fr)}
   .br-route{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;width:100%}
   .br-chip{padding:6px 8px 6px 6px;gap:8px;min-width:0}.br-chip img{width:30px;height:30px}
-  .br-chip b{font-size:12.5px;white-space:normal;line-height:1.2}.br-land .br-icon{width:42px;height:42px}
+  .br-chip b{font-size:12.5px;white-space:normal;line-height:1.2}.br-land .br-link{width:96px;height:26px}
   .br-form-top{flex-wrap:wrap}.br-form-t span{display:none}.br-form-top .br-pill{margin-left:auto}}
 
 /* the opening: the first visit plays the link between networks, later ones only lift the cards */
 .br-hero{position:absolute;inset:0;z-index:5;pointer-events:none;display:none}
 #st-bridge.br-play .br-hero{display:block}
-#st-bridge.br-play::before{content:'';position:absolute;inset:-40px;z-index:4;pointer-events:none;
-  background:radial-gradient(700px 420px at 50% 40%,#121a3f,#05070f 75%);animation:br-scrim 1.6s ease-out both}
-.br-hero-ico{position:absolute;left:50%;top:38%;width:160px;height:160px;margin:-80px 0 0 -80px;animation:br-fly 1.6s cubic-bezier(.65,0,.35,1) both}
+/* no dark box over the screen: the cards are not drawn yet, so the wallet's own
+   room shows behind the icon; only a soft light around it, fading to nothing */
+#st-bridge.br-play::before{content:'';position:absolute;inset:0;z-index:4;pointer-events:none;
+  background:radial-gradient(520px 360px at 50% 38%,rgba(124,92,255,.16),rgba(34,211,238,.05) 45%,transparent 72%);animation:br-scrim 1.6s ease-out both}
+.br-hero-ico{position:absolute;left:50%;top:38%;width:464px;height:124px;margin:-62px 0 0 -232px;max-width:calc(100% - 32px);animation:br-fly 1.6s cubic-bezier(.65,0,.35,1) both}
 .br-hero-glow{position:absolute;left:50%;top:38%;width:320px;height:320px;margin:-160px 0 0 -160px;border-radius:50%;
   background:radial-gradient(circle,rgba(124,92,255,.45),rgba(34,211,238,.15) 45%,transparent 70%);animation:br-glow 1.6s ease-out both}
 .br-hero-ring{position:absolute;left:50%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;border:2px solid rgba(34,211,238,.7);animation:br-ring 1s ease-out .3s both}
 .br-hero-ring.b{border-color:rgba(217,70,239,.6);animation-delay:.55s}
-.br-hero-cap{position:absolute;left:50%;top:calc(38% + 100px);width:420px;margin-left:-210px;text-align:center;animation:br-cap 1.6s ease-out both}
+.br-hero-cap{position:absolute;left:50%;top:calc(38% + 84px);width:420px;margin-left:-210px;text-align:center;animation:br-cap 1.6s ease-out both}
 .br-hero-cap b{display:block;font-size:13px;letter-spacing:.32em;color:#E9ECFF}
 .br-hero-cap span{display:block;font-size:12px;color:#7F93B8;margin-top:6px}
 #st-bridge.br-play .r{animation:br-rise .65s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(.95s + var(--i,0) * 55ms)}
