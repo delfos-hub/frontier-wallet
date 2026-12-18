@@ -30,7 +30,7 @@ async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, r
   const env = {
     WATCHING_BUYS: false, document: { hidden: false }, REFUSAL_FINAL_SEC: 120,
     buys: () => store, saveBuy: (id, v) => { store[id] = Object.assign({}, store[id], v); },
-    readLock: async () => lock, now: () => clock, addrOf: () => (switchTo && addrCalls++ ? switchTo : ME),
+    readLock: async () => { if (lock instanceof Error) throw lock; return lock; }, now: () => clock, addrOf: () => (switchTo && addrCalls++ ? switchTo : ME),
     buysOf: a => (a === ME ? store : {}), saveBuyOf: (a, id, v) => { savedBy.push(a); if (a === ME) store[id] = Object.assign({}, store[id], v); },
     api: async (p) => {
       if (p === '/takes') { if (takes instanceof Error) throw takes; return {}; }   // takes undefined = accepted
@@ -183,4 +183,112 @@ ok('a hold that has passed does not stop the buy', p.sent.length === 1, p.msgs.j
 p = await pay(true, NOW - 420);
 ok('a clock 7 min off stops the buy: the TON wallet would refuse it anyway (validUntil 6 min)', p.sent.length === 0 && p.msgs.some(m => /clock is 7 min off/.test(m)), p.msgs.join(' | '));
 
+group('audit C014: the seller is reported paid only from TON');
+{
+  const LCD_CLAIMED = { status: 'claimed', timeout: NOW + 3600 };
+  // F09-28: Terra says claimed, nothing read on TON yet
+  let r = await run({ stage: 'claiming', terraLockId: 5, gram: '1000' }, { lcd: LCD_CLAIMED, lock: OPEN });
+  ok('Terra claimed: the buy is done, the seller not reported paid', r.b.stage === 'done' && r.b.sellerPaid == null, JSON.stringify(r.b));
+  ok('the note says the LUNC arrived, and the GRAM is still to be confirmed', r.notes.length === 1 && /confirms it from TON/.test(r.notes[0].text) && !/seller got/.test(r.notes[0].text), JSON.stringify(r.notes));
+  // the TON lock still open: keeps watching
+  r = await run({ stage: 'done', gram: '1000' }, { lock: { state: 'active', status: 'open', amount: 1000n } });
+  ok('TON still open: still pending, no confirmation', r.b.sellerPaid == null && r.notes.length === 0);
+  // claimed on TON with the deal's GRAM, read twice
+  const done = { stage: 'done', gram: '1000' };
+  r = await run(done, { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('claimed on TON with the deal\u2019s GRAM: seller paid, one confirmation', r.b.sellerPaid === true && r.notes.length === 1 && /seller got the GRAM/.test(r.notes[0].title), JSON.stringify(r.notes));
+  r = await run(Object.assign({}, done, { sellerPaid: true }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('the same receipt again: no second confirmation', r.notes.length === 0);
+  // a TON return, a short claim, a foreign lock
+  r = await run(done, { lock: { state: 'active', status: 'refunded', amount: 1000n } });
+  ok('TON refunded: no seller credit, a visible follow-up and one warning', r.b.sellerPaid === false && /not paid/.test(r.b.problem || '') && r.notes.length === 1 && !/seller got/.test(r.notes[0].title), r.b.problem);
+  r = await run(done, { lock: { state: 'active', status: 'claimed', amount: 999n } });
+  ok('claimed with less GRAM: no seller credit, one warning', r.b.sellerPaid === false && r.notes.length === 1 && !/seller got/.test(r.notes[0].title));
+  r = await run(done, { lock: { state: 'active', foreignCode: true } });
+  ok('a lock with other code: nothing claimed for the seller, still pending', r.b.sellerPaid == null && r.notes.length === 0);
+  // a day past the TON timeout, and the read still gives no claim or refund
+  for (const [what, lock] of [['the lock still open', { state: 'active', status: 'open', amount: 1000n }], ['the lock unreadable', new Error('toncenter 502')], ['a lock with other code', { state: 'active', foreignCode: true }]]) {
+    r = await run(Object.assign({}, done, { timeout: NOW - 90000 }), { lock });
+    ok('a day past the TON timeout, ' + what + ': watching stops, marked unconfirmed, not paid', r.b.sellerPaid === 'unconfirmed' && r.notes.length === 0, JSON.stringify(r.b));
+  }
+  // #106 review 3: the lock is read before anything is marked
+  r = await run(Object.assign({}, done, { timeout: NOW - 2 * 86400 }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('#106 review 3: first round two days late, the lock claimed: seller paid, one confirmation', r.b.sellerPaid === true && r.notes.length === 1 && /seller got the GRAM/.test(r.notes[0].title), JSON.stringify(r.b));
+  r = await run(Object.assign({}, done, { timeout: NOW - 2 * 86400 }), { lock: { state: 'active', status: 'refunded', amount: 1000n } });
+  ok('#106 review 3: first round two days late, the lock refunded: not paid, one warning', r.b.sellerPaid === false && r.notes.length === 1 && /not paid/.test(r.notes[0].title), JSON.stringify(r.b));
+  r = await run(Object.assign({}, done, { timeout: NOW - 30 * 86400 }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('#106 review 3: a buy done before this version, a month past its timeout: read, seller paid', r.b.sellerPaid === true && r.notes.length === 1, JSON.stringify(r.b));
+  r = await run(Object.assign({}, done, { timeout: NOW - 90000, sellerPaid: 'unconfirmed' }), { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('unconfirmed: not watched again', r.b.sellerPaid === 'unconfirmed' && r.notes.length === 0);
+}
+
+group('#106 review: an adverse TON result after the buyer closed the card');
+{
+  const done = { stage: 'done', gram: '1000', seen: true };                   // the card was dismissed
+  for (const [name, lock] of [['a TON refund', { state: 'active', status: 'refunded', amount: 1000n }], ['a claim for less', { state: 'active', status: 'claimed', amount: 999n }]]) {
+    let r = await run(done, { lock });
+    ok(name + ': the card comes back', r.b.seen === false && r.b.sellerPaid === false, JSON.stringify(r.b));
+    ok(name + ': the buyer is told once', r.notes.length === 1 && /seller was not paid/.test(r.notes[0].title) && /^gram:sellernotpaid:/.test(r.notes[0].key), JSON.stringify(r.notes));
+    r = await run(Object.assign({}, done, { sellerPaid: false, seen: false }), { lock });
+    ok(name + ': read again, no second warning', r.notes.length === 0);
+  }
+  const ok1 = await run(done, { lock: { state: 'active', status: 'claimed', amount: 1000n } });
+  ok('a good TON claim after the card was closed: the confirmation, the card stays closed', ok1.b.sellerPaid === true && ok1.b.seen === true && ok1.notes.length === 1);
+}
+group('#106 review: a TON result read for wallet A, with wallet B opened meanwhile');
+{
+  // the shipped notify.js queue, with a stub page: a card is "shown" when it
+  // is put on screen, and only the wallet that is open can see one
+  const nsrc = fs.readFileSync(path.join(SRC, 'notify.js'), 'utf8')
+    .replace(/^import .*$/gm, '').replace(/^export \{[^}]*\};?\s*$/m, 'return { notify, done };');
+  function notifier(){
+    const on = {}, els = {}, shown = [];
+    const el = id => els[id] || (els[id] = { hidden: true, textContent: '', innerHTML: '', className: '', appendChild(){}, addEventListener(){} });
+    const document = { addEventListener: (t, f) => { on[t] = f; }, querySelector: () => null, createElement: () => el('x' + Math.random()) };
+    const $ = sel => el(sel);
+    const buzz = () => { shown.push({ title: el('#nt-title').textContent, wallet: OPEN }); };
+    let OPEN = '';
+    const m = new Function('document', 'window', '$', 'buzz', 'iconHTML', 'paintIcons', 'setInterval', 'clearInterval', nsrc)(
+      document, {}, $, buzz, () => '', () => {}, () => 1, () => {});
+    const open = addr => { OPEN = addr; on['frontier:wallet']({ detail: { addr } }); };
+    // the user closes the card on screen (its OK button)
+    const close = () => m.done();
+    return { notify: m.notify, open, shown, close, card: el('#nt-card') };
+  }
+  async function delayed(lock){
+    const N = notifier();
+    N.open(ME);
+    const store = { [ID]: { offerId: 'o1', lunc: '100000000', gram: '1000', timeout: NOW + 30 * 3600, created: NOW - 60, stage: 'done', seen: true } };
+    let open = ME, release;
+    const gate = new Promise(r => { release = r; });
+    const env = {
+      WATCHING_BUYS: false, document: { hidden: false }, REFUSAL_FINAL_SEC: 120,
+      buys: () => store, saveBuy: () => {}, now: () => NOW, addrOf: () => open,
+      readLock: async () => { await gate; return lock; },
+      buysOf: a => (a === ME ? store : {}), saveBuyOf: (a, id, v) => { if (a === ME) store[id] = Object.assign({}, store[id], v); },
+      api: async () => ({}), notify: N.notify, drawBuys: () => {}, sellerLockOk: async () => [], chime: () => {}, buzz: () => {}, load: () => {},
+      getJSON: async () => ({}), relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600,
+      NET: { tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, fetch: async () => ({ ok: true })
+    };
+    const names = Object.keys(env);
+    const f = new Function(...names, lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
+    const round = f();
+    open = 'terra1bee'; N.open('terra1bee');                                  // B opened before TON answers
+    release(); await round;
+    const onB = N.shown.slice();
+    N.open(ME);                                                               // back to A
+    const onA = N.shown.length - onB.length;
+    N.close(); N.open('terra1bee'); N.open(ME);                               // B and A once more
+    return { onB, onA, total: N.shown.length, b: store[ID] };
+  }
+  for (const [name, lock, title] of [
+    ['a good TON claim', { state: 'active', status: 'claimed', amount: 1000n }, /seller got the GRAM/],
+    ['a TON refund', { state: 'active', status: 'refunded', amount: 1000n }, /seller was not paid/],
+    ['a claim for less', { state: 'active', status: 'claimed', amount: 999n }, /seller was not paid/]]) {
+    const r = await delayed(lock);
+    ok(name + ': saved on A\u2019s buy', name === 'a good TON claim' ? r.b.sellerPaid === true : r.b.sellerPaid === false, JSON.stringify(r.b));
+    ok(name + ': B sees no notification', r.onB.length === 0, JSON.stringify(r.onB));
+    ok(name + ': A gets it once when reopened', r.onA === 1 && r.total === 1, r.onA + ' / ' + r.total);
+  }
+}
 report();

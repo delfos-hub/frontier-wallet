@@ -31,8 +31,9 @@ const NATIVE = { uluna:{sym:'LUNC',dec:6}, uusd:{sym:'USTC',dec:6} };
 // IBC denoms the wallet names itself, by full hash only - a prefix match could
 // put a USDC label on some other token. Each hash checked by recomputing
 // sha256 of its trace:
-//   ibc/0BB9D85... = transfer/channel-113/uusdc (Noble USDC). Circle stops the
-//     route it redeems through: CCTP v1 pauses 2026-12-01, suspended 2027-01-12.
+//   ibc/0BB9D85... = transfer/channel-113/uusdc (Noble USDC). Circle's CCTP v1
+//     deprecation (1 Dec 2026) exempts Noble; no Noble redemption date is
+//     stated in the app without a Noble-specific source (audit C077).
 //   ibc/F5211239... = transfer/channel-143/erc20:0xa00C...235a (Injective USDC),
 //     where community liquidity moved under Prop 12226.
 // `usd: 1` prices them at a dollar; neither has a LUNC pool worth trusting.
