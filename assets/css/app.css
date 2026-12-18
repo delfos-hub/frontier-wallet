@@ -3667,7 +3667,8 @@ html.dk .tabs .tab.tab-bridge{height:56px!important;margin:2px 0!important;paddi
 html.dk .tabs .tab.tab-bridge>svg.tab-fx{width:36px!important;height:36px!important;margin:0 0 0 6px!important;opacity:.82}
 html.dk .tabs .tab.tab-bridge .br-tx{display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:0;white-space:nowrap;text-align:left}
 html.dk .tabs .tab.tab-bridge .br-t{font-size:12px;font-weight:600;letter-spacing:.14em;line-height:1;color:#8C9AC0;text-transform:uppercase;transition:color .2s}
-html.dk .tabs .tab.tab-bridge .br-s{display:block;font-size:10px;font-weight:500;letter-spacing:.02em;line-height:1.2;color:#5E6A90;text-transform:none;transition:color .2s}
+html.dk .tabs .tab.tab-bridge .br-s{display:block;font-size:10px;font-weight:500;letter-spacing:.02em;line-height:1.2;color:#8D90B8;text-transform:none;transition:color .2s}
+html.dk .tabs .tab.tab-bridge:hover .br-s{color:#A5F3FC}
 html.dk .tabs .tab.tab-bridge:hover{background:linear-gradient(135deg,rgba(26,24,80,.55),rgba(18,19,56,.35) 70%) padding-box,
     linear-gradient(120deg,rgba(34,211,238,.35),rgba(124,92,255,.35) 55%,rgba(217,70,239,.35)) border-box!important}
 html.dk .tabs .tab.tab-bridge:hover>svg.tab-fx{opacity:1}
@@ -3826,6 +3827,10 @@ html.dk .br-net{width:66px;flex:none}
   .br-route{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;width:100%}
   .br-chip{padding:6px 8px 6px 6px;gap:8px;min-width:0}.br-chip img{width:30px;height:30px}
   .br-chip b{font-size:12.5px;white-space:normal;line-height:1.2}.br-land .br-link{width:96px;height:26px}
+  @media (max-width:410px){
+    .br-chip{flex-direction:column;text-align:center}
+    .br-land .br-link{width:clamp(42px,calc(100vw - 290px),96px);height:auto}
+  }
   .br-form-top{flex-wrap:wrap}.br-form-t span{display:none}.br-form-top .br-pill{margin-left:auto}}
 
 /* the rail (Nans's idea): a soft streak in the logo's violet and cyan,
@@ -3847,7 +3852,7 @@ html.dk .br-net{width:66px;flex:none}
    room shows behind the icon; only a soft light around it, fading to nothing */
 #st-bridge.br-play::before{content:'';position:absolute;inset:0;z-index:4;pointer-events:none;
   background:radial-gradient(520px 360px at 50% 38%,rgba(124,92,255,.16),rgba(34,211,238,.05) 45%,transparent 72%);animation:br-scrim 1.6s ease-out both}
-.br-hero-ico{position:absolute;left:50%;top:38%;width:464px;height:124px;margin:-62px 0 0 -232px;max-width:calc(100% - 32px);animation:br-fly 1.6s cubic-bezier(.65,0,.35,1) both}
+.br-hero-ico{position:absolute;left:50%;top:38%;width:464px;max-width:calc(100% - 32px);height:auto;aspect-ratio:464/124;translate:-50% -50%;animation:br-fly 1.6s cubic-bezier(.65,0,.35,1) both}
 .br-hero-glow{position:absolute;left:50%;top:38%;width:320px;height:320px;margin:-160px 0 0 -160px;border-radius:50%;
   background:radial-gradient(circle,rgba(124,92,255,.45),rgba(34,211,238,.15) 45%,transparent 70%);animation:br-glow 1.6s ease-out both}
 .br-hero-ring{position:absolute;left:50%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;border:2px solid rgba(34,211,238,.7);animation:br-ring 1s ease-out .3s both}
@@ -3855,6 +3860,8 @@ html.dk .br-net{width:66px;flex:none}
 .br-hero-cap{position:absolute;left:50%;top:calc(38% + 84px);width:420px;margin-left:-210px;text-align:center;animation:br-cap 1.6s ease-out both}
 .br-hero-cap b{display:block;font-size:13px;letter-spacing:.32em;color:#E9ECFF}
 .br-hero-cap span{display:block;font-size:12px;color:#7F93B8;margin-top:6px}
+/* on a phone the section is far taller than the screen: the opening sits in the first screenful, not at 38% of the page */
+@media (max-width:720px){.br-hero-ico,.br-hero-glow,.br-hero-ring{top:290px}.br-hero-cap{top:374px;width:300px;margin-left:-150px}}
 #st-bridge.br-play .r{animation:br-rise .65s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(.95s + var(--i,0) * 55ms)}
 #st-bridge.br-play .br-land{animation:br-land .5s cubic-bezier(.2,.8,.2,1) 1.42s both}
 #st-bridge.br-quick .r{animation:br-rise .45s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 35ms)}
