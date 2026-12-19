@@ -288,6 +288,13 @@ console.log('\nnetwork and account (widgets EMBEDDING.md)');
     const done = FRAMEWIN.posted.find(p => p.msg.id === 'e6');
     if (!done || done.msg.type !== 'error' || done.msg.status !== 'rejected' || !/wrong account/.test(done.msg.message) || globalThis.__sent.length) throw new Error(JSON.stringify(FRAMEWIN.posted));
   });
+  await expect('a request the wallet cannot read is a clean refusal (status rejected), nothing signed', async () => {
+    globalThis.__sent = [];
+    send({ type: 'execute', id: 'e7', chainId: 'columbus-5', expectedAddress: ME, contract: TOKEN, msg: { transfer: { recipient: SOMEONE, amount: '5' } }, funds: [] });
+    await tick();
+    const done = FRAMEWIN.posted.find(p => p.msg.id === 'e7');
+    if (!done || done.msg.type !== 'error' || done.msg.status !== 'rejected' || !/only a CW20 send/.test(done.msg.message) || globalThis.__sent.length) throw new Error(JSON.stringify(FRAMEWIN.posted));
+  });
   await expect('replies go to the widget origin only', async () => {
     send({ type: 'get-address', id: 'a4', chainId: 'columbus-5' });
     if (!FRAMEWIN.posted.length || FRAMEWIN.posted.some(p => p.origin !== ORIGIN)) throw new Error(JSON.stringify(FRAMEWIN.posted));

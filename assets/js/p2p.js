@@ -368,7 +368,7 @@ function say(text, bad){
 }
 
 // a lock while a request waits for its PIN refuses it and closes the sheet
-if (typeof document !== 'undefined') document.addEventListener('frontier:locked', function () { if (PENDING && !PENDING.busy) finish({ error: 'wallet is locked' }); });
+if (typeof document !== 'undefined') document.addEventListener('frontier:locked', function () { if (PENDING && !PENDING.busy) finish({ error: 'wallet is locked', rejected: true }); });
 
 function finish(result){
   if (!PENDING) return;
@@ -385,7 +385,7 @@ function finish(result){
 function tick(){
   if (!PENDING || PENDING.busy) return;
   const left = Math.ceil((PENDING.deadline - Date.now()) / 1000);
-  if (left <= 0) { finish({ error: 'not approved in time' }); return; }
+  if (left <= 0) { finish({ error: 'not approved in time', rejected: true }); return; }
   $('#p2p-left').textContent = 'expires in ' + left + ' s';
 }
 
@@ -402,7 +402,7 @@ async function ask(id, build, expected){
 
   let plan;
   try { plan = await build(); }
-  catch (e) { finish({ error: e && e.message || e }); return; }
+  catch (e) { finish({ error: e && e.message || e, rejected: true }); return; }   // refused before the sheet: nothing signed
   if (!PENDING || PENDING.id !== id) return;
   PENDING.steps = plan.steps;
   paintLines(plan.lines);
@@ -444,7 +444,7 @@ async function onPin(){
     buzz('error');
     dots('p2p-pinrow', PIN_LEN, true);
     setTimeout(() => { $('#p2p-pin').value = ''; dots('p2p-pinrow', 0); }, 550);
-    if (PENDING.tries >= MAX_PIN_TRIES) { finish({ error: 'wrong PIN too many times' }); return; }
+    if (PENDING.tries >= MAX_PIN_TRIES) { finish({ error: 'wrong PIN too many times', rejected: true }); return; }
     say('Wrong PIN', true);
     return;
   }
@@ -489,7 +489,7 @@ $('#p2p-pin').addEventListener('input', onPin);
 $('#p2p-pinbox').addEventListener('click', () => focusPin('#p2p-pin'));
 $('#p2p-reject').addEventListener('click', function () {
   if (!PENDING || PENDING.busy) return;
-  finish({ error: PENDING.refusal ? 'refused by the chain: ' + PENDING.refusal : 'rejected by the user' });
+  finish({ error: PENDING.refusal ? 'refused by the chain: ' + PENDING.refusal : 'rejected by the user', rejected: true });
 });
 
 /* ---------------- rule 1: who may talk to us ---------------- */
