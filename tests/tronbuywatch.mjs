@@ -503,6 +503,13 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     ok('confirmed: exactly one prompt, the refund, on the buy’s contract', builds.length === 1 && /^refund/.test(builds[0][1]) && builds[0][2] === HTLC_NEW, JSON.stringify(E.calls));
     ok('in that order: review, then the build, then the broadcast', E.calls.map(c => c[0]).join(',') === 'build,broadcast');
   }
+  // #109 review: the amount is the lock's, not the service row's
+  {
+    const E = load({ buys: expired({ usdt: '999999999', fee: '5', stage: 'unanswered' }), api: quoteApi });
+    await click(E, '.tr-refund-buy'); await flush();
+    const h = (E.html().match(/<div class="tr-review[\s\S]*$/) || [''])[0];
+    ok('a row saying another amount: the review shows what the lock returns (terms.amount + terms.fee)', /USDT back to<\/span><b>[^<]*: 1000381 USDT/.test(h) && !/1000000004|999999999/.test(h), h);
+  }
   // 2. F10-36: an older buy, locked on the contract before the redeploy
   {
     const E = load({ buys: expired({ htlc: HTLC }), api: quoteApi });
@@ -1026,13 +1033,14 @@ group('audit C022: the relayer’s answer is read, a hold is shown as a hold');
   const TRON = { chain: 'tron', terraLockId: 7, lock: ID, terra: {}, tron: {}, done: false, stuck: false, log: [] };
   // 1. HTTP 200 with the secret held back
   {
-    const E = load({ buys: claiming(), fetch: relayer(200, Object.assign({}, TRON, { withheld: true })), api: async () => ({}) });
+    const held = claiming();   // one t0(): the deadline compared below is this one (Pablo, #109)
+    const E = load({ buys: held, fetch: relayer(200, Object.assign({}, TRON, { withheld: true })), api: async () => ({}) });
     await E.M.handToRelayer(A, ID, E.buy());
     const h = E.html();
     ok('a 200 hold is recorded as held', E.buy().relay === 'held', E.buy().relay);
     ok('the buyer reads that the relayer will not claim, with the lock’s end', /holds back and will not claim it/.test(h) && /The seller’s lock ends at/.test(h) && !/accepted the claim|is sending it|is claiming/.test(h), h);
     ok('their own claim is offered at once, not after 180 s', /tr-selfclaim/.test(h));
-    ok('reopened: still held, the same deadline', /holds back/.test(E.html()) && E.buy().terraTimeout === claiming()[ID].terraTimeout);
+    ok('reopened: still held, the same deadline', /holds back/.test(E.html()) && E.buy().terraTimeout === held[ID].terraTimeout);
   }
   // 2. accepted, no hold: accepted first, paid only once Terra says claimed
   {

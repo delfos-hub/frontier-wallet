@@ -670,7 +670,7 @@ async function watchBuys(){
           if (o.next === 'refunded') {
             saveBuyOf(me, id, { stage: 'refunded', problem: null });
             notify({ key: 'tron:refunded:' + id, wallet: me, kind: 'info', icon: 'USDT', label: 'Buy · USDT', title: 'Your USDT is back',
-              text: usdtTxt(BigInt(b.usdt) + BigInt(b.fee)) + ' USDT went back to ' + short(b.terms.refund_to) + '.' });
+              text: usdtTxt(backOf(b)) + ' USDT went back to ' + short(b.terms.refund_to) + '.' });
           } else if (o.next === 'claimed') saveBuyOf(me, id, b.terraLockId ? { stage: 'claiming', since: now() } : { stage: 'done', problem: null });
           else if (o.next === 'retry') saveBuyOf(me, id, refundAgain(o.why));
         }
@@ -701,7 +701,7 @@ function line(b){
   if (b.stage === 'refunding') return 'Refund sent. The USDT goes back to ' + short(b.terms.refund_to) + ' in a minute.';
   if (b.stage === 'received') return 'Received ' + human(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';
   if (b.stage === 'done') return 'Received ' + human(b.lunc, 6) + ' LUNC.' + (b.sellerPaid === true ? ' The seller got the USDT.' : '');
-  if (b.stage === 'refunded') return usdtTxt(BigInt(b.usdt) + BigInt(b.fee)) + ' USDT went back to ' + short(b.terms.refund_to) + '.';
+  if (b.stage === 'refunded') return usdtTxt(backOf(b)) + ' USDT went back to ' + short(b.terms.refund_to) + '.';
   return 'Nothing was locked.';
 }
 const clock = t => new Date(Number(t) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -757,6 +757,11 @@ async function onBuys(e){
    with the fee limit shown apart as the cap it is. Cancel leaves the card as
    it was. */
 let REVIEW = null;
+// What the lock returns on a refund: its own terms (amount + fee), the values
+// its id is built from. A recovered buy's usdt and fee come from the service's
+// row, which the contract does not read (#109 review, Pablo).
+const backOf = b => (b.terms && b.terms.amount != null && b.terms.fee != null)
+  ? BigInt(b.terms.amount) + BigInt(b.terms.fee) : BigInt(b.usdt) + BigInt(b.fee);
 const REFUND_ENERGY = 35000n;                            // energy of a refund, an estimate
 async function openRefundReview(me, id){
   const b = buysOf(me)[id];
@@ -775,7 +780,7 @@ function refundReviewHtml(id, b){
   return '<div class="tr-review gx-sum" data-review="' + esc(id) + '">' +
     row('Signed by', w ? esc(short(w.address)) + ' (' + esc(w.name) + ')' : 'no Tron wallet connected') +
     row('Contract', esc(short(htlc)) + (htlc !== TRON.htlc ? ' (the one this buy was locked on)' : '')) +
-    row('USDT back to', esc(short(b.terms.refund_to)) + ': ' + usdtTxt(BigInt(b.usdt) + BigInt(b.fee)) + ' USDT') +
+    row('USDT back to', esc(short(b.terms.refund_to)) + ': ' + usdtTxt(backOf(b)) + ' USDT') +
     row('Relayer\u2019s fee', trxTxt(BigInt(b.terms.network_fee || 0)) + ' TRX, paid with the lock and not returned') +
     row('This refund costs', (extra !== null ? 'about ' + trxTxt(extra) + ' TRX of energy and bandwidth (an estimate)' : 'some TRX of energy and bandwidth') + ', paid by the signing wallet') +
     row('Fee limit', trxTxt(BigInt(REFUND_LIMIT)) + ' TRX: a cap the refund cannot pass, not its cost') +
