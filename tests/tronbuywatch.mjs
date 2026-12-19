@@ -1060,7 +1060,7 @@ group('audit C020/C036: a buy this device does not hold is found on the offers s
   b = E.M.buysOf(A)[RID];
   ok('the lock ended and Tron says open: Get my USDT back', b.stage === 'unanswered' && b.refundable && /tr-refund-buy/.test(E.html()), JSON.stringify(b));
   ok('and the card says it was found on the service', /Found on the offers service/.test(b.problem || ''));
-  await E.M.refund(A, RID, { disabled: false }); await flush();
+  await E.M.refund(A, RID, { disabled: false }, BUYER_TRON); await flush();
   ok('the refund goes to the current contract', E.calls.some(c => c[0] === 'build' && c[2] === HTLC_NEW), JSON.stringify(E.calls));
 }
 {
@@ -1084,7 +1084,7 @@ group('audit C020/C036: a buy this device does not hold is found on the offers s
   await E.M.watchBuys(); await flush(); await E.M.watchBuys(); await flush();
   const b = E.M.buysOf(A)[RID];
   ok('found on the contract it replaced: kept there, the refund offered', b.htlc === HTLC && b.stage === 'unanswered' && b.refundable, JSON.stringify(b));
-  await E.M.refund(A, RID, { disabled: false }); await flush();
+  await E.M.refund(A, RID, { disabled: false }, BUYER_TRON); await flush();
   ok('and the refund goes there', E.calls.some(c => c[0] === 'build' && c[2] === HTLC), JSON.stringify(E.calls));
 }
 {
@@ -1119,6 +1119,35 @@ group('#108 review: a recovered buy is closed only on a confirmed end, and only 
     await E.M.watchBuys(); await flush();
     const b = E.M.buysOf(A)[RID];
     ok('an end not yet solidified is not taken: the refund stays offered', !b.closed && b.stage === 'unanswered' && b.refundable, JSON.stringify(b));
+  }
+  // #108 review 2: after the stage changed, a provisional end still does not close it
+  {
+    let head = 'open', solid = 'open';
+    const E = load({ buys: {}, buysList: one({}), lockState: async () => head, solidLockState: async () => solid });
+    await E.M.watchBuys(); await flush();
+    let b = E.M.buysOf(A)[RID];
+    ok('recovered, expired, open: the refund is offered', b.stage === 'unanswered' && b.refundable, JSON.stringify(b));
+    for (const flicker of ['claimed', 'refunded']) {
+      head = flicker; b.lookedAt = 0; E.store.set(KEY, JSON.stringify({ [RID]: b }));
+      await E.M.watchBuys(); await flush();
+      b = E.M.buysOf(A)[RID];
+      ok(`then the latest block says ${flicker}, the solidified one open: still unanswered and refundable`, b.stage === 'unanswered' && b.refundable && !b.closed && /tr-refund-buy/.test(E.html()), JSON.stringify(b));
+    }
+    head = 'open'; b.lookedAt = 0; E.store.set(KEY, JSON.stringify({ [RID]: b }));
+    await E.M.watchBuys(); await flush();
+    ok('and a day later, the lock still open: the refund is still offered', E.M.buysOf(A)[RID].refundable && /tr-refund-buy/.test(E.html()));
+  }
+  // #108 review 2: a refund sent from a recovered buy, its receipt not available
+  {
+    let head = 'refunded', solid = 'open';
+    const rec = { [RID]: { stage: 'refunding', recovered: true, created: t0() - 9000, terms: T, lunc: '1', usdt: '381', fee: '1000000', offerId: 'o1', htlc: HTLC_NEW,
+      refundTx: 'ab'.repeat(32), refundAt: t0() - 30, refundExp: (t0() + 90) * 1000 } };
+    const E = load({ buys: rec, buysList: async () => ({ taker: A, buys: [] }), lockState: async () => head, solidLockState: async () => solid, receipt: async () => null });
+    await E.M.watchBuys(); await flush();
+    ok('refunded on the latest block only: no "Your USDT is back" yet, still refunding', E.M.buysOf(A)[RID].stage === 'refunding' && !E.notes.some(n => /USDT is back/.test(n.title)), JSON.stringify(E.notes));
+    solid = 'refunded';
+    await E.M.watchBuys(); await flush();
+    ok('once solidified: refunded, and told once', E.M.buysOf(A)[RID].stage === 'refunded' && E.notes.filter(n => /USDT is back/.test(n.title)).length === 1, JSON.stringify(E.notes));
   }
   // an answer for another address, and a buy whose taker_ref is another address's
   {

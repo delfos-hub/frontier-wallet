@@ -605,6 +605,16 @@ async function sellerPaid(me, id){
   if (st === 'claimed') saveBuyOf(me, id, { stage: 'done', sellerPaid: true });
   else if (st === 'refunded') saveBuyOf(me, id, { stage: 'done', sellerPaid: false });
 }
+// The lock's state for a buy. For a recovered buy (found on the offers
+// service, #108) an end is taken only once a solidified block says the same,
+// at every stage (#108 review 2): the latest block can still change, and
+// such a buy has nothing on this device to fall back on. Anything else reads
+// as 'unsure': nothing is decided this round, and the buy stays as it is.
+async function endOf(b, id){
+  const st = await lockState(netOf(b), id);
+  if (b.recovered && (st === 'refunded' || st === 'claimed') && (await solidLockState(netOf(b), id)) !== st) return 'unsure';
+  return st;
+}
 let WATCHING = false;
 async function watchBuys(){
   const me = addrOf();
@@ -656,7 +666,8 @@ async function watchBuys(){
           // from Tron with the saved terms, not from the offers service
           // (#97 review: a 503 or 404 there must not hide the refund)
           if (b.stage === 'unanswered' && b.refundable && b.lookedAt && now() - b.lookedAt < 60) continue;
-          const st = await lockState(netOf(b), id);
+          const st = await endOf(b, id);
+          if (st === 'unsure') { saveBuyOf(me, id, { lookedAt: now() }); continue; }
           if (st === 'open') saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(),
             problem: b.stage === 'announced' ? 'Your Tron lock has ended without the seller’s LUNC reaching you. Your USDT can come back now.' : (b.problem || null) });
           else if (st === 'refunded') saveBuyOf(me, id, { stage: 'refunded', problem: null });
@@ -695,7 +706,8 @@ async function watchBuys(){
         } else if (b.stage === 'refunding') {
           // the refund sent from here, reconciled with the chain: done, still
           // on its way, or failed / dropped, and then offered again
-          const st = await lockState(netOf(b), id);
+          const st = await endOf(b, id);
+          if (st === 'unsure') continue;
           const rc = st === 'open' && b.refundTx ? await TX.receipt(netOf(b), b.refundTx) : null;
           // the refund transaction's expiration; a record from the previous
           // version kept only the hash: it was signed before this wallet first
