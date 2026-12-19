@@ -3717,14 +3717,22 @@ html.dk .br-net{width:66px;flex:none}
 .br-head{display:flex;flex-direction:column;align-items:stretch;gap:16px}
 .br-head h2{font-size:28px;font-weight:700;letter-spacing:.02em}
 .br-head p{font-size:13px;line-height:1.5;color:#7F93B8;margin-top:6px;text-wrap:balance}
-.br-route{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr) minmax(0,230px);align-items:center;gap:14px}
+.br-route{display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,1.3fr) minmax(0,1fr);align-items:center;gap:14px}
+.br-route .br-chip{width:100%;max-width:230px;min-width:0}.br-route .br-chip.to{justify-self:end}
+
 .br-chip{display:flex;align-items:center;gap:10px;padding:8px 14px 8px 8px;border-radius:12px;background:#0D1526;border:1px solid rgba(103,232,249,.35)}
 .br-chip.to{border-color:rgba(232,121,249,.35)}
 .br-chip img{width:40px;height:40px;border-radius:50%;flex:none}
 .br-chip b{display:block;font-size:14px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .br-chip>div{min-width:0}
 .br-land{display:flex;align-items:center;justify-content:center;min-width:0}
-.br-land .br-link{width:100%;max-width:230px;height:auto}
+.br-land .br-link{width:100%;max-width:360px;height:auto}
+/* a narrow header (side columns open on a mid-size screen): the names get two lines, the same on every route */
+.br-head{container-type:inline-size}
+@container (max-width:620px){
+  .br-route{gap:10px}.br-chip{padding:6px 10px 6px 6px;gap:8px}.br-chip img,.br-chip #br-to-ico img,.br-chip .br-chain{width:32px;height:32px}
+  .br-chip b{font-size:13px;white-space:normal;line-height:1.2;min-height:2.4em;display:flex;align-items:center}
+}
 /* smaller desktops: the side panel goes under the form, so the destination and the link keep their room */
 @media (min-width:1100px) and (max-width:1439px){
   html.dk .br-grid{grid-template-columns:82px minmax(0,1fr)}
