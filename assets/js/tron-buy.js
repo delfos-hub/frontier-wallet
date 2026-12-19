@@ -86,6 +86,8 @@ function showWallet(w){
   $('#tr-tw-addr').textContent = w ? short(w.address) + ' · pays the USDT' : 'Pays the USDT. Not connected.';
   $('#tr-tw-btns').hidden = !!w;
   $('#tr-tw-off').hidden = !w;
+  // a refund review shows its signer: another wallet (or none) closes it
+  if (REVIEW && REVIEW.signer !== (w ? w.address : null)) { REVIEW = null; drawBuys(); }
   if (BUYING) quote();
 }
 async function connectTL(){
@@ -744,7 +746,7 @@ async function onBuys(e){
   const r = e.target.closest('.tr-refund-buy');
   if (r) return openRefundReview(me, r.dataset.id);
   const go = e.target.closest('.tr-refund-go');
-  if (go) { REVIEW = null; return refund(me, go.dataset.id, go); }
+  if (go) { const signer = REVIEW && REVIEW.id === go.dataset.id ? REVIEW.signer : undefined; REVIEW = null; return refund(me, go.dataset.id, go, signer); }
   if (e.target.closest('.tr-refund-cancel')) { REVIEW = null; drawBuys(); return; }
   const s = e.target.closest('.tr-selfclaim');
   if (s) return selfClaim(me, s.dataset.id, s);
@@ -766,7 +768,10 @@ const REFUND_ENERGY = 35000n;                            // energy of a refund, 
 async function openRefundReview(me, id){
   const b = buysOf(me)[id];
   if (!b) return;
-  REVIEW = { me: me, id: id, energyPrice: null };
+  // bound to the wallet it shows as the signer (#109 review 2): a change of
+  // Tron wallet clears it (showWallet), and refund() checks it again
+  const w = TW.current();
+  REVIEW = { me: me, id: id, energyPrice: null, signer: w ? w.address : null };
   drawBuys();
   // the energy price, for the estimate; without it only the cap is shown
   try { const q = await api('/tron/quote?offer=' + encodeURIComponent(b.offerId || '')); if (REVIEW && REVIEW.id === id && q && Number(q.energy_price) > 0) REVIEW.energyPrice = Number(q.energy_price); } catch (e) {}
@@ -791,10 +796,13 @@ function refundReviewHtml(id, b){
 }
 
 // anyone may call refund once the lock has timed out; it pays refund_to
-async function refund(me, id, btn){
+async function refund(me, id, btn, signer){
   const b = buysOf(me)[id];
   const w = TW.current();
-  if (!w) { say('#tr-status', 'Connect a Tron wallet to send the refund (any Tron wallet: the USDT goes back to ' + short(b.terms.refund_to) + ').', true); return; }
+  if (!w) { say('#tr-status', 'Connect a Tron wallet to send the refund (any Tron wallet: the USDT goes back to ' + short(b.terms.refund_to) + ').', true); drawBuys(); return; }
+  // only the wallet the review showed signs: a wallet connected since gets no
+  // prompt until it is reviewed again (#109 review 2)
+  if (!signer || w.address !== signer) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it with ' + short(w.address) + '.', true); drawBuys(); return; }
   btn.disabled = true;
   try {
     say('#tr-status', 'Sign the refund in ' + w.name + '…');

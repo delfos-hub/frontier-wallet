@@ -66,12 +66,13 @@ function load(env){
   };
   // no Tron wallet connected (audit C025)
   if (env.noWallet) deps.TW = Object.assign({}, deps.TW, { current: () => null });
+  if (env.tw) deps.TW = Object.assign({}, deps.TW, { current: env.tw });        // a wallet that changes (#109 review 2)
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { handToRelayer, selfClaim, watchBuys, drawBuys, refund, openRefundReview, onBuys, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
+    + '\nreturn { showWallet, handToRelayer, selfClaim, watchBuys, drawBuys, refund, openRefundReview, onBuys, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
-  const press = async () => { await M.refund(A, ID, { disabled: false }); await flush(); };
+  const press = async () => { await M.refund(A, ID, { disabled: false }, BUYER_TRON); await flush(); };   // signed by the wallet its review showed
   return { M, buy, html, press, calls, store, notes, el };
 }
 const down = status => async () => { throw Object.assign(new Error('offers service: ' + status), { status }); };
@@ -342,7 +343,7 @@ group('#101 review 2: a purchase keeps the contract it locked in');
   ok('the old purchase offers its refund at expiry', E.buy().stage === 'unanswered' && E.buy().refundable, JSON.stringify(E.buy()));
   ok('and so does the new one', E.M.buysOf(A)[NEW_ID].stage === 'unanswered' && E.M.buysOf(A)[NEW_ID].refundable);
   await E.press();
-  await E.M.refund(A, NEW_ID, { disabled: false }); await flush();
+  await E.M.refund(A, NEW_ID, { disabled: false }, BUYER_TRON); await flush();
   const refunds = E.calls.filter(c => c[0] === 'build' && /^refund/.test(c[1])).map(c => c[2]);
   ok('the old refund is sent to the first deploy, the new one to the new contract', refunds.length === 2 && refunds[0] === HTLC && refunds[1] === HTLC_NEW, refunds.join(','));
   ok('a refund on its way is reconciled on its own contract too', /lockState\(netOf\(b\), id\)/.test(src) && !/lockState\(TRON, /.test(src));
@@ -502,6 +503,26 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     const builds = E.calls.filter(c => c[0] === 'build');
     ok('confirmed: exactly one prompt, the refund, on the buy’s contract', builds.length === 1 && /^refund/.test(builds[0][1]) && builds[0][2] === HTLC_NEW, JSON.stringify(E.calls));
     ok('in that order: review, then the build, then the broadcast', E.calls.map(c => c[0]).join(',') === 'build,broadcast');
+  }
+  // #109 review 2: the review is bound to the signer it shows
+  {
+    const B_TRON = 'TQmTTRt3yszMzTUW1D9WTPEbHT8oTJeK6S';
+    let cur = { kind: 'tronlink', name: 'TronLink', address: BUYER_TRON };
+    const E = load({ buys: expired(), api: quoteApi, tw: () => cur });
+    await click(E, '.tr-refund-buy'); await flush();
+    ok('the review names A as the signer', /Signed by<\/span><b>[^<]*/.test(E.html()) && E.html().includes(BUYER_TRON.slice(0, 4)));
+    // A disconnects, B connects through the wallet change listener, before any refresh
+    cur = null; E.M.showWallet(null);                       // what TW.onChange calls
+    cur = { kind: 'tronlink', name: 'TronLink', address: B_TRON };
+    ok('A disconnecting closes the review', !/tr-review/.test(E.html()));
+    E.M.showWallet(cur);
+    await click(E, '.tr-refund-go'); await flush();
+    ok('Send right after the switch: B gets no signing request', !E.calls.some(c => c[0] === 'build' || c[0] === 'broadcast'), JSON.stringify(E.calls));
+    ok('and the review is gone, to be opened again', !/tr-review/.test(E.html()));
+    await click(E, '.tr-refund-buy'); await flush();
+    ok('a fresh review names B', E.html().includes(B_TRON.slice(0, 4)));
+    await click(E, '.tr-refund-go'); await flush();
+    ok('accepted: now B is asked to sign', E.calls.some(c => c[0] === 'build'), JSON.stringify(E.calls));
   }
   // #109 review: the amount is the lock's, not the service row's
   {
