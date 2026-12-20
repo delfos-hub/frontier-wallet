@@ -19,9 +19,17 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 
+// Playwright from the project, or from a global install (npm i -g playwright):
+// a global package is not seen by import() on its own, so it is looked up in npm's global folder
 let chromium;
 try { ({ chromium } = await import('playwright')); }
-catch (e) { console.log('  skip bridge layout: Playwright is not installed'); console.log('\n0 passed, 0 failed'); process.exit(0); }
+catch (e) {
+  try {
+    const { createRequire } = await import('module'), { execSync } = await import('child_process');
+    const root = execSync('npm root -g', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    ({ chromium } = createRequire(path.join(root, 'noop.js'))('playwright'));
+  } catch (e2) { console.log('  skip bridge layout: Playwright is not installed'); console.log('\n0 passed, 0 failed'); process.exit(0); }
+}
 
 let pass = 0, fail = 0;
 function ok(name, cond, more){
