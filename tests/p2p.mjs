@@ -31,6 +31,11 @@ const ORDERS = {
        offer_remaining: '500000000000', ask: { cw20: { address: TOKEN } }, ask_total: '10000000', fee_bps: 10 },
   12: { id: 12, seller: SOMEONE, offer: { native: { denom: 'uusd' } }, offer_total: '100000000',
        offer_remaining: '100000000', ask: { cw20: { address: TOKEN } }, ask_total: '10000000', fee_bps: 10 },
+  // audit C009 / C010: H08-26 (order 35, a 50 USTC cap), L08-03 and H08-27 (36)
+  35: { id: 35, seller: SOMEONE, offer: { native: { denom: 'uluna' } }, offer_total: '5000000000000',
+       offer_remaining: '5000000000000', ask: { native: { denom: 'uusd' } }, ask_total: '50000000', fee_bps: 0 },
+  36: { id: 36, seller: SOMEONE, offer: { native: { denom: 'uluna' } }, offer_total: '5000000000',
+       offer_remaining: '5000000000', ask: { native: { denom: 'uusd' } }, ask_total: '50000', fee_bps: 10 },
   9: { id: 9, seller: ME, offer: { native: { denom: 'uluna' } }, offer_total: '2000000',
        offer_remaining: '1500000', ask: { native: { denom: 'uusd' } }, ask_total: '30000', fee_bps: 10 },
 };
@@ -62,6 +67,8 @@ export const $=sel=>ELS[sel]||(ELS[sel]=el(sel)); export const buzz=()=>{}; expo
   'tx.js': `export const dryRunSwap=async()=>({gasFee:1}); export const sendSwap=async(a)=>{(globalThis.__sent||(globalThis.__sent=[])).push(a);return {hash:'AB'.repeat(32),wait:async()=>true};};`,
 };
 for (const [f, src] of Object.entries(stubs)) fs.writeFileSync(path.join(dir, f), src);
+// amount.js has no imports and no DOM: the shipped one
+fs.copyFileSync(path.resolve('assets/js/amount.js'), path.join(dir, 'amount.js'));
 
 const shipped = fs.readFileSync(path.resolve('assets/js/p2p.js'), 'utf8')
   .replace(/\?v=[0-9a-f]+/g, '');
@@ -138,7 +145,7 @@ await expect('CW20 fill: pays, gets proportional share minus 0.1%, excess refund
   // order 7: 1,000,000 LUNC for 10 TUSD, 400,000 LUNC left. Paying 5 TUSD would
   // buy 500,000 - capped at 400,000, which costs 4 TUSD, 1 TUSD comes back.
   const p = await m.understand({ contract: TOKEN, msg: { send: { contract: P2P, amount: '5000000', msg: hook({ fill_order: { order_id: 7, min_offer_out: null } }) } }, funds: [] });
-  if (!/^4 TUSD .*the rest of 5 TUSD/.test(lineOf(p, 'You pay'))) throw new Error(lineOf(p, 'You pay'));
+  if (!/^4 TUSD [^(]*\(terra1[^)]*\) \(1 TUSD .* of the 5 TUSD .* sent comes back\)$/.test(lineOf(p, 'You pay'))) throw new Error(lineOf(p, 'You pay'));
   if (!/about 399,600 LUNC, before the chain burn tax/.test(lineOf(p, 'You get'))) throw new Error(lineOf(p, 'You get'));
 });
 await expect('native fill of a CW20 order, minimum shown', async () => {
@@ -217,6 +224,33 @@ await expect('sweep of two orders summed as one trade', async () => {
   if (!/^448,000 LUNC in total/.test(lineOf(p, 'Minimum'))) throw new Error(lineOf(p, 'Minimum'));
   if (!/^0\.00002 TUSD/.test(lineOf(p, 'Worst price'))) throw new Error(lineOf(p, 'Worst price'));
   if (!/^0\.000016 TUSD/.test(lineOf(p, 'Average price'))) throw new Error(lineOf(p, 'Average price'));
+});
+
+await expect('audit C009: a minimum is shown to the unit (L08-03: 2,460.0375 LUNC, H08-27: 4.995 LUNC), also in French', async () => {
+  const fill = (id, pay, min) => ({ contract: P2P, msg: { fill_order: { order_id: id, min_offer_out: min } }, funds: [{ denom: 'uusd', amount: pay }] });
+  let p = await m.understand(fill(35, '25000000', '2460037500'));
+  if (!/^2,460\.0375 LUNC or the trade is cancelled$/.test(lineOf(p, 'Minimum'))) throw new Error(lineOf(p, 'Minimum'));
+  p = await m.understand(fill(36, '50000', '4995000'));
+  if (!/^4\.995 LUNC /.test(lineOf(p, 'Minimum'))) throw new Error(lineOf(p, 'Minimum'));
+  if (!/^about 4,995 LUNC/.test(lineOf(p, 'You get'))) throw new Error(lineOf(p, 'You get'));
+  globalThis.document = { documentElement: { lang: 'fr' } };
+  try {
+    p = await m.understand(fill(35, '25000000', '2460037500'));
+    if (!/^2\s460,0375 LUNC /.test(lineOf(p, 'Minimum'))) throw new Error(lineOf(p, 'Minimum'));
+  } finally { delete globalThis.document; }
+  // a batch keeps each minimum to its order: the total is their exact sum
+  const b = await m.understandBatch([fill(35, '25000000', '2460037500'), fill(36, '50000', '4995000')]);
+  if (!/^2,465\.0325 LUNC in total/.test(lineOf(b, 'Minimum'))) throw new Error(lineOf(b, 'Minimum'));
+});
+await expect('audit C010: a 50 USTC cap paid with 49.999999, 50 and 50.000001: 0, 0 and 0.000001 USTC back, the payment never over the cap', async () => {
+  const pay = a => m.understand({ contract: P2P, msg: { fill_order: { order_id: 35, min_offer_out: null } }, funds: [{ denom: 'uusd', amount: a }] });
+  let p = await pay('49999999');
+  if (lineOf(p, 'You pay') !== '49.999999 USTC') throw new Error(lineOf(p, 'You pay'));
+  p = await pay('50000000');
+  if (lineOf(p, 'You pay') !== '50 USTC') throw new Error(lineOf(p, 'You pay'));
+  p = await pay('50000001');
+  if (lineOf(p, 'You pay') !== '50 USTC (0.000001 USTC of the 50.000001 USTC sent comes back)') throw new Error(lineOf(p, 'You pay'));
+  if (!/^about 5,000,000 LUNC/.test(lineOf(p, 'You get'))) throw new Error(lineOf(p, 'You get'));
 });
 
 console.log('\nnetwork and account (widgets EMBEDDING.md)');
