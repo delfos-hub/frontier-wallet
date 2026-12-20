@@ -3712,25 +3712,33 @@ html.dk .br-net{width:66px;flex:none}
 .br-net.on{color:#fff;background:linear-gradient(180deg,#2b3a86,#1a1c3e);border-color:rgba(98,126,234,.7)}
 
 /* the route */
-/* the header keeps one shape on every route: the title and its line on top, the route under it
-   in fixed columns, so a longer network name never moves anything */
-.br-head{display:flex;flex-direction:column;align-items:stretch;gap:16px}
+/* the header keeps one shape on every route: the title on the left, the route on the right in
+   fixed columns, so a longer network name (BNB Smart Chain) never moves anything; when the
+   column is too narrow for one row, the route goes under the title, again the same on every route */
+.br-main{container-type:inline-size}
+.br-head{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.br-head-t{flex:1 1 220px;min-width:200px}
 .br-head h2{font-size:28px;font-weight:700;letter-spacing:.02em}
-.br-head p{font-size:13px;line-height:1.5;color:#7F93B8;margin-top:6px;text-wrap:balance}
-.br-route{display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,1.3fr) minmax(0,1fr);align-items:center;gap:14px}
-.br-route .br-chip{width:100%;max-width:230px;min-width:0}.br-route .br-chip.to{justify-self:end}
-
-.br-chip{display:flex;align-items:center;gap:10px;padding:8px 14px 8px 8px;border-radius:12px;background:#0D1526;border:1px solid rgba(103,232,249,.35)}
+.br-head p{font-size:12.5px;line-height:1.5;color:#7F93B8;margin-top:4px;max-width:250px}
+.br-route{display:grid;grid-template-columns:188px minmax(100px,200px) 188px;align-items:center;gap:12px;flex:0 1 auto}
+.br-route .br-chip{width:100%;min-width:0}
+.br-chip{display:flex;align-items:center;gap:10px;padding:8px 12px 8px 8px;border-radius:12px;background:#0D1526;border:1px solid rgba(103,232,249,.35)}
 .br-chip.to{border-color:rgba(232,121,249,.35)}
-.br-chip img{width:40px;height:40px;border-radius:50%;flex:none}
-.br-chip b{display:block;font-size:14px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.br-chip img{width:36px;height:36px;border-radius:50%;flex:none}
+.br-chip #br-to-ico svg,.br-chip #br-to-ico img{width:36px;height:36px}
+.br-chip b{display:block;font-size:13.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .br-chip>div{min-width:0}
 .br-land{display:flex;align-items:center;justify-content:center;min-width:0}
-.br-land .br-link{width:100%;max-width:360px;height:auto}
-/* a narrow header (side columns open on a mid-size screen): the names get two lines, the same on every route */
-.br-head{container-type:inline-size}
+.br-land .br-link{width:100%;height:auto}
+@container (max-width:760px){
+  .br-head{flex-direction:column;align-items:stretch;gap:16px}.br-head-t{flex:none;min-width:0}
+  .br-head p{max-width:none;text-wrap:balance}
+  .br-route{grid-template-columns:minmax(0,1fr) minmax(96px,1.3fr) minmax(0,1fr)}
+  .br-route .br-chip{max-width:230px}.br-route .br-chip.to{justify-self:end}
+  .br-land .br-link{max-width:300px}
+}
 @container (max-width:620px){
-  .br-route{gap:10px}.br-chip{padding:6px 10px 6px 6px;gap:8px}.br-chip img,.br-chip #br-to-ico img,.br-chip .br-chain{width:32px;height:32px}
+  .br-route{gap:10px}.br-chip{padding:6px 10px 6px 6px;gap:8px}.br-chip img,.br-chip #br-to-ico svg,.br-chip #br-to-ico img{width:32px;height:32px}
   .br-chip b{font-size:13px;white-space:normal;line-height:1.2;min-height:2.4em;display:flex;align-items:center}
 }
 /* smaller desktops: the side panel goes under the form, so the destination and the link keep their room */
@@ -3860,6 +3868,9 @@ html.dk .br-net{width:66px;flex:none}
 @keyframes br-rail{0%{transform:translateY(-240px);opacity:0}15%{opacity:1}85%{opacity:1}100%{transform:translateY(var(--br-rail-h,900px));opacity:0}}
 @media (max-width:720px){.br-rail{left:-17px}.br-rail i{width:3px;height:170px}}
 @media (prefers-reduced-motion:reduce){.br-rail{display:none}}
+/* not during the opening: the streak comes in once the cards have landed */
+#st-bridge.br-play .br-rail{animation:br-rail-in .6s ease 1.9s both}
+@keyframes br-rail-in{from{opacity:0}to{opacity:1}}
 /* the opening: the first visit plays the link between networks, later ones only lift the cards */
 .br-hero{position:absolute;inset:0;z-index:5;pointer-events:none;display:none}
 #st-bridge.br-play .br-hero{display:block}
