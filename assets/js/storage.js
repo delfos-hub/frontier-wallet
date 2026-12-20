@@ -31,8 +31,26 @@ const Store = (() => {
     (W.parent && W.parent !== W));
   const inTelegram = tgHost && !!(tg && typeof tg.initData === 'string' && /(^|&)hash=[0-9a-f]{64}(&|$)/.test(tg.initData));
   const atLeast = v => inTelegram && !!(tg && tg.isVersionAtLeast && tg.isVersionAtLeast(v));
+  // The Android / iOS app (Capacitor) keeps the key in the Keystore / Keychain
+  // through capacitor-secure-storage-plugin. Same callback shape as Telegram's
+  // stores, so the ladder below treats it like any other rung. A missing key
+  // is a rejection in the plugin, so presence is checked with keys() first.
+  const nativeStore = (() => {
+    const C = W.Capacitor;
+    if (!C || typeof C.isNativePlatform !== 'function' || !C.isNativePlatform()) return null;
+    const P = C.Plugins && C.Plugins.SecureStoragePlugin;
+    if (!P) return null;
+    const has = k => P.keys().then(r => !!(r && Array.isArray(r.value) && r.value.indexOf(k) >= 0));
+    const cb = (p, f) => { p.then(v => f(null, v), e => f(e || new Error('Keystore error'))); };
+    return {
+      getItem(k, f){ cb(has(k).then(h => h ? P.get({ key: k }).then(r => (r && r.value) || null) : null), f); },
+      setItem(k, v, f){ cb(P.set({ key: k, value: v }).then(() => true), f); },
+      removeItem(k, f){ cb(has(k).then(h => h ? P.remove({ key: k }).then(() => true) : true), f); }
+    };
+  })();
   // best first; each entry gives the store or null when this client has none
   const LADDER = [
+    ['native', () => nativeStore],
     ['secure', () => (tg && tg.SecureStorage && atLeast('8.0')) ? tg.SecureStorage : null],
     ['device', () => (tg && tg.DeviceStorage && atLeast('9.0')) ? tg.DeviceStorage : null]
   ];
@@ -206,12 +224,13 @@ const short = a => a.slice(0, 11) + '\u2026' + a.slice(-6);
 function showStore(){
   const el = $('#store-kind');
   if (!el) return;
-  const label = Store.kind === 'secure' ? 'device keychain'
+  const label = Store.kind === 'native' ? 'device keystore'
+              : Store.kind === 'secure' ? 'device keychain'
               : Store.kind === 'device' ? 'Telegram storage on this device'
               : Store.kind === 'local' ? 'this device\u2019s browser storage'
               : 'memory only, nothing is saved';
   el.innerHTML = 'stored in <b>' + label + '</b>';
-  el.classList.toggle('weak', Store.kind !== 'secure');
+  el.classList.toggle('weak', Store.kind !== 'secure' && Store.kind !== 'native');
 
   const rt = $('#rt');
   if (rt) {

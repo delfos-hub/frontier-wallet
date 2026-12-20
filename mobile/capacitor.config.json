@@ -1,0 +1,13 @@
+{
+  "appId": "net.delfoshub.frontier",
+  "appName": "Frontier",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "hostname": "wallet.delfos-hub.net"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  }
+}
