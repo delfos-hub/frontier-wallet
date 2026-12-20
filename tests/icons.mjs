@@ -18,7 +18,8 @@ const ok = (name, cond, detail) => { if (cond) { pass++; console.log('  ok   ' +
 const store = new Map();
 globalThis.localStorage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
 // the network: which urls exist, whether anything answers, and what was asked
-const net = { up: true, files: new Set(), loads: [], heads: [] };
+// html: a missing file answered with 200 and index.html, as Cloudflare Pages does
+const net = { up: true, html: false, files: new Set(), loads: [], heads: [] };
 globalThis.Image = class {
   set src(u) { this._s = u; net.loads.push(u); setTimeout(() => (net.up && net.files.has(u) ? this.onload() : this.onerror()), 1); }
   get src() { return this._s; }
@@ -26,7 +27,10 @@ globalThis.Image = class {
 globalThis.fetch = async (u, init) => {
   net.heads.push(u + ' ' + (init && init.method));
   if (!net.up) throw new TypeError('Failed to fetch');
-  return { status: net.files.has(u) ? 200 : 404 };
+  const has = net.files.has(u);
+  if (!net.html) return { status: has ? 200 : 404, ok: has };
+  const type = has ? 'image/png' : 'text/html; charset=utf-8';
+  return { status: 200, ok: true, headers: { get: k => (k.toLowerCase() === 'content-type' ? type : null) } };
 };
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icons-'));
@@ -99,6 +103,33 @@ console.log('a local file that is really missing');
   net.up = true;
   m = await open();
   ok('no answer from the server: nothing remembered, searched again', (await draw(m, { sym: 'OTHER' })).cands.length === 3);
+}
+
+console.log('a host that answers a missing file with 200 and index.html (Cloudflare Pages)');
+{
+  net.html = true; net.files = new Set(['assets/tokens/LUNC.png']); net.heads.length = 0;
+  let m = await open();
+  await draw(m, { sym: 'CFMISS' }); await settle();
+  m = await open(); net.loads.length = 0;
+  let r = await draw(m, { sym: 'CFMISS' });
+  ok('200 text/html for each candidate: remembered as a miss', r.cands.length === 0 && net.loads.length === 0, JSON.stringify(r));
+  // the image failed, but the server has the file as an image: not a miss
+  net.files.delete('assets/tokens/LUNC.png');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ status: 200, ok: true, headers: { get: () => 'image/png' } });
+  m = await open();
+  await draw(m, { sym: 'LUNC' }); await settle();
+  globalThis.fetch = realFetch; net.files.add('assets/tokens/LUNC.png');
+  m = await open();
+  ok('200 image/png: not a miss, the logo shows on the next open', (await draw(m, { sym: 'LUNC' })).shown === 'assets/tokens/LUNC.png');
+  // a 503 proves nothing
+  globalThis.fetch = async () => ({ status: 503, ok: false, headers: { get: () => 'text/html' } });
+  m = await open();
+  await draw(m, { sym: 'CF503' }); await settle();
+  globalThis.fetch = realFetch;
+  m = await open();
+  ok('a 503 is not a miss: searched again', (await draw(m, { sym: 'CF503' })).cands.length === 3);
+  net.html = false;
 }
 
 console.log('a remote logo (marketing_info on IPFS)');

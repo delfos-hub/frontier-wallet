@@ -199,17 +199,22 @@ function iconWorked(url){
 }
 const usable = u => !ICON_DEAD[u] && !FAILED_NOW[u];
 
-// A miss for a local file is remembered only once the server says 404 for
-// each of the symbol's local candidates. A request that does not get an answer
-// proves nothing, and a path that loaded before is kept. Asked once per open.
+// A miss for a local file is remembered only once the server says it is not
+// there for each of the symbol's local candidates: a 404, or a 200 that is not
+// an image (Cloudflare Pages answers a missing file with index.html). A
+// request that does not get an answer, a 429 or a 5xx proves nothing, and a
+// path that loaded before is kept. Asked once per open.
 const CHECKED = {};
 function localMissing(sym, cands){
   if (!CHECKED[sym]) CHECKED[sym] = (async function () {
     const local = cands.filter(c => c.indexOf('assets/') === 0);
     if (!local.length) return false;
     for (const c of local) {
-      try { if ((await fetch(c, { method: 'HEAD', cache: 'no-store' })).status !== 404) return false; }
-      catch (e) { return false; }
+      try {
+        const r = await fetch(c, { method: 'HEAD', cache: 'no-store' });
+        const type = (r.headers && r.headers.get && r.headers.get('content-type')) || '';
+        if (!(r.status === 404 || (r.ok && type !== '' && type.indexOf('image/') !== 0))) return false;
+      } catch (e) { return false; }
     }
     return true;
   })();

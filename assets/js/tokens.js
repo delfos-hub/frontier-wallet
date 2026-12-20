@@ -8,14 +8,17 @@ import { $, go } from './shell.js';
 // is asked, and the answer goes into the wallet's ledger (#91 reviews). A
 // token whose details do not answer keeps the details it had: a row is not
 // lost because token_info timed out while its balance was read.
+const UNREAD_RETRY = 15 * 60 * 1000;
 async function tokenRow(c, addr, known, keep){
   const k = 'cw20:' + c;
   try {
     // The symbol, the decimals and the logo were fixed when this contract was
     // deployed. Only the balance is worth asking about again.
     let fixed = cacheGet('ti:' + c);
-    // a record whose logo could not be read asks again (see below)
-    if (fixed && fixed.logoUnread) fixed = null;
+    // a record whose logo could not be read asks again (see below), at most
+    // every UNREAD_RETRY: a logo that can never be downloaded is not worth
+    // three queries on every read
+    if (fixed && fixed.logoUnread && Date.now() - Number(fixed.logoUnread) >= UNREAD_RETRY) fixed = null;
     const seq = known === undefined ? ++ASK : null;
     const [info, bal, mkt] = await Promise.all([
       fixed ? null : smart(c, { token_info: {} }).catch(() => null),
@@ -41,7 +44,8 @@ async function tokenRow(c, addr, known, keep){
       };
       // marketing_info, or the download of an embedded logo, did not answer:
       // the record is used, and asked again on the next read
-      if (!lg && (!mkt || !!(mkt.data && mkt.data.logo))) fixed.logoUnread = true;
+      // (not when the market map gave one: the row has a logo either way)
+      if (!lg && !owLogo(c) && (!mkt || !!(mkt.data && mkt.data.logo))) fixed.logoUnread = Date.now();
       cacheSet('ti:' + c, fixed);
     }
     if (!fixed) {
