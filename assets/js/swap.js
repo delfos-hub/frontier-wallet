@@ -1180,11 +1180,20 @@ function envelope(from, q){
    So the check stays on the screen and the signature moves into a panel that
    has to be opened, read and answered - with what is being paid, what comes
    back at worst, and a way out that is the same size as the way in. */
+// The floor the message signs (envelope: the last leg's quote less the
+// tolerance, rounded down in base units), the one figure both the review and
+// the check before sending use (audit C005).
+const floorOf = q => scaleRaw(q.returnRaw, 1 - SLIP);
 function confirmLines(est){
-  const min = QUOTE.got * (1 - SLIP);
-  // every dialect now carries the floor in the message itself
+  // audit C005: the guaranteed figure is the signed floor, every digit of it
+  // (99.5 at 1% is 98.505, not 98.51), never the expectation rounded for the
+  // screen. Garuda (min_receive) and CL8Y (min_return) enforce it as is.
+  // TerraSwap enforces a spread on the price it is told: the figure is what
+  // that spread works out to, give or take a unit, so it is not promised.
+  const spreadOnly = QUOTE.dialect !== 'gd' && QUOTE.dialect !== 'cl';
+  const min = formatRaw(floorOf(QUOTE), QUOTE.dTo, currentLang());
   const lines = [
-    { k: 'You receive at least', v: fmt(min) + ' ' + TO.sym, big: true },
+    { k: 'You receive at least', v: (spreadOnly ? 'about ' : '') + min + ' ' + TO.sym, big: true },
     { k: 'Expected, if the pool holds',
       v: fmt(QUOTE.got) + ' ' + TO.sym + ' \u00b7 ' + slipText(SLIP) + ' tolerance' }
   ];
@@ -1293,7 +1302,7 @@ $('#cf-go').addEventListener('click', async () => {
     // anyway, this only saves a fee on a swap that would fail
     for (const leg of QUOTE.legs) {
       const now = await simulateSwap(leg.pair, leg.offerKey, leg.offerRaw, leg.dialect, leg.askKey);
-      if (Number(now.return_amount) < Math.floor(Number(leg.returnRaw) * (1 - SLIP))) {
+      if (BigInt(String(now.return_amount || '0')) < BigInt(floorOf(leg))) {
         throw new Error('the price moved past your tolerance; check the swap again');
       }
     }
