@@ -122,7 +122,13 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"'`]/g,
 // hiccup, so asking again on the next render only produces the same 404. What
 // is remembered per symbol: the url that worked, or minus the time of a miss
 // ("nothing there", believed for ICON_MISS_TTL, then looked for again).
-const ICON_KEY = 'fw:icons';
+// A failed image load is not proof that a file is missing: the phone may have
+// had no signal, the tab may have been in the background, a gateway may have
+// answered 429. Until 2026-12 one such failure was stored as a miss (3 days,
+// or 7 for a remote url) and the logo stayed gone after the network came back.
+// The keys were renamed so the misses stored that way are dropped once.
+for (const old of ['fw:icons', 'fw:icons:dead']) { try { localStorage.removeItem(old); } catch (e) {} }
+const ICON_KEY = 'fw:icons:v2';
 let ICON_SEEN = {};
 try { ICON_SEEN = JSON.parse(localStorage.getItem(ICON_KEY) || '{}') || {}; } catch (e) {}
 // A miss is stored as minus the time it happened and believed for 3 days;
@@ -150,23 +156,67 @@ const localIcon = sym => 'assets/tokens/' + sym.toUpperCase().replace(/[^A-Z0-9]
 // each time. Remembered per url rather than per symbol, so a token whose owner
 // later points marketing_info somewhere that works is unaffected. Hosts do
 // come back, so an entry is only believed for a week.
-const DEAD_KEY = 'fw:icons:dead';
+// A url is taken for dead only after it failed on DEAD_AFTER different opens;
+// within one open it is not asked again after its first failure (FAILED_NOW).
+const DEAD_KEY = 'fw:icons:dead:v2';
+const FAILS_KEY = 'fw:icons:fails';
 const DEAD_TTL = 7 * 24 * 3600 * 1000;
+const DEAD_AFTER = 3;
 let ICON_DEAD = {};
 try {
   const raw = JSON.parse(localStorage.getItem(DEAD_KEY) || '{}') || {};
   const now = Date.now();
   for (const u in raw) if (now - raw[u] < DEAD_TTL) ICON_DEAD[u] = raw[u];
 } catch (e) {}
+let ICON_FAILS = {};
+try {
+  const raw = JSON.parse(localStorage.getItem(FAILS_KEY) || '{}') || {};
+  const now = Date.now();
+  for (const u in raw) if (raw[u] && now - raw[u].at < DEAD_TTL) ICON_FAILS[u] = raw[u];
+} catch (e) {}
+const FAILED_NOW = {};
 let DEAD_T = null;
-function iconDead(url){
-  if (ICON_DEAD[url]) return;
-  ICON_DEAD[url] = Date.now();
+function saveDead(){
   clearTimeout(DEAD_T);
   DEAD_T = setTimeout(function () {
-    try { localStorage.setItem(DEAD_KEY, JSON.stringify(ICON_DEAD)); } catch (e) {}
+    try {
+      localStorage.setItem(DEAD_KEY, JSON.stringify(ICON_DEAD));
+      localStorage.setItem(FAILS_KEY, JSON.stringify(ICON_FAILS));
+    } catch (e) {}
   }, 500);
 }
+function iconFailed(url){
+  if (FAILED_NOW[url] || ICON_DEAD[url]) return;
+  FAILED_NOW[url] = true;
+  const f = ICON_FAILS[url] = { n: ((ICON_FAILS[url] && ICON_FAILS[url].n) || 0) + 1, at: Date.now() };
+  if (f.n >= DEAD_AFTER) { ICON_DEAD[url] = Date.now(); delete ICON_FAILS[url]; }
+  saveDead();
+}
+function iconWorked(url){
+  if (!ICON_FAILS[url]) return;
+  delete ICON_FAILS[url];
+  saveDead();
+}
+const usable = u => !ICON_DEAD[u] && !FAILED_NOW[u];
+
+// A miss for a local file is remembered only once the server says 404 for
+// each of the symbol's local candidates. A request that does not get an answer
+// proves nothing, and a path that loaded before is kept. Asked once per open.
+const CHECKED = {};
+function localMissing(sym, cands){
+  if (!CHECKED[sym]) CHECKED[sym] = (async function () {
+    const local = cands.filter(c => c.indexOf('assets/') === 0);
+    if (!local.length) return false;
+    for (const c of local) {
+      try { if ((await fetch(c, { method: 'HEAD', cache: 'no-store' })).status !== 404) return false; }
+      catch (e) { return false; }
+    }
+    return true;
+  })();
+  return CHECKED[sym];
+}
+// an IPFS logo gets a second gateway, as NFT images do (nft.js)
+const IPFS_ALT = 'https://dweb.link/ipfs/';
 
 // Three chances per icon, in order: the contract's own logo, a local file
 // named after the ticker, the first letter. The letter is what renders first,
@@ -175,7 +225,8 @@ function iconHTML(t){
   const sym = t.sym;
   const known = ICON_SEEN[sym];
   const cands = [];
-  if (t.logo && !ICON_DEAD[t.logo]) cands.push(t.logo);
+  if (t.logo && usable(t.logo)) cands.push(t.logo);
+  if (t.logo && t.logo.indexOf(IPFS) === 0 && usable(IPFS_ALT + t.logo.slice(IPFS.length))) cands.push(IPFS_ALT + t.logo.slice(IPFS.length));
   if (typeof known === 'string') {
     cands.push(known);                       // уже знаем, какой файл есть
   } else if (typeof known !== 'number') {
@@ -202,9 +253,10 @@ function paintIcons(root){
     let i = 0;
     (function next(){
       if (i >= cands.length) {
-        // every candidate failed, and that will still be true next time
+        // every candidate failed: a miss only if the server confirms it, and
         // an existing miss keeps its time, or it would never expire
-        if (sym && typeof ICON_SEEN[sym] !== 'number') iconRemember(sym, -Date.now());
+        if (sym && typeof ICON_SEEN[sym] !== 'number')
+          localMissing(sym, cands).then(gone => { if (gone && typeof ICON_SEEN[sym] !== 'number') iconRemember(sym, -Date.now()); });
         return;
       }
       const img = new Image();
@@ -218,12 +270,13 @@ function paintIcons(root){
         // only local paths are worth remembering: a contract logo arrives as a
         // data url, and storing those would fill the quota with base64
         if (sym && cands[i].indexOf('assets/') === 0) iconRemember(sym, cands[i]);
+        else iconWorked(cands[i]);
       };
       img.onerror = () => {
-        // a local miss is already remembered per symbol below; this is for the
-        // remote urls, which nothing was remembering at all
+        // a local miss is checked per symbol above; this is for the remote
+        // urls: skipped for the rest of this open, dead after a few opens
         const c = cands[i];
-        if (c.indexOf('assets/') !== 0 && c.indexOf('data:') !== 0) iconDead(c);
+        if (c.indexOf('assets/') !== 0 && c.indexOf('data:') !== 0) iconFailed(c);
         i += 1; next();
       };
       img.src = cands[i];

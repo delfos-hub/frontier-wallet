@@ -14,6 +14,8 @@ async function tokenRow(c, addr, known, keep){
     // The symbol, the decimals and the logo were fixed when this contract was
     // deployed. Only the balance is worth asking about again.
     let fixed = cacheGet('ti:' + c);
+    // a record whose logo could not be read asks again (see below)
+    if (fixed && fixed.logoUnread) fixed = null;
     const seq = known === undefined ? ++ASK : null;
     const [info, bal, mkt] = await Promise.all([
       fixed ? null : smart(c, { token_info: {} }).catch(() => null),
@@ -24,6 +26,8 @@ async function tokenRow(c, addr, known, keep){
     ]);
     if (!fixed && info && info.data && typeof info.data.decimals === 'number') {
       const t = info.data;
+      const lg = await chainLogo(c, mkt).catch(() => null);
+      const prev = cacheGetStale('ti:' + c);
       fixed = {
         sym: t.symbol,
         dec: t.decimals,
@@ -31,8 +35,13 @@ async function tokenRow(c, addr, known, keep){
         // the contract's own logo first, then the map's. Eight of your tokens
         // have nothing in marketing_info, and the chain simply has no picture
         // for them - it has to come from somewhere else or not at all.
-        logo: (await chainLogo(c, mkt).catch(() => null)) || owLogo(c) || null
+        // A read that failed is not a token without a logo: the logo the
+        // last record had stays rather than being cached away for 6 hours.
+        logo: lg || owLogo(c) || (prev && prev.logo) || null
       };
+      // marketing_info, or the download of an embedded logo, did not answer:
+      // the record is used, and asked again on the next read
+      if (!lg && (!mkt || !!(mkt.data && mkt.data.logo))) fixed.logoUnread = true;
       cacheSet('ti:' + c, fixed);
     }
     if (!fixed) {
