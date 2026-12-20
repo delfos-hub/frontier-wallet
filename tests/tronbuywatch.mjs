@@ -1298,6 +1298,23 @@ group('#108 review: a recovered buy is closed only on a confirmed end, and only 
     await E.M.watchBuys(); await flush();
     ok('once solidified: refunded, and told once', E.M.buysOf(A)[RID].stage === 'refunded' && E.notes.filter(n => /USDT is back/.test(n.title)).length === 1, JSON.stringify(E.notes));
   }
+  // Pablo's #109 note: a service row with other amounts than its terms
+  {
+    let st = 'open';
+    const E = load({ buys: {}, buysList: one({ usdt: '999999999', fee: '5' }), lockState: async () => st, solidLockState: async () => st, receipt: async () => null });
+    await E.M.watchBuys(); await flush();
+    let b = E.M.buysOf(A)[RID];
+    ok('a recovered buy keeps the lock\'s amounts, not the row\'s', b.usdt === String(T.amount) && b.fee === String(T.fee), JSON.stringify(b));
+    ok('and its card title shows them', !/999999999/.test(E.html()) && E.html().includes('LUNC for '), E.html().slice(0, 400));
+    // its refund on the way, then refunded: the notice and the card's last line say what the lock returned
+    E.store.set(KEY, JSON.stringify({ [RID]: Object.assign({}, b, { stage: 'refunding', refundTx: 'cd'.repeat(32), refundAt: t0() - 30, refundExp: (t0() + 90) * 1000 }) }));
+    st = 'refunded';
+    await E.M.watchBuys(); await flush();
+    b = E.M.buysOf(A)[RID];
+    const note = E.notes.find(n => /USDT is back/.test(n.title));
+    ok('refunded: the notice names the lock\'s amount', b.stage === 'refunded' && note && /1000381 USDT/.test(note.text) && !/1000000004|999999999/.test(note.text), JSON.stringify(E.notes));
+    ok('and so does the card\'s last line', /1000381 USDT went back to/.test(E.html()) && !/999999999/.test(E.html()));
+  }
   // an answer for another address, and a buy whose taker_ref is another address's
   {
     const E = load({ buys: {}, buysList: async () => ({ taker: 'terra1someoneelse', buys: (await one({})()).buys }), lockState: async () => 'open' });
