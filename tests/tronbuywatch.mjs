@@ -1054,6 +1054,31 @@ group('audit C022: the relayer’s answer is read, a hold is shown as a hold');
   const claiming = (extra = {}) => record('claiming', t0() + 5000, Object.assign({ hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: t0() + 1200, since: t0() }, extra));
   const relayer = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => { if (body === undefined) throw new Error('no body'); return body; } });
   const TRON = { chain: 'tron', terraLockId: 7, lock: ID, terra: {}, tron: {}, done: false, stuck: false, log: [] };
+  // audit C027: no first handoff the relayer would refuse for time; the buyer claims at once
+  {
+    let posted = 0;
+    const late = claiming({ terraTimeout: t0() + 300 + 60 });       // exactly the margin + the allowance: refused, as the relayer would
+    const E = load({ buys: late, fetch: async () => { posted++; return relayer(200, TRON)(); }, api: async () => ({}) });
+    await E.M.handToRelayer(A, ID, E.buy());
+    ok('too close to the end for the relayer: the secret is not sent', posted === 0 && E.buy().relay === 'late' && /claim the LUNC yourself now/.test(E.buy().problem || ''), JSON.stringify(E.buy()));
+    const T2 = await import(pathToFileURL(path.resolve('assets/js/tron-tx.js')).href);
+    const sc = T2.selfClaimProblems({ l: { status: 'open', hash: 'ab'.repeat(32), recipient: A, timeout: t0() + 360 }, b: E.buy(), me: A, now: t0(), claimMargin: 300, canSign: true });
+    ok('and the buyer may claim it themselves right away, with time left', sc.length === 0, sc.join('; '));
+    posted = 0;
+    const ok1 = claiming({ terraTimeout: t0() + 300 + 61 });
+    const F = load({ buys: ok1, fetch: async () => { posted++; return relayer(200, TRON)(); }, api: async () => ({}) });
+    await F.M.handToRelayer(A, ID, F.buy());
+    ok('one second more: handed over, and accepted', posted === 1 && F.buy().relay === 'accepted', JSON.stringify(F.buy()));
+    // C027-02: the last handoff taken, then the relayer silent: the buyer's own claim opens at the margin, not 180 s later
+    const at = left => T2.selfClaimProblems({ l: { status: 'open', hash: 'ab'.repeat(32), recipient: A, timeout: t0() + left }, b: F.buy(), me: A, now: t0(), claimMargin: 300, canSign: true });
+    ok('handed over at 361 s left: the relayer gets its turn above the margin', at(301).some(x => /still claiming/.test(x)));
+    ok('from the margin down to half of it the buyer can claim, a 150 s window', at(300).length === 0 && at(151).length === 0 && at(150).some(x => /too close/.test(x)));
+    // C027-03: a handoff already taken is re-sent (answered from the relayer's store) whatever the time left
+    posted = 0;
+    const G = load({ buys: claiming({ terraTimeout: t0() + 200, relay: 'accepted' }), fetch: async () => { posted++; return relayer(200, TRON)(); }, api: async () => ({}) });
+    await G.M.handToRelayer(A, ID, G.buy());
+    ok('a pair the relayer already holds: still re-sent near the end, never marked late', posted === 1 && G.buy().relay === 'accepted');
+  }
   // 1. HTTP 200 with the secret held back
   {
     const held = claiming();   // one t0(): the deadline compared below is this one (Pablo, #109)

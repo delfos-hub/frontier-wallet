@@ -565,6 +565,13 @@ async function terraLock(id){
 // secret back is shown as such, with the deadline and the buyer's own claim,
 // never as the relayer claiming (audit C022)
 async function handToRelayer(me, id, b){
+  // the first handoff only with time for the relayer to take it (audit C027);
+  // once the relayer holds the pair, a repeat is answered from its store
+  if (!['accepted', 'retrying', 'held'].includes(b.relay) && b.terraTimeout && !TX.handoffLeft(b.terraTimeout, now(), CLAIM_MARGIN)) {
+    const late = 'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
+    if (b.relay !== 'late' || b.problem !== late) saveBuyOf(me, id, { relay: 'late', problem: late });
+    return;
+  }
   let problem = null, relay = 'unavailable';
   try {
     const r = await fetch(relayerUrl() + '/tron/claim', { method: 'POST', headers: { 'content-type': 'application/json' },
