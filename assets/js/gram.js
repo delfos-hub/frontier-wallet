@@ -603,6 +603,48 @@ async function feeFor(steps){
 }
 const feeLine = fee => ['Network fee', 'about ' + human(BigInt(Math.ceil(fee)), 6) + ' LUNC'];
 
+/* Who paid the Terra gas of a buy's claim, and how much (audit C015): read
+   from the claim's own transaction, never assumed. The relayer's claim is paid
+   by the relayer (its tip came from the buyer's GRAM lock); the buyer's own
+   claim is paid by the buyer, the amount from its receipt in uluna. Until
+   the receipt is read the cost is shown as pending, not as zero. */
+function receiptOf(t){
+  const tx = (t && t.tx) || {}, fee = (tx.auth_info || {}).fee || {};
+  const msg = ((tx.body || {}).messages || [])[0] || {};
+  const lunc = (fee.amount || []).find(c => c && c.denom === 'uluna');
+  return { tx: String(t.txhash || ''), signer: String(msg.sender || ''), payer: String(fee.payer || msg.sender || ''), fee: lunc ? String(lunc.amount) : '0' };
+}
+async function claimReceipt(b){
+  const q = "wasm._contract_address='" + NET.htlc + "' AND wasm.action='claim' AND wasm.id='" + Number(b.terraLockId) + "'";
+  const d = await getJSON(NET.lcd + '/cosmos/tx/v1beta1/txs?query=' + encodeURIComponent(q) + '&pagination.limit=5', 8000, 1);
+  const t = ((d && d.tx_responses) || []).find(x => x && !Number(x.code));
+  return t ? receiptOf(t) : null;
+}
+// what the card says of it
+function gasLine(b){
+  if (b.claimRoute === 'self' && b.claimFee != null) return 'You paid ' + human(BigInt(b.claimFee), 6) + ' LUNC of Terra gas for your own claim' + (b.claimFeeCeiling ? ' (the ceiling shown was ' + human(BigInt(b.claimFeeCeiling), 6) + ' LUNC)' : '') + '.';
+  if (b.claimRoute === 'self') return 'Terra gas for your own claim: pending until its receipt is read' + (b.claimFeeCeiling ? ', at most ' + human(BigInt(b.claimFeeCeiling), 6) + ' LUNC' : '') + '.';
+  if (b.claimRoute === 'relay' && b.claimPayer) return 'The relayer paid the Terra gas for the claim (' + b.claimPayer.slice(0, 10) + '\u2026' + b.claimPayer.slice(-6) + '); its tip came from your GRAM lock.';
+  return 'Terra gas for the claim: pending, Frontier is reading who paid it.';
+}
+// saved with the buy once read
+function receiptFields(rc, me){
+  return { claimRoute: rc.signer === me ? 'self' : 'relay', claimPayer: rc.payer, claimFee: rc.fee, claimTx: rc.tx };
+}
+// a finished buy whose receipt is not read yet, an older one included: tried
+// every 5 minutes, up to two hours of tries, then the card stays "pending"
+const RECEIPT_EVERY = 300, RECEIPT_TRIES = 24;
+function needsReceipt(b){
+  return !!b.terraLockId && (b.claimRoute == null || (b.claimRoute === 'self' && b.claimFee == null)) && (b.receiptTries || 0) < RECEIPT_TRIES;
+}
+async function readReceipt(me, id, b){
+  if (!needsReceipt(b) || (b.receiptAt && now() - b.receiptAt < RECEIPT_EVERY)) return;
+  let rc = null;
+  try { rc = await claimReceipt(b); } catch (e) {}
+  const v = rc ? receiptFields(rc, me) : { receiptAt: now(), receiptTries: (b.receiptTries || 0) + 1 };
+  saveBuyOf(me, id, v); Object.assign(b, v);
+}
+
 async function terraLockRead(id){
   const q = btoa(JSON.stringify({ lock: { id: Number(id) } }));
   const d = await getJSON(NET.lcd + '/cosmwasm/wasm/v1/contract/' + NET.htlc + '/smart/' + q, 8000, 1);
@@ -2096,8 +2138,12 @@ async function selfClaim(id){
           }
           throw e;
         }
+        // the route is this wallet's own claim, whatever the receipt says yet (audit C015)
+        saveBuy(id, { claimRoute: 'self', claimTx: r.hash, claimFeeCeiling: String(CLAIM_FEE_MAX) });
         st(1);
-        if (!(await r.wait())) throw new Error('the claim was sent but is not confirmed yet (tx ' + r.hash.slice(0, 10) + '\u2026). It usually lands within a minute.');
+        const res = await r.wait();
+        if (!res) throw new Error('the claim was sent but is not confirmed yet (tx ' + r.hash.slice(0, 10) + '\u2026). It usually lands within a minute.');
+        if (res.tx) saveBuy(id, receiptFields(receiptOf(res), addrOf()));
       },
       'A transaction: it claims the LUNC locked for you, revealing the secret on ' + NET.chain + '. With it the GRAM is then released to the seller.', {
         steps: ['Sending the claim', 'Waiting for the block'],
@@ -2129,7 +2175,9 @@ function drawBuys(){
     hero.innerHTML =
       '<div class="gx-hero-top"><span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'LUNC' }) + '</span><span>Purchase complete</span></div>' +
       '<b class="gx-hero-big">+' + human(b.lunc, 6) + ' LUNC</b>' +
-      '<p>Received on your Frontier address for ' + human(b.gram, 9) + ' GRAM, with no gas of your own.</p>' +
+      '<p>Received on your Frontier address for ' + human(b.gram, 9) + ' GRAM.</p>' +
+      // who paid the claim's gas, from its receipt (audit C015)
+      '<p class="gx-gas">' + esc(gasLine(b)) + '</p>' +
       // the seller's side, as TON says it (audit C014)
       '<p>' + (b.sellerPaid === true ? 'The seller got the GRAM \u2713 (claimed on TON).'
         : b.sellerPaid === false ? 'The seller has not received the GRAM.'
@@ -2237,13 +2285,16 @@ async function watchBuys(){
   // GRAM, up to a day past the TON lock's timeout (audit C014)
   const live = Object.entries(all).filter(([, b]) => ['paying', 'sent', 'announced', 'claiming', 'refunding', 'unanswered'].includes(b.stage)
     || (b.stage === 'cancelled' && b.validUntil && now() < b.validUntil + 3600)
-    || (b.stage === 'done' && b.sellerPaid == null));
+    || (b.stage === 'done' && (b.sellerPaid == null || needsReceipt(b))));
   if (!live.length) return;
   WATCHING_BUYS = true;
   try {
     for (const [id, b] of live) {
       try {
         if (b.stage === 'done') {
+          // who paid the claim's gas, until read (audit C015)
+          await readReceipt(me, id, b);
+          if (b.sellerPaid != null) continue;
           // the LUNC is here (Terra said so); the seller is reported paid only
           // from TON: this lock, with the trusted code, claimed with at least
           // the deal's GRAM (it pays its recipient, the seller, on claim).
@@ -2354,6 +2405,7 @@ async function watchBuys(){
           if (l.status === 'open') b.terraTimeout = Number(l.timeout);
           if (l.status === 'claimed') {
             saveBuyOf(me, id, { stage: 'done', problem: null });
+            await readReceipt(me, id, b);
             // the LUNC only: the seller's GRAM is reported once TON says so (audit C014)
             notify({ key: 'gram:bought:' + id, wallet: me, kind: 'success', icon: 'LUNC', label: 'Buy done \u00b7 GRAM',
               title: 'Received ' + human(b.lunc, 6) + ' LUNC',

@@ -64,12 +64,15 @@ function load(env){
     localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: () => 0,
     navigator: {}, fetch: env.fetch || (async () => { throw new Error('no fetch in this test'); }), crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
+  // no Tron wallet connected (audit C025)
+  if (env.noWallet) deps.TW = Object.assign({}, deps.TW, { current: () => null });
+  if (env.tw) deps.TW = Object.assign({}, deps.TW, { current: env.tw });        // a wallet that changes (#109 review 2)
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { handToRelayer, selfClaim, watchBuys, drawBuys, refund, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
+    + '\nreturn { showWallet, handToRelayer, selfClaim, watchBuys, drawBuys, refund, openRefundReview, onBuys, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
-  const press = async () => { await M.refund(A, ID, { disabled: false }); await flush(); };
+  const press = async () => { await M.refund(A, ID, { disabled: false }, BUYER_TRON); await flush(); };   // signed by the wallet its review showed
   return { M, buy, html, press, calls, store, notes, el };
 }
 const down = status => async () => { throw Object.assign(new Error('offers service: ' + status), { status }); };
@@ -340,7 +343,7 @@ group('#101 review 2: a purchase keeps the contract it locked in');
   ok('the old purchase offers its refund at expiry', E.buy().stage === 'unanswered' && E.buy().refundable, JSON.stringify(E.buy()));
   ok('and so does the new one', E.M.buysOf(A)[NEW_ID].stage === 'unanswered' && E.M.buysOf(A)[NEW_ID].refundable);
   await E.press();
-  await E.M.refund(A, NEW_ID, { disabled: false }); await flush();
+  await E.M.refund(A, NEW_ID, { disabled: false }, BUYER_TRON); await flush();
   const refunds = E.calls.filter(c => c[0] === 'build' && /^refund/.test(c[1])).map(c => c[2]);
   ok('the old refund is sent to the first deploy, the new one to the new contract', refunds.length === 2 && refunds[0] === HTLC && refunds[1] === HTLC_NEW, refunds.join(','));
   ok('a refund on its way is reconciled on its own contract too', /lockState\(netOf\(b\), id\)/.test(src) && !/lockState\(TRON, /.test(src));
@@ -416,6 +419,151 @@ for (const [name, found] of [['an open reservation', true], ['no open reservatio
 ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{\s*if \(signing\) unhold\(\);\s*PAYING\.delete\(me\); paintPay\(\); drawBuys\(\);\s*\}/.test(src)
   && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = PAYING\.has\(a\) \|\| !!roomLeft\(a\) \|\| !!SIGNING; \}/.test(src));
 ok('every wallet change shows that wallet’s countdown, or none', /document\.addEventListener\('frontier:wallet', \(\) => \{ showRoom\(addrOf\(\)\);/.test(src));
+
+group('audit C021: a revised quote names the part that moved, and whether an approve is needed');
+{
+  const HT = await import(pathToFileURL(path.join(SRC, 'tron-htlc.js')).href);
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
+    remaining_lunc: '50000000', expires: t0() + 86400 }, over);
+  const world = ({ allowance = 10n ** 12n, shown = { fee: 10360000, energy: 100 }, atPay = { fee: 10360000, energy: 100 } } = {}) => {
+    const c = { intents: 0, quote: shown };
+    // the real usdtFor and tronFeeFor: the need on screen is the need signed
+    const E = load({ usdtFor: HT.usdtFor, tronFeeFor: HT.tronFeeFor, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' }, pin: () => POLICY,
+      // once an approve was signed the cap it set is what Tron holds
+      lockState: async () => 'none', toRaw: () => '10000000', allowance: async () => (c.E && c.builds().some(b => /approve/.test(b[1])) ? 10n ** 12n : allowance),
+      api: async p => {
+        if (p === '/tron/policy') return {};
+        if (p.startsWith('/tron/offers/')) return offer('o1');
+        if (p.startsWith('/tron/holds/')) return {};
+        if (p.startsWith('/tron/quote')) return { network_fee: String(c.quote.fee), energy_price: c.quote.energy, trx_usd: 0.271 };
+        if (p === '/tron/intents') { c.intents++; return {}; }
+        return {};
+      } });
+    c.E = E;
+    c.load = async () => { E.M.setBuying(offer('o1')); E.el('tr-bb-lunc').value = '10'; await E.M.loadQuote('o1'); c.quote = atPay; };
+    c.pay = async () => { await E.M.pay(); await flush(); };
+    c.builds = () => E.calls.filter(x => x[0] === 'build');
+    c.msg = () => E.el('tr-bb-msg').textContent;
+    return c;
+  };
+  // the USDT this buy needs (to the seller and the Delfos fee), micro-USDT, as the review states it
+  let NEED;
+  {
+    const c = world({ atPay: { fee: 10360000, energy: 101 } });
+    await c.load(); await c.pay();
+    NEED = BigInt((c.msg().match(/, (\d+) is needed/) || [])[1] || 0);
+    ok('the review states the USDT needed', NEED > 0n, c.msg());
+  }
+  // 1. F10-48/49: energy 100 -> 101 sun per unit, enough approved
+  {
+    const c = world({ atPay: { fee: 10360000, energy: 101 } });
+    await c.load(); await c.pay();
+    ok('energy rose: the review names it', /the Tron energy price rose from 100 to 101 sun per unit/.test(c.msg()), c.msg());
+    ok('and predicts no new approve (one prompt)', new RegExp('No new approve: .* is approved already, ' + NEED + ' is needed \\(one prompt, the lock\\)').test(c.msg()) && !/approved for the swap is no longer enough/.test(c.msg()), c.msg());
+    ok('nothing registered and no wallet prompt before the new agreement', c.intents === 0 && c.builds().length === 0);
+    await c.pay();
+    ok('agreed again: registered, one prompt, the lock only', c.intents === 1 && c.builds().length === 1 && !/approve/.test(c.builds()[0][1]), JSON.stringify(c.builds().map(b => b[1])));
+  }
+  // 2. the flat fee higher, energy unchanged, enough approved
+  {
+    const c = world({ atPay: { fee: 13960000, energy: 100 } });
+    await c.load(); await c.pay();
+    ok('the flat fee rose: named in sun, old and new', /the relayer’s network fee is now 13960000 TRX \(it was 10360000\)/.test(c.msg()) && !/energy price/.test(c.msg()), c.msg());
+    ok('and no approve predicted', /No new approve/.test(c.msg()));
+    ok('the buyer does not agree: no prompt, nothing registered', c.intents === 0 && c.builds().length === 0);
+  }
+  // 3. an allowance exactly the need, then one micro-USDT below
+  for (const [label, allowance, prompts, approve] of [['exactly the need', NEED, 1, false], ['one micro-USDT below', NEED - 1n, 2, true]]) {
+    const c = world({ allowance, atPay: { fee: 10360000, energy: 101 } });
+    await c.load(); await c.pay();
+    ok(label + ': ' + (approve ? 'a fresh approve required' : 'no approve'), approve ? new RegExp('An approve comes first, then the lock: ' + (NEED - 1n) + ' USDT is approved, ' + NEED + ' is needed \\(two prompts').test(c.msg()) : new RegExp('No new approve: ' + NEED + ' USDT is approved already').test(c.msg()), c.msg());
+    await c.pay();
+    const b = c.builds();
+    ok(label + ': the prompts predicted are the prompts after consent (' + prompts + ')', b.length === prompts && /approve/.test(b[0][1]) === approve, JSON.stringify(b.map(x => x[1])));
+  }
+}
+
+group('audit C025: the refund is reviewed on its card before the Tron wallet is asked');
+{
+  const click = (E, sel, id = ID) => E.M.onBuys({ target: { closest: x => (x === sel ? { dataset: { id }, disabled: false } : null) } });
+  const expired = (extra = {}) => record('unanswered', t0() - 60, Object.assign({ refundable: true, offerId: 'o1', htlc: HTLC_NEW }, extra));
+  const quoteApi = async p => (p.startsWith('/tron/quote') ? { network_fee: '13960000', energy_price: 100 } : {});
+  // 1. F10-37: an expired buy, its owner opens the refund
+  {
+    const E = load({ buys: expired(), api: quoteApi });
+    await click(E, '.tr-refund-buy'); await flush();
+    const h = E.html();
+    ok('the review is on the card, before any prompt', /tr-review/.test(h) && E.calls.length === 0, JSON.stringify(E.calls));
+    ok('it names the signer, the contract and who gets the USDT back, with the amount', h.includes(BUYER_TRON.slice(0, 6)) && /Contract/.test(h) && /USDT back to/.test(h) && /1000381 USDT/.test(h), h);
+    ok('the relayer’s fee paid with the lock, not returned', /13960000 TRX, paid with the lock and not returned/.test(h));
+    ok('the extra TRX of this refund, an estimate, apart from the cap', /about 4500000 TRX of energy and bandwidth \(an estimate\)/.test(h) && /80000000 TRX: a cap the refund cannot pass, not its cost/.test(h), h);
+    await click(E, '.tr-refund-go'); await flush();
+    const builds = E.calls.filter(c => c[0] === 'build');
+    ok('confirmed: exactly one prompt, the refund, on the buy’s contract', builds.length === 1 && /^refund/.test(builds[0][1]) && builds[0][2] === HTLC_NEW, JSON.stringify(E.calls));
+    ok('in that order: review, then the build, then the broadcast', E.calls.map(c => c[0]).join(',') === 'build,broadcast');
+  }
+  // #109 review 2: the review is bound to the signer it shows
+  {
+    const B_TRON = 'TQmTTRt3yszMzTUW1D9WTPEbHT8oTJeK6S';
+    let cur = { kind: 'tronlink', name: 'TronLink', address: BUYER_TRON };
+    const E = load({ buys: expired(), api: quoteApi, tw: () => cur });
+    await click(E, '.tr-refund-buy'); await flush();
+    ok('the review names A as the signer', /Signed by<\/span><b>[^<]*/.test(E.html()) && E.html().includes(BUYER_TRON.slice(0, 4)));
+    // A disconnects, B connects through the wallet change listener, before any refresh
+    cur = null; E.M.showWallet(null);                       // what TW.onChange calls
+    cur = { kind: 'tronlink', name: 'TronLink', address: B_TRON };
+    ok('A disconnecting closes the review', !/tr-review/.test(E.html()));
+    E.M.showWallet(cur);
+    await click(E, '.tr-refund-go'); await flush();
+    ok('Send right after the switch: B gets no signing request', !E.calls.some(c => c[0] === 'build' || c[0] === 'broadcast'), JSON.stringify(E.calls));
+    ok('and the review is gone, to be opened again', !/tr-review/.test(E.html()));
+    await click(E, '.tr-refund-buy'); await flush();
+    ok('a fresh review names B', E.html().includes(B_TRON.slice(0, 4)));
+    await click(E, '.tr-refund-go'); await flush();
+    ok('accepted: now B is asked to sign', E.calls.some(c => c[0] === 'build'), JSON.stringify(E.calls));
+  }
+  // #109 review: the amount is the lock's, not the service row's
+  {
+    const E = load({ buys: expired({ usdt: '999999999', fee: '5', stage: 'unanswered' }), api: quoteApi });
+    await click(E, '.tr-refund-buy'); await flush();
+    const h = (E.html().match(/<div class="tr-review[\s\S]*$/) || [''])[0];
+    ok('a row saying another amount: the review shows what the lock returns (terms.amount + terms.fee)', /USDT back to<\/span><b>[^<]*: 1000381 USDT/.test(h) && !/1000000004|999999999/.test(h), h);
+  }
+  // 2. F10-36: an older buy, locked on the contract before the redeploy
+  {
+    const E = load({ buys: expired({ htlc: HTLC }), api: quoteApi });
+    await click(E, '.tr-refund-buy'); await flush();
+    ok('the review shows the contract it was locked on', /the one this buy was locked on/.test(E.html()));
+    await click(E, '.tr-refund-go'); await flush();
+    const b = E.calls.filter(c => c[0] === 'build');
+    ok('the request goes to the recorded contract', b.length === 1 && b[0][2] === HTLC, JSON.stringify(b));
+  }
+  // 3. F10-38: no wallet connected, or the review cancelled
+  {
+    const E = load({ buys: expired(), api: quoteApi, noWallet: true });
+    await click(E, '.tr-refund-buy'); await flush();
+    const h = E.html();
+    ok('no wallet: the review says so, Send is off', /no Tron wallet connected/.test(h) && /tr-refund-go[^>]*disabled/.test(h), h);
+    await E.M.refund(A, ID, { disabled: false }); await flush();
+    ok('and no prompt is issued', !E.calls.some(c => c[0] === 'build'));
+  }
+  {
+    const E = load({ buys: expired(), api: quoteApi });
+    const before = E.html();
+    await click(E, '.tr-refund-buy'); await flush();
+    await click(E, '.tr-refund-cancel'); await flush();
+    ok('cancelled: no prompt, the card as it was, the refund still offered', !E.calls.length && E.html() === before && /Get my USDT back/.test(before));
+    ok('and the buy unchanged', E.buy().stage === 'unanswered' && E.buy().refundable === true);
+  }
+  {
+    // the quote not readable: only the cap is shown, never a made-up cost
+    const E = load({ buys: expired(), api: async () => { throw new Error('down'); } });
+    await click(E, '.tr-refund-buy'); await flush();
+    ok('no energy price: no estimate given, the cap still shown apart', /some TRX of energy and bandwidth/.test(E.html()) && /a cap the refund cannot pass/.test(E.html()));
+  }
+}
 
 group('#86 item 4: no Tron payment without a registered buy, and the pause read first');
 {
@@ -906,13 +1054,14 @@ group('audit C022: the relayer’s answer is read, a hold is shown as a hold');
   const TRON = { chain: 'tron', terraLockId: 7, lock: ID, terra: {}, tron: {}, done: false, stuck: false, log: [] };
   // 1. HTTP 200 with the secret held back
   {
-    const E = load({ buys: claiming(), fetch: relayer(200, Object.assign({}, TRON, { withheld: true })), api: async () => ({}) });
+    const held = claiming();   // one t0(): the deadline compared below is this one (Pablo, #109)
+    const E = load({ buys: held, fetch: relayer(200, Object.assign({}, TRON, { withheld: true })), api: async () => ({}) });
     await E.M.handToRelayer(A, ID, E.buy());
     const h = E.html();
     ok('a 200 hold is recorded as held', E.buy().relay === 'held', E.buy().relay);
     ok('the buyer reads that the relayer will not claim, with the lock’s end', /holds back and will not claim it/.test(h) && /The seller’s lock ends at/.test(h) && !/accepted the claim|is sending it|is claiming/.test(h), h);
     ok('their own claim is offered at once, not after 180 s', /tr-selfclaim/.test(h));
-    ok('reopened: still held, the same deadline', /holds back/.test(E.html()) && E.buy().terraTimeout === claiming()[ID].terraTimeout);
+    ok('reopened: still held, the same deadline', /holds back/.test(E.html()) && E.buy().terraTimeout === held[ID].terraTimeout);
   }
   // 2. accepted, no hold: accepted first, paid only once Terra says claimed
   {
