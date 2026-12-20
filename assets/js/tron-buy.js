@@ -615,7 +615,8 @@ async function recoverBuys(me){
     try { ok = (await tronLockIdOf(t.terms)) === id && (await tronTakeRefOf(me, t.offer_id, t.lunc)) === String(t.terms.taker_ref).toLowerCase(); } catch (e) {}
     if (!ok) continue;
     saveBuyOf(me, id, { created: Number(t.created) || now(), stage: 'recovered', recovered: true, terms: t.terms,
-      usdt: String(t.usdt || t.terms.amount), fee: String(t.fee || t.terms.fee), lunc: String(t.lunc || '0'), hash: String(t.terms.hash),
+      // the amounts from the verified terms (the lock id is built from them), not the service's row (Pablo, #109)
+      usdt: String(t.terms.amount), fee: String(t.terms.fee), lunc: String(t.lunc || '0'), hash: String(t.terms.hash),
       htlc: TRON.htlc, lookedAt: 0, offerId: String(t.offer_id) });
     found++;
   }
