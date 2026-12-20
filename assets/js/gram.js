@@ -1769,6 +1769,14 @@ setTimeout(watchTakes, 3000);
 let BOOK = [];
 let TC = null, TC_LOADING = null;
 const CLAIM_MARGIN = NET.name === 'testnet' ? 300 : 3600;     // what the relayer needs left on the Terra lock
+// Audit C011: the relayer refuses a first claim when the Terra lock has the
+// margin or less left (core.mjs: timeout <= now + margin), so the secret is
+// handed over only with more than the margin plus what the request needs to
+// reach it and be checked: equality is refused here too, and no handoff is
+// made that the relayer would refuse for time. Below it the buyer claims the
+// LUNC themselves; a pair the relayer already holds is re-sent as before.
+const HANDOFF_ALLOWANCE = 60;
+function handoffLeft(timeout, allowance = HANDOFF_ALLOWANCE){ return Number(timeout) - now() > CLAIM_MARGIN + allowance; }
 // A wallet's buys, by its address (audit C8): an answer that comes after the
 // wallet was switched is written to the buys of the wallet that made the buy,
 // and a record that would hold only a stage is never created.
@@ -2263,7 +2271,7 @@ async function sellerLockOk(b, take){
   if (l.recipient !== addrOf()) problems.push('it does not pay you');
   if (JSON.stringify(l.asset) !== JSON.stringify({ native: { denom: 'uluna' } })) problems.push('it is not LUNC');
   if (BigInt(l.amount || 0) * keep / 10000n < BigInt(b.lunc)) problems.push('too little LUNC after the burn tax');
-  if (Number(l.timeout) - now() < CLAIM_MARGIN) problems.push('it ends too soon to claim safely');
+  if (!handoffLeft(l.timeout)) problems.push('it ends too soon to claim safely');
   if (Number(l.timeout) + p.terra_gap_sec > b.timeout) problems.push('it ends too late');
   return problems;
 }
@@ -2413,6 +2421,10 @@ async function watchBuys(){
             // Activity and the balances read again now, not at the next refresh
             document.dispatchEvent(new CustomEvent('frontier:tx', { detail: {} }));
             load();
+          } else if (l.status === 'open' && !b.handed && !handoffLeft(l.timeout)) {
+            // not handed over yet and too close to the end for the relayer (audit C011): no first handoff
+            const late = 'The seller\u2019s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
+            if (b.problem !== late || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: late, terraTimeout: b.terraTimeout });
           } else if (l.status === 'open') {
             // the relayer finishes it; a repeated /claim with the same pair is answered, not doubled
             let problem = null;
@@ -2426,6 +2438,8 @@ async function watchBuys(){
                 // the relayer kept the secret back: say so (audit B10)
                 let j = null; try { j = await r.json(); } catch (e) {}
                 if (j && j.withheld) problem = 'The relayer kept the secret back: a lock is too close to its end to claim safely. If time is left, claim the LUNC yourself; otherwise both sides go back at their timeouts.';
+                // the relayer holds the pair from here: repeats are answered from its store
+                if (!b.handed) { saveBuyOf(me, id, { handed: true }); b.handed = true; }
               }
             } catch (e) { problem = 'The relayer is not reachable at ' + relayerUrl() + (NET.name === 'testnet' ? '. Check its address (change relayer).' : '. Frontier keeps trying; if it stays down, claim the LUNC yourself when the button appears.'); }
             if (problem !== (b.problem || null) || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: problem, terraTimeout: b.terraTimeout });

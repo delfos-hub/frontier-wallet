@@ -91,6 +91,23 @@ ok('too little after the burn tax: refused', chk({ ...lock, amount: '500000000' 
 ok('ending too soon to claim: refused', chk({ ...lock, timeout: NOW + 200 }).some(x => /too soon/.test(x)));
 ok('ending too late for the seller to be paid: refused', chk({ ...lock, timeout: NOW + 4200 - 600 }).some(x => /too late/.test(x)));
 ok('already claimed: refused', chk({ ...lock, status: 'claimed' }).some(x => /claimed/.test(x)));
+// audit C011/C027: the relayer refuses a first claim at timeout <= now + margin
+// (relayer/src/core.mjs). With no transport allowance the wallet decides the
+// same at both boundaries; with it, nothing offered is refused for time.
+{
+  const relayerTakes = (left, margin) => !(NOW + left <= NOW + margin);
+  const rows = [];
+  for (const margin of [300, 3600]) for (const left of [margin - 1, margin, margin + 1]) {
+    const wallet = chk({ ...lock, timeout: NOW + left }, { claimMargin: margin, allowance: 0, b: { ...b, terms: { timeout: NOW + left + 4000 } } }).length === 0;
+    rows.push([margin, left, wallet, relayerTakes(left, margin)]);
+  }
+  ok('the six boundary points: the wallet and the relayer agree, equality refused on both sides', rows.every(r => r[2] === r[3]) && rows.map(r => r[2]).join() === 'false,false,true,false,false,true', JSON.stringify(rows));
+  for (const margin of [300, 3600]) {
+    const at = left => chk({ ...lock, timeout: NOW + left }, { claimMargin: margin, b: { ...b, terms: { timeout: NOW + left + 4000 } } }).length === 0;
+    ok(`margin ${margin}: with the ${T.HANDOFF_ALLOWANCE} s allowance the last handoff is at ${margin + T.HANDOFF_ALLOWANCE + 1} s left, and the relayer takes it after the allowance`,
+      !at(margin + T.HANDOFF_ALLOWANCE) && at(margin + T.HANDOFF_ALLOWANCE + 1) && relayerTakes(margin + 1, margin));
+  }
+}
 ok('a node that does not answer: not handed over', chk(null, { reads: [lock, null] }).some(x => /could not be read/.test(x)));
 ok('two nodes that disagree: not handed over', chk(null, { reads: [lock, { ...lock, recipient: 'terra1other' }] }).some(x => /disagree/.test(x)));
 

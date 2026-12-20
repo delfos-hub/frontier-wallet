@@ -98,7 +98,15 @@ export async function buyerTerms({ policy, offer, me, lunc, refundTo, networkFee
    paying me, LUNC, enough after the burn tax, time left to claim, and ending
    early enough that the seller can still claim the USDT once my claim makes
    the secret public. reads: the lock as each node returned it. */
-export function sellerLockProblems({ reads, b, me, taxBps, terraGap, claimMargin, now }){
+// Audit C011/C027: the relayer takes a first claim only while the Terra lock
+// has more than its margin left (core.mjs: timeout <= now + margin refused),
+// so the wallet hands the secret over only with more than the margin plus
+// what the request needs to get there and be checked (HANDOFF_ALLOWANCE): an
+// offered handoff is never refused for time, and equality is refused on both
+// sides. Below it the buyer claims the LUNC themselves (selfClaimProblems).
+export const HANDOFF_ALLOWANCE = 60;
+export const handoffLeft = (timeout, now, claimMargin, allowance = HANDOFF_ALLOWANCE) => Number(timeout) - now > claimMargin + allowance;
+export function sellerLockProblems({ reads, b, me, taxBps, terraGap, claimMargin, now, allowance = HANDOFF_ALLOWANCE }){
   if (!reads.length || reads.some(r => !r)) return ['the seller’s lock could not be read' + (reads.length > 1 ? ' from both nodes' : '') + ' right now'];
   if (reads.length > 1 && JSON.stringify(reads[0]) !== JSON.stringify(reads[1])) return ['two nodes disagree about the seller’s lock'];
   const l = reads[0], p = [];
@@ -108,7 +116,7 @@ export function sellerLockProblems({ reads, b, me, taxBps, terraGap, claimMargin
   if (l.recipient !== me) p.push('it does not pay you');
   if (JSON.stringify(l.asset) !== JSON.stringify({ native: { denom: 'uluna' } })) p.push('it is not LUNC');
   if (BigInt(l.amount || 0) * keep / 10000n < BigInt(b.lunc)) p.push('too little LUNC after the burn tax');
-  if (Number(l.timeout) - now < claimMargin) p.push('it ends too soon to claim safely');
+  if (!handoffLeft(l.timeout, now, claimMargin, allowance)) p.push('it ends too soon to claim safely');
   if (Number(l.timeout) + terraGap > Number(b.terms.timeout)) p.push('it ends too late for the seller to be paid');
   return p;
 }
@@ -140,7 +148,14 @@ export function selfClaimProblems({ l, b, me, now, claimMargin, canSign }){
   if (l.status !== 'open') p.push('the seller’s lock is ' + (l.status || 'not open'));
   if (String(l.hash || '').toLowerCase() !== String(b.hash || '').toLowerCase()) p.push('the lock has another hash');
   if (l.recipient !== me) p.push('the lock does not pay this account');
-  if (b.relay !== 'held' && !(now - (b.since || now) > SELF_CLAIM_AFTER)) p.push('the relayer is still claiming');
+  // 'late': the wallet did not hand the secret over, too close to the end (C027).
+  // With the margin or less left the buyer may claim at once too (C027-02):
+  // after the last handoff the relayer takes (margin + allowance + 1 s left),
+  // the direct claim stays usable from the margin down to half of it, at least
+  // 150 s on testnet and 30 min on mainnet, whatever happened to the relayer.
+  // A claim by both is harmless: the lock pays once.
+  const waiting = !(now - (b.since || now) > SELF_CLAIM_AFTER) && Number(l.timeout) - now > claimMargin;
+  if (b.relay !== 'held' && b.relay !== 'late' && waiting) p.push('the relayer is still claiming');
   if (!(Number(l.timeout) - now > claimMargin / 2)) p.push('too close to the end of the seller’s lock to claim safely');
   return p;
 }

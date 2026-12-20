@@ -40,11 +40,11 @@ async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, r
     notify: n => notes.push(n), drawBuys: () => {}, sellerLockOk: async () => [], chime: () => {}, buzz: () => {}, load: () => {},
     // the claim's transaction (audit C015): given by the case, else not found
     getJSON: async u => (/\/cosmos\/tx\/v1beta1\/txs\?/.test(u) ? (receipt instanceof Error ? (() => { throw receipt; })() : { tx_responses: receipt ? [receipt] : [] }) : lcd ? { data: lcd } : {}),
-    relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600, RECEIPT_EVERY: 300, RECEIPT_TRIES: 24, encodeURIComponent,
+    relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600, HANDOFF_ALLOWANCE: 60, RECEIPT_EVERY: 300, RECEIPT_TRIES: 24, encodeURIComponent,
     NET: { tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, fetch: relay || (async () => ({ ok: true }))
   };
   const names = Object.keys(env);
-  const helpers = ['function receiptOf(t){', 'async function claimReceipt(b){', 'function receiptFields(rc, me){', 'function needsReceipt(b){', 'async function readReceipt(me, id, b){'].map(h => lift(src, h)).join('\n');
+  const helpers = ['function handoffLeft(', 'function receiptOf(t){', 'async function claimReceipt(b){', 'function receiptFields(rc, me){', 'function needsReceipt(b){', 'async function readReceipt(me, id, b){'].map(h => lift(src, h)).join('\n');
   const f = new Function(...names, helpers + '\n' + lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
   await f();
   return { b: store[ID], notes, savedBy };
@@ -175,6 +175,25 @@ ok('an unfunded answer is shown, not taken as a finished purchase', r.b.stage ==
 r = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab' }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + 3600 },
   relay: async () => ({ ok: true, json: async () => ({ withheld: true }) }) });
 ok('a pair the relayer kept back is said on the buy', /kept the secret back/.test(r.b.problem || ''), r.b.problem);
+ok('the relayer answered: the pair is marked handed', r.b.handed === true);
+// audit C011: no first handoff the relayer would refuse for time (the harness margin is 600, the allowance 60)
+{
+  let posts = 0;
+  const count = async () => { posts++; return { ok: true, json: async () => ({}) }; };
+  r = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab' }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + 660 }, relay: count });
+  ok('660 s left (margin + allowance): the secret is not sent, the buyer is told to claim', posts === 0 && /claim the LUNC yourself now/.test(r.b.problem || '') && !r.b.handed, r.b.problem);
+  r = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab' }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + 661 }, relay: count });
+  ok('661 s left: handed over', posts === 1 && r.b.handed === true);
+  // C011-03: published before, the wallet restarts at the threshold: re-sent, the relayer answers from its store
+  r = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab', handed: true }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + 300 }, relay: count });
+  ok('a pair already handed over: re-sent near the end, same lock, no new problem', posts === 2 && r.b.terraLockId === 7 && !/claim the LUNC yourself now/.test(r.b.problem || ''));
+}
+{
+  const g = (margin, allowance) => new Function('now', 'CLAIM_MARGIN', 'HANDOFF_ALLOWANCE', lift(src, 'function handoffLeft(') + '\nreturn handoffLeft;')(() => NOW, margin, allowance);
+  const rows = [];
+  for (const margin of [300, 3600]) for (const left of [margin - 1, margin, margin + 1]) rows.push([margin, left, g(margin, 0)(NOW + left), !(NOW + left <= NOW + margin)]);
+  ok('the six boundary points (no allowance): the wallet decides as the relayer (core.mjs: timeout <= now + margin refused)', rows.every(x => x[2] === x[3]) && rows.map(x => x[2]).join() === 'false,false,true,false,false,true', JSON.stringify(rows));
+}
 p = await pay(true, NOW - 3600);
 ok('a device clock an hour off stops the buy before paying', p.sent.length === 0 && p.msgs.some(m => /clock is 60 min off/.test(m)), p.msgs.join(' | '));
 p = await pay(true, NOW - 30);
