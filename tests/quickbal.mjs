@@ -33,7 +33,7 @@ const N = () => globalThis.__N;
 export const CW20 = [], KNOWN_CW20 = {}, KNOWN_IBC = {}, LCD = 'L', THIN_LUNC = 0;
 export const NATIVE = { uluna: { sym: 'LUNC', dec: 6 }, uusd: { sym: 'USTC', dec: 6 } };
 export const amt = (raw, dec) => Number(raw || 0) / Math.pow(10, dec);
-export const chainLogo = async () => null;
+export const chainLogo = async (c, mkt) => (globalThis.__LOGO ? globalThis.__LOGO(c, mkt) : null);
 export const clean = (s, n) => s == null ? s : String(s).slice(0, n || 99);
 export const esc = s => String(s);
 export const fmt = n => String(n);
@@ -61,7 +61,7 @@ export async function mapLimit(xs, n, f){
 }
 export const mapPrice = async () => null;
 export const marketComplete = () => true;
-export const owLogo = () => null;
+export const owLogo = c => (globalThis.__OWLOGO || {})[c] || null;
 export const owMarket = () => globalThis.__OW || Promise.resolve(null);
 export const poolPrice = async () => null;
 export const txCandidates = async () => globalThis.__TXC || [];
@@ -606,6 +606,56 @@ group('what is not known is not changed');
   T.N.fail('bank', undefined, 0); await settle();
   T.N.cw(LTK, '2000000', 0); T.N.fail('balance', JUR, 0); await settle();
   ok('a failed bank read keeps LUNC, a failed token read keeps its number', T.has(/LUNC=100\b/) && T.has(/JUR=5\b/) && T.has(/LTK=2\b/) && T.luncRaw() === 100000000, T.screen());
+}
+
+
+group('a token whose logo could not be read keeps the one it had');
+{
+  const PIC = 'https://logos.test/ltk.png';
+  const T = await wallet();
+  __CACHE.set('ti:' + LTK, { v: { sym: 'LTK', dec: 6, note: LTK, logo: PIC }, expired: true });   // older than 6 h
+  globalThis.__LOGO = null;
+  T.openWallet(A); await settle();
+  T.N.bank({ uluna: '100000000' }); await settle();
+  T.N.info(LTK); T.N.fail('marketing_info', LTK); await settle();
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  let rec = __CACHE.get('ti:' + LTK).v;
+  ok('marketing_info did not answer: the record keeps the logo it had', rec.logo === PIC && rec.logoUnread > 0, JSON.stringify(rec));
+  ok('and the row shows it', (T.heldTokens().find(r => r.contract === LTK) || {}).logo === PIC, JSON.stringify(T.heldTokens()));
+  // within 15 minutes the record is used as it is
+  T.refreshBalances(true, []); await settle();
+  while (T.N.pend('bank').length) { T.N.bank({ uluna: '100000000' }); await settle(); }
+  ok('a read within 15 minutes does not ask again', T.N.pend('marketing_info', LTK).length === 0);
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  // after 15 minutes it asks again, and an answer replaces the mark
+  __CACHE.get('ti:' + LTK).v.logoUnread = Date.now() - 16 * 60 * 1000;
+  globalThis.__LOGO = async () => PIC;
+  T.refreshBalances(true, []); await settle();
+  while (T.N.pend('bank').length) { T.N.bank({ uluna: '100000000' }); await settle(); }
+  ok('after 15 minutes the next read asks marketing_info again', T.N.pend('marketing_info', LTK).length === 1);
+  T.N.info(LTK); T.N.pend('marketing_info', LTK)[0].res({ data: { logo: { url: PIC } } }); T.N.pend('marketing_info', LTK)[0].done = true; await settle();
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  rec = __CACHE.get('ti:' + LTK).v;
+  ok('answered: the logo is kept and the mark is gone', rec.logo === PIC && !rec.logoUnread, JSON.stringify(rec));
+  // a token that really has no logo is not asked again and again
+  T.refreshBalances(true, []); await settle();
+  while (T.N.pend('bank').length) { T.N.bank({ uluna: '100000000' }); await settle(); }
+  ok('a read record is not asked again within its 6 hours', T.N.pend('marketing_info', LTK).length === 0);
+  globalThis.__LOGO = null;
+}
+
+group('a logo from the market map: no mark, no re-read');
+{
+  const T = await wallet();
+  __CACHE.delete('ti:' + LTK);
+  globalThis.__LOGO = null; globalThis.__OWLOGO = { [LTK]: 'https://map.test/ltk.png' };
+  T.openWallet(A); await settle();
+  T.N.bank({ uluna: '100000000' }); await settle();
+  T.N.info(LTK); T.N.fail('marketing_info', LTK); await settle();
+  for (const c of [LTK, JUR]) while (T.N.pend('balance', c).length) { T.N.cw(c, '1000000'); await settle(); }
+  const rec = __CACHE.get('ti:' + LTK).v;
+  ok('marketing_info failed but the map has a logo: used, not marked', rec.logo === 'https://map.test/ltk.png' && !rec.logoUnread, JSON.stringify(rec));
+  globalThis.__OWLOGO = null;
 }
 
 group('where it is used');
