@@ -378,7 +378,10 @@ function finish(result){
   $('#p2p-pin').value = '';
   dots('p2p-pinrow', 0);
   sheet(false);
-  if (result.txHash) reply({ type: 'execute-result', id: id, txHash: result.txHash });
+  // the statuses of widgets EMBEDDING.md (audit C008): rejected only when
+  // nothing was signed; failed or uncertain with the hash once something was
+  if (result.done) reply({ type: 'execute-result', id: id, txHash: result.txHash });
+  else if (result.txHash) reply({ type: 'error', id: id, message: String(result.error || 'outcome unknown'), status: result.failed ? 'failed' : 'uncertain', txHash: result.txHash });
   else refuse(id, result.error || 'rejected', result.rejected ? 'rejected' : undefined);
 }
 
@@ -402,7 +405,12 @@ async function ask(id, build, expected){
 
   let plan;
   try { plan = await build(); }
-  catch (e) { finish({ error: e && e.message || e, rejected: true }); return; }   // refused before the sheet: nothing signed
+  catch (e) {
+    // refused before the sheet: nothing signed. A late answer for a request
+    // already declined (or timed out) closes nothing else (audit C008)
+    if (PENDING && PENDING.id === id) finish({ error: e && e.message || e, rejected: true });
+    return;
+  }
   if (!PENDING || PENDING.id !== id) return;
   PENDING.steps = plan.steps;
   paintLines(plan.lines);
@@ -461,6 +469,7 @@ async function onPin(){
   $('#p2p-left').textContent = '';
   $('#p2p-pinbox').hidden = true;
   say('Signing and sending');
+  let signed = '';
   try {
     // recorded before signing: a cancel that confirms late must not read as sold
     // (if it fails, the order is still listed and nothing is announced)
@@ -471,17 +480,27 @@ async function onPin(){
         localStorage.setItem(k, JSON.stringify(had.concat(ids).slice(-300)));
       }
     } catch (e) {}
-    const res = await sendSwap(addrOf(), PENDING.steps, mnemonic, undefined, '', PENDING.fee);
+    // the hash is known once signed (audit C008): from then on the widget is
+    // told the outcome with it, never a refusal that would invite a repeat
+    const res = await sendSwap(addrOf(), PENDING.steps, mnemonic, undefined, '', PENDING.fee, h => { signed = h; });
     mnemonic = null;
+    signed = res.hash || signed;
+    reply({ type: 'submitted', id: PENDING.id, txHash: signed });
     say('Waiting for a block');
-    const done = await res.wait();
-    if (!done) { finish({ error: 'sent but not confirmed yet, check Activity: ' + res.hash }); return; }
+    let done;
+    try { done = await res.wait(); }
+    catch (e) {
+      if (/^failed on chain/.test(String(e && e.message || e))) { finish({ error: e.message, txHash: signed, failed: true }); return; }
+      throw e;
+    }
+    if (!done) { finish({ error: 'sent but not confirmed yet, check Activity: ' + signed, txHash: signed }); return; }
     buzz('success');
-    finish({ txHash: res.hash });
+    finish({ done: true, txHash: signed });
   } catch (e) {
     mnemonic = null;
     report('p2p', e);
-    finish({ error: e && e.message || e });
+    // signed: it may have reached a node, so its hash goes back as uncertain
+    finish(signed ? { error: e && e.message || e, txHash: signed } : { error: e && e.message || e, rejected: true });
   }
 }
 

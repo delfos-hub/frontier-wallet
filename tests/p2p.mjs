@@ -59,7 +59,9 @@ const el=sel=>({addEventListener(t,f){(globalThis.__on||(globalThis.__on={}))[se
 export const $=sel=>ELS[sel]||(ELS[sel]=el(sel)); export const buzz=()=>{}; export const go=()=>{}; export const libs=async()=>{}; export const report=()=>{};`,
   'state.js': `export const S={ADDR:'${ME}',MNEMONIC:'x',SAVED:{addr:'${ME}',blob:{}}};`,
   'storage.js': `export const decryptSeed=async()=>'x';`,
-  'tx.js': `export const dryRunSwap=async()=>({gasFee:1}); export const sendSwap=async(a)=>{(globalThis.__sent||(globalThis.__sent=[])).push(a);return {hash:'AB'.repeat(32),wait:async()=>true};};`,
+  // __txMode: 'lost' (signed, then the broadcast answer is lost), 'pending'
+  // (not in a block in time), 'failed' (in a block with a code), else confirmed
+  'tx.js': `export const dryRunSwap=async()=>({gasFee:1}); export const sendSwap=async(a,st,mn,net,memo,fee,onSigned)=>{(globalThis.__sent||(globalThis.__sent=[])).push(a);const m=globalThis.__txMode;if(onSigned)await onSigned('AB'.repeat(32));if(m==='lost')throw new Error('socket hang up');return {hash:'AB'.repeat(32),wait:async()=>{if(m==='failed')throw new Error('failed on chain (code 5): out of funds');return m==='pending'?null:true;}};};`,
 };
 for (const [f, src] of Object.entries(stubs)) fs.writeFileSync(path.join(dir, f), src);
 
@@ -271,8 +273,54 @@ console.log('\nnetwork and account (widgets EMBEDDING.md)');
     $('#p2p-pin').value = '12345678';
     await globalThis.__on['#p2p-pin:input']();
     await tick();
-    const done = FRAMEWIN.posted.find(p => p.msg.id === 'e5');
-    if (!done || done.msg.type !== 'execute-result' || globalThis.__sent.length !== 1) throw new Error(JSON.stringify(FRAMEWIN.posted));
+    const got = FRAMEWIN.posted.filter(p => p.msg.id === 'e5').map(p => p.msg.type + ':' + p.msg.txHash);
+    if (got.join() !== ['submitted:' + 'AB'.repeat(32), 'execute-result:' + 'AB'.repeat(32)].join() || globalThis.__sent.length !== 1) throw new Error(JSON.stringify(FRAMEWIN.posted));
+  });
+  // audit C008: after a signature the widget is told the outcome with the
+  // hash, never a refusal that would invite it to send again
+  for (const [mode, status] of [['pending', 'uncertain'], ['failed', 'failed'], ['lost', 'uncertain']]) {
+    await expect(`audit C008: signed, then ${mode}: status ${status} with the hash, one send`, async () => {
+      globalThis.__sent = []; globalThis.__txMode = mode;
+      const id = 'c8-' + mode;
+      try {
+        send(Object.assign({ type: 'execute', id, chainId: 'columbus-5', expectedAddress: ME }, cancel9));
+        await tick();
+        const { $ } = await import(pathToFileURL(path.join(dir, 'shell.js')).href);
+        $('#p2p-pin').value = '12345678';
+        await globalThis.__on['#p2p-pin:input']();
+        await tick();
+      } finally { globalThis.__txMode = undefined; }
+      const mine = FRAMEWIN.posted.filter(p => p.msg.id === id).map(p => p.msg);
+      const last = mine[mine.length - 1];
+      if (!last || last.type !== 'error' || last.status !== status || last.txHash !== 'AB'.repeat(32) || globalThis.__sent.length !== 1) throw new Error(JSON.stringify(mine));
+      if (mine.filter(x => x.type === 'error').length !== 1) throw new Error('one outcome only: ' + JSON.stringify(mine));
+    });
+  }
+  await expect('audit C008: declined while the order is read, the late read closes nothing, and the next request goes on', async () => {
+    let release; const hold = new Promise(r => { release = r; });
+    const prev = globalThis.__smart;
+    let first = true;          // only the first request's order read is held, then fails
+    globalThis.__smart = async (addr, msg) => {
+      if (msg.order && first) { first = false; await hold; throw new Error('order read failed'); }
+      return prev(addr, msg);
+    };
+    try {
+      send(Object.assign({ type: 'execute', id: 'c8-a', chainId: 'columbus-5', expectedAddress: ME }, cancel9));
+      await tick();
+      await globalThis.__on['#p2p-reject:click']();
+      const a = FRAMEWIN.posted.filter(p => p.msg.id === 'c8-a').map(p => p.msg);
+      if (a.length !== 1 || a[0].status !== 'rejected' || a[0].type !== 'error') throw new Error(JSON.stringify(a));
+      // a second request opens while the first one's read is still out
+      send(Object.assign({ type: 'execute', id: 'c8-b', chainId: 'columbus-5', expectedAddress: ME }, cancel9));
+      await tick();
+      release(); await tick();
+      const after = FRAMEWIN.posted.map(p => p.msg);
+      if (after.some(x => x.id === 'c8-a')) throw new Error('the declined request answered twice: ' + JSON.stringify(after));
+      if (after.some(x => x.id === 'c8-b')) throw new Error('the next request was closed by the late read: ' + JSON.stringify(after));
+      await globalThis.__on['#p2p-reject:click']();         // clean up: c8-b declined, once
+      const b = FRAMEWIN.posted.filter(p => p.msg.id === 'c8-b').map(p => p.msg);
+      if (b.length !== 1 || b[0].status !== 'rejected') throw new Error(JSON.stringify(b));
+    } finally { globalThis.__smart = prev; }
   });
   await expect('the wallet changed while the sheet was open: refused at the PIN, nothing signed', async () => {
     globalThis.__sent = [];
