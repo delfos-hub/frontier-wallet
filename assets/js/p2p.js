@@ -23,6 +23,14 @@
      out  { channel, type:'execute-result', id, txHash } | { ..., type:'error', id, message }
      in   { channel, type:'execute-batch', id, msgs:[{ contract, msg, funds }, ...] }
      out  same replies as execute; all messages in one transaction (widgets#7)
+
+   Newer widgets (EMBEDDING.md, frontierBridge.ts) add chainId to every
+   request and expectedAddress to execute and execute-batch: the network the
+   widget was built for and the account it showed. When given, both must be
+   this wallet's, or the request is refused before anything is shown, and the
+   account is checked again just before signing. The address reply carries
+   chainId, and these refusals carry status:'rejected' (nothing was sent).
+   Older widgets send neither field and are served as before.
 */
 import { KNOWN_IBC, amt, fmt, smart } from './chain.js';
 import { PIN_LEN, digitsOnly, dots, focusPin } from './onboarding.js';
@@ -48,6 +56,9 @@ const WIDGET_ORIGIN = 'https://p2p.delfos-hub.net';
 const P2P_CONTRACT = 'terra1k65g4hy99sy6h7f2khrt5rz97ydlemtn4459gj9qhrt79tp83hcsdsq5uj';
 
 const CHANNEL = 'delfos-p2p-wallet';
+
+// The only network this wallet signs on (tx.js signs columbus-5).
+const CHAIN_ID = 'columbus-5';
 
 // The widget gives up on an execute after 120 s. Approval has to fit inside
 // that together with the broadcast and the wait for a block, or a trade the
@@ -89,7 +100,19 @@ function reply(msg){
   if (!FRAME || !FRAME.contentWindow) return;
   FRAME.contentWindow.postMessage(Object.assign({ channel: CHANNEL }, msg), WIDGET_ORIGIN);
 }
-const refuse = (id, message) => reply({ type: 'error', id: id, message: String(message) });
+const refuse = (id, message, status) => reply(Object.assign({ type: 'error', id: id, message: String(message) }, status ? { status: status } : {}));
+
+// A request made for another network or another account than this wallet's
+// (the widget was built for a test network, or still shows an address from
+// before the wallet changed). Fields an older widget does not send are not
+// checked. Returns the refusal, or null.
+function contextRefusal(d, address){
+  if (d.chainId !== undefined && d.chainId !== CHAIN_ID)
+    return 'wrong network: this wallet signs on ' + CHAIN_ID + ', the widget asked for ' + String(d.chainId).slice(0, 40);
+  if (d.type !== 'get-address' && d.expectedAddress !== undefined && (typeof d.expectedAddress !== 'string' || d.expectedAddress !== address))
+    return 'wrong account: the widget expects ' + short(String(d.expectedAddress).slice(0, 70)) + ', this wallet is ' + short(address || 'locked');
+  return null;
+}
 
 /* ---------------- reading the chain ----------------
    Token names and the whitelist come from the chain, not from the widget. */
@@ -345,7 +368,7 @@ function say(text, bad){
 }
 
 // a lock while a request waits for its PIN refuses it and closes the sheet
-if (typeof document !== 'undefined') document.addEventListener('frontier:locked', function () { if (PENDING && !PENDING.busy) finish({ error: 'wallet is locked' }); });
+if (typeof document !== 'undefined') document.addEventListener('frontier:locked', function () { if (PENDING && !PENDING.busy) finish({ error: 'wallet is locked', rejected: true }); });
 
 function finish(result){
   if (!PENDING) return;
@@ -356,18 +379,18 @@ function finish(result){
   dots('p2p-pinrow', 0);
   sheet(false);
   if (result.txHash) reply({ type: 'execute-result', id: id, txHash: result.txHash });
-  else refuse(id, result.error || 'rejected');
+  else refuse(id, result.error || 'rejected', result.rejected ? 'rejected' : undefined);
 }
 
 function tick(){
   if (!PENDING || PENDING.busy) return;
   const left = Math.ceil((PENDING.deadline - Date.now()) / 1000);
-  if (left <= 0) { finish({ error: 'not approved in time' }); return; }
+  if (left <= 0) { finish({ error: 'not approved in time', rejected: true }); return; }
   $('#p2p-left').textContent = 'expires in ' + left + ' s';
 }
 
-async function ask(id, build){
-  PENDING = { id: id, steps: null, deadline: Date.now() + APPROVE_MS, timer: null, tries: 0, busy: false };
+async function ask(id, build, expected){
+  PENDING = { id: id, expected: expected, steps: null, deadline: Date.now() + APPROVE_MS, timer: null, tries: 0, busy: false };
   PENDING.timer = setInterval(tick, 1000);
   $('#p2p-lines').innerHTML = '<div class="empty"><span class="spin"></span>Reading the order</div>';
   $('#p2p-fee').textContent = '';
@@ -379,7 +402,7 @@ async function ask(id, build){
 
   let plan;
   try { plan = await build(); }
-  catch (e) { finish({ error: e && e.message || e }); return; }
+  catch (e) { finish({ error: e && e.message || e, rejected: true }); return; }   // refused before the sheet: nothing signed
   if (!PENDING || PENDING.id !== id) return;
   PENDING.steps = plan.steps;
   paintLines(plan.lines);
@@ -421,8 +444,15 @@ async function onPin(){
     buzz('error');
     dots('p2p-pinrow', PIN_LEN, true);
     setTimeout(() => { $('#p2p-pin').value = ''; dots('p2p-pinrow', 0); }, 550);
-    if (PENDING.tries >= MAX_PIN_TRIES) { finish({ error: 'wrong PIN too many times' }); return; }
+    if (PENDING.tries >= MAX_PIN_TRIES) { finish({ error: 'wrong PIN too many times', rejected: true }); return; }
     say('Wrong PIN', true);
+    return;
+  }
+  // The account the widget showed must still be the one that signs: the
+  // wallet may have changed while the sheet was open.
+  if (PENDING.expected !== undefined && PENDING.expected !== addrOf()) {
+    mnemonic = null;
+    finish({ error: contextRefusal({ type: 'execute', expectedAddress: PENDING.expected }, addrOf()), rejected: true });
     return;
   }
   // The PIN is accepted: from here on the deadline no longer applies, only the
@@ -459,7 +489,7 @@ $('#p2p-pin').addEventListener('input', onPin);
 $('#p2p-pinbox').addEventListener('click', () => focusPin('#p2p-pin'));
 $('#p2p-reject').addEventListener('click', function () {
   if (!PENDING || PENDING.busy) return;
-  finish({ error: PENDING.refusal ? 'refused by the chain: ' + PENDING.refusal : 'rejected by the user' });
+  finish({ error: PENDING.refusal ? 'refused by the chain: ' + PENDING.refusal : 'rejected by the user', rejected: true });
 });
 
 /* ---------------- rule 1: who may talk to us ---------------- */
@@ -468,29 +498,31 @@ window.addEventListener('message', function (ev) {
   const d = ev.data;
   if (!d || typeof d !== 'object' || d.channel !== CHANNEL) return;
   if (typeof d.id !== 'string' || !d.id || d.id.length > 100) return;
+  const wrong = contextRefusal(d, addrOf());
+  if (wrong) { refuse(d.id, wrong, 'rejected'); return; }
 
   if (d.type === 'get-address') {
     const a = addrOf();
-    if (a && S.MNEMONIC) reply({ type: 'address', id: d.id, address: a });
-    else refuse(d.id, 'wallet is locked');
+    if (a && S.MNEMONIC) reply({ type: 'address', id: d.id, address: a, chainId: CHAIN_ID });
+    else refuse(d.id, 'wallet is locked', 'rejected');
     return;
   }
   if (d.type === 'execute') {
-    if (!S.MNEMONIC || !S.SAVED || !S.SAVED.blob) { refuse(d.id, 'wallet is locked'); return; }
-    if (!$('#st-p2p').classList.contains('on')) { refuse(d.id, 'the P2P screen is not open'); return; }
-    if (PENDING) { refuse(d.id, 'another request is waiting for approval'); return; }
-    ask(d.id, () => understand({ contract: d.contract, msg: d.msg, funds: d.funds }));
+    if (!S.MNEMONIC || !S.SAVED || !S.SAVED.blob) { refuse(d.id, 'wallet is locked', 'rejected'); return; }
+    if (!$('#st-p2p').classList.contains('on')) { refuse(d.id, 'the P2P screen is not open', 'rejected'); return; }
+    if (PENDING) { refuse(d.id, 'another request is waiting for approval', 'rejected'); return; }
+    ask(d.id, () => understand({ contract: d.contract, msg: d.msg, funds: d.funds }), d.expectedAddress);
     return;
   }
   if (d.type === 'execute-batch') {
-    if (!S.MNEMONIC || !S.SAVED || !S.SAVED.blob) { refuse(d.id, 'wallet is locked'); return; }
-    if (!$('#st-p2p').classList.contains('on')) { refuse(d.id, 'the P2P screen is not open'); return; }
-    if (PENDING) { refuse(d.id, 'another request is waiting for approval'); return; }
-    ask(d.id, () => understandBatch(d.msgs));
+    if (!S.MNEMONIC || !S.SAVED || !S.SAVED.blob) { refuse(d.id, 'wallet is locked', 'rejected'); return; }
+    if (!$('#st-p2p').classList.contains('on')) { refuse(d.id, 'the P2P screen is not open', 'rejected'); return; }
+    if (PENDING) { refuse(d.id, 'another request is waiting for approval', 'rejected'); return; }
+    ask(d.id, () => understandBatch(d.msgs), d.expectedAddress);
     return;
   }
 });
 
 dots('p2p-pinrow', 0);
 
-export { P2P_CONTRACT, openMarket, understand, understandBatch };
+export { CHAIN_ID, P2P_CONTRACT, contextRefusal, openMarket, understand, understandBatch };
