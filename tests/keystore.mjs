@@ -210,7 +210,8 @@ group('the fee signed is the fee reviewed (audit F04)');
   for (const f in callers) {
     const src = fs.readFileSync(path.join(SRC, f), 'utf8');
     (src.match(/await send(Native|Swap|Stake|Vote)\([^;]*;/g) || []).forEach(c => {
-      if (!/(maxFee|gasFee|\.fee)\)/.test(c)) missing.push(f + ': ' + c.slice(0, 60));
+      // the fee last, or just before an onSigned callback (audit C008)
+      if (!/(maxFee|gasFee|\.fee)(\)|, \w+ => )/.test(c)) missing.push(f + ': ' + c.slice(0, 60));
     });
   }
   ok('every reviewed send passes the reviewed fee', missing.length === 0, missing.join(' | '));
