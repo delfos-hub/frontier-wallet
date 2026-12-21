@@ -2097,14 +2097,31 @@ function problemHtml(b){
   const fix = NET.name === 'testnet' && b.problem.indexOf('relayer') >= 0 ? ' <button class="gx-link gx-relay-fix" type="button">change relayer</button>' : '';
   return '<div class="gx-problem">' + esc(b.problem) + fix + '</div>';
 }
+// Whether the buyer's own claim is still offered: a claim too close to the
+// end can land late and still publish the secret, so the button goes at half
+// the claim margin (30 min on mainnet, 2 min 30 s on testnet), on the
+// chain's clock once known (audit E8). The messages use the same cut (DEC13).
+function selfClaimOpen(timeout){
+  return Number(timeout) - (now() - (CHAIN_SKEW || 0)) >= CLAIM_MARGIN / 2;
+}
+// What the buyer reads when the relayer cannot take the claim (audit C011,
+// team decision DEC13 of 21 Dec 2026): "claim yourself" only while the
+// button is there; past it, that the LUNC can no longer be claimed safely and
+// when the GRAM comes back, with the next action.
+function lateClaimText(b, timeout, withheld){
+  if (selfClaimOpen(timeout)) return withheld
+    ? 'The relayer kept the secret back: a lock is too close to its end to claim safely. Claim the LUNC yourself now.'
+    : 'The seller\u2019s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
+  return 'The seller\u2019s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here. Your GRAM comes back after the TON lock ends' +
+    (b && b.timeout ? ' (' + new Date(Number(b.timeout) * 1000).toLocaleString() + ')' : '') + ': Frontier then shows \u201cGet my GRAM back\u201d.';
+}
 // the relayer is late: the buyer can claim the LUNC with this wallet's own key
 // (it needs a little LUNC for gas), while there is time left
 function selfClaimBtn(id, b){
   if (b.stage !== 'claiming' || !canSign() || !b.terraTimeout) return '';
   const leftSec = b.terraTimeout - (now() - (CHAIN_SKEW || 0));      // on the chain's clock once known (audit E8)
   const late = now() - (b.since || now()) > 180 || leftSec < 2 * CLAIM_MARGIN;
-  // a claim too close to the end can land late and still publish the secret
-  if (!late || leftSec < CLAIM_MARGIN / 2) return '';
+  if (!late || !selfClaimOpen(b.terraTimeout)) return '';
   return '<button class="btn solid gx-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>' +
     '<p class="gx-hint">The relayer has not claimed yet. Claiming yourself costs up to ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC for gas' + (BAL !== null && BAL < BigInt(CLAIM_FEE_MAX) ? ' - you have less than that on ' + NET.chain : '') + '.</p>';
 }
@@ -2423,7 +2440,7 @@ async function watchBuys(){
             load();
           } else if (l.status === 'open' && !b.handed && !handoffLeft(l.timeout)) {
             // not handed over yet and too close to the end for the relayer (audit C011): no first handoff
-            const late = 'The seller\u2019s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
+            const late = lateClaimText(b, l.timeout, false);
             if (b.problem !== late || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: late, terraTimeout: b.terraTimeout });
           } else if (l.status === 'open') {
             // the relayer finishes it; a repeated /claim with the same pair is answered, not doubled
@@ -2437,7 +2454,7 @@ async function watchBuys(){
               else {
                 // the relayer kept the secret back: say so (audit B10)
                 let j = null; try { j = await r.json(); } catch (e) {}
-                if (j && j.withheld) problem = 'The relayer kept the secret back: a lock is too close to its end to claim safely. If time is left, claim the LUNC yourself; otherwise both sides go back at their timeouts.';
+                if (j && j.withheld) problem = lateClaimText(b, l.timeout, true);
                 // the relayer holds the pair from here: repeats are answered from its store
                 if (!b.handed) { saveBuyOf(me, id, { handed: true }); b.handed = true; }
               }

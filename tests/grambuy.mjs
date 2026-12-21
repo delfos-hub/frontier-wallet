@@ -40,11 +40,11 @@ async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, r
     notify: n => notes.push(n), drawBuys: () => {}, sellerLockOk: async () => [], chime: () => {}, buzz: () => {}, load: () => {},
     // the claim's transaction (audit C015): given by the case, else not found
     getJSON: async u => (/\/cosmos\/tx\/v1beta1\/txs\?/.test(u) ? (receipt instanceof Error ? (() => { throw receipt; })() : { tx_responses: receipt ? [receipt] : [] }) : lcd ? { data: lcd } : {}),
-    relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600, HANDOFF_ALLOWANCE: 60, RECEIPT_EVERY: 300, RECEIPT_TRIES: 24, encodeURIComponent,
+    relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600, HANDOFF_ALLOWANCE: 60, CHAIN_SKEW: 0, RECEIPT_EVERY: 300, RECEIPT_TRIES: 24, encodeURIComponent,
     NET: { tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, fetch: relay || (async () => ({ ok: true }))
   };
   const names = Object.keys(env);
-  const helpers = ['function handoffLeft(', 'function receiptOf(t){', 'async function claimReceipt(b){', 'function receiptFields(rc, me){', 'function needsReceipt(b){', 'async function readReceipt(me, id, b){'].map(h => lift(src, h)).join('\n');
+  const helpers = ['function handoffLeft(', 'function selfClaimOpen(', 'function lateClaimText(', 'function receiptOf(t){', 'async function claimReceipt(b){', 'function receiptFields(rc, me){', 'function needsReceipt(b){', 'async function readReceipt(me, id, b){'].map(h => lift(src, h)).join('\n');
   const f = new Function(...names, helpers + '\n' + lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
   await f();
   return { b: store[ID], notes, savedBy };
@@ -187,6 +187,18 @@ ok('the relayer answered: the pair is marked handed', r.b.handed === true);
   // C011-03: published before, the wallet restarts at the threshold: re-sent, the relayer answers from its store
   r = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab', handed: true }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + 300 }, relay: count });
   ok('a pair already handed over: re-sent near the end, same lock, no new problem', posts === 2 && r.b.terraLockId === 7 && !/claim the LUNC yourself now/.test(r.b.problem || ''));
+  // DEC13 (21 Dec 2026): "claim yourself" only while the button is offered, half the margin (300 s here)
+  const TON_END = NOW + 20 * 3600;
+  for (const [left, self] of [[400, true], [300, true], [299, false], [120, false]]) {
+    r = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab', timeout: TON_END }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + left }, relay: count });
+    const p = r.b.problem || '';
+    ok(`DEC13: ${left} s left on the Terra lock: ${self ? 'claim yourself' : 'no "claim yourself", the GRAM comes back after the TON lock'}`,
+      self ? /claim the LUNC yourself now/.test(p) : (!/yourself/.test(p) && /can no longer|too soon to claim the LUNC safely/.test(p) && /Your GRAM comes back after the TON lock ends \(/.test(p) && /Get my GRAM back/.test(p) && p.includes(new Date(TON_END * 1000).toLocaleString())), p);
+  }
+  ok('DEC13: no secret sent in any of these', posts === 2);
+  r = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab', handed: true, timeout: TON_END }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + 200 },
+    relay: async () => ({ ok: true, json: async () => ({ withheld: true }) }) });
+  ok('DEC13: a secret the relayer kept back with 200 s left: no "claim yourself" either', !/yourself/.test(r.b.problem || '') && /Get my GRAM back/.test(r.b.problem || ''), r.b.problem);
 }
 {
   const g = (margin, allowance) => new Function('now', 'CLAIM_MARGIN', 'HANDOFF_ALLOWANCE', lift(src, 'function handoffLeft(') + '\nreturn handoffLeft;')(() => NOW, margin, allowance);
