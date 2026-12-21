@@ -262,8 +262,8 @@ const EXTRA = {
   'Unstaking takes {n} days. Moving stake to another validator is instant.': ['Вывод занимает {n} {n|день|дня|дней}. Перенос к другому валидатору мгновенный.', 'Le retrait prend {n} jours. Déplacer le stake vers un autre validateur est instantané.', 'Ritirare richiede {n} giorni. Spostare lo stake su un altro validatore è immediato.', 'Retirar tarda {n} días. Mover el staking a otro validador es instantáneo.', 'Stake çözme {n} gün sürer. Başka validatöre taşımak anında olur.'],
   'Tap a validator to stake more, move or unstake. Moving is instant; unstaking takes {n} days, and the LUNC earns nothing meanwhile.': [
     'Нажмите на валидатора, чтобы добавить, перенести или вывести стейк. Перенос мгновенный; вывод занимает {n} {n|день|дня|дней}, и всё это время LUNC ничего не приносит.',
-    'Touchez un validateur pour staker plus, déplacer ou retirer. Le déplacement est instantané ; le retrait prend {n} jours, sans récompenses pendant ce temps.',
-    'Tocca un validatore per aggiungere, spostare o ritirare lo stake. Spostare è immediato; ritirare richiede {n} giorni, senza ricompense nel frattempo.',
+    'Touchez un validateur pour staker plus, déplacer ou retirer. Le déplacement est instantané ; le retrait prend {n} jours, et les LUNC ne rapportent rien pendant ce temps.',
+    'Tocca un validatore per aggiungere, spostare o ritirare lo stake. Spostare è immediato; ritirare richiede {n} giorni e nel frattempo i LUNC non rendono nulla.',
     'Toca un validador para añadir, mover o retirar staking. Mover es instantáneo; retirar tarda {n} días y mientras tanto los LUNC no generan nada.',
     'Daha fazla stake etmek, taşımak veya çözmek için bir validatöre dokunun. Taşıma anında olur; çözme {n} gün sürer ve bu sürede LUNC kazanç sağlamaz.'],
   'Staked LUNC earns rewards and can be moved at any time. Taking it back out takes {n} days.': [
