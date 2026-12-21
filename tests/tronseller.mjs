@@ -83,6 +83,12 @@ group('audit C026: the offer form at the USDT deal bounds, as the Worker admits 
   ok('a smallest part one uluna less (99.999999 USDT): refused', /smallest part must be worth at least/.test(dealErr(f) || ''), JSON.stringify(f.errs));
   f = form('6000000', '600');
   ok('the largest take is held to the most LUNC within 500 USDT', f.max === 5000000000000n, String(f.max));
+  // the same cases as the Worker's test/tron-intents.test.mjs "audit C026 (as Frontier)" and
+  // "(Nans, 21 Dec)": at 99.999999 micro-USDT per LUNC, 100 USDT needs 1,000,000.000001 LUNC
+  f = form('1000000', '99.999999');
+  ok('Nans, 21 Dec: 1,000,000 LUNC for 99.999999 USDT cannot make one 100 USDT deal: refused, as the Worker refuses it', f.price === 99999999n && /An offer must be worth at least 100 USDT/.test(dealErr(f) || ''), f.price + ' ' + JSON.stringify(f.errs));
+  f = form('1000000.000001', '100');
+  ok('one uluna more, 1,000,000.000001 LUNC for 100 USDT: an offer', !dealErr(f), JSON.stringify(f.errs));
 }
 
 group('the Tron payout address follows the wallet');
