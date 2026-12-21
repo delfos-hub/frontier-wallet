@@ -51,7 +51,9 @@ function applyInsets(){
   const fs = !!(tg && tg.isFullscreen);
   const floor = fs ? 58 : 0;
   const root = document.documentElement;
-  root.style.setProperty('--pad-top', Math.max(a + b, floor) + 'px');
+  const app = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  root.style.setProperty('--pad-top', app ? 'var(--sat)' : Math.max(a + b, floor) + 'px');
+  root.classList.toggle('app', app);
   root.style.setProperty('--tg-sa', b + 'px');
   root.style.setProperty('--tg-csa', (a || 46) + 'px');
   root.classList.toggle('tg-fs', fs);
@@ -207,6 +209,26 @@ function libs(){
 // bip32, base, ripe and sha are filled in by libs() and read by crypto.js.
 // Live bindings, so an importer sees the value libs() assigned, not the
 // undefined it started as.
+/* Android app: the system Back does what the page's own back arrow does.
+   An open sheet or window closes first; a page with a back arrow goes back;
+   a wallet tab goes to Home; Home sends the app to the background. */
+(() => {
+  const C = window.Capacitor;
+  const A = C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.App;
+  if (!A) return;
+  A.addListener('backButton', () => {
+    const sheet = document.querySelector('.sw-sheet:not([hidden]) .sw-x');
+    if (sheet) { sheet.click(); return; }
+    if (modal()) { closeModal(); return; }
+    const page = document.querySelector('.step.on');
+    const back = page && page.querySelector('.back');
+    if (back && back.offsetParent) { back.click(); return; }
+    const id = page ? page.id.slice(3) : '';
+    if (id && id !== 'home' && WALLET_TABS.includes(id)) { go('home'); return; }
+    A.minimizeApp();
+  });
+})();
+
 export { $, $$, base, bip32, bip39, buzz, dropKeyboard, go, libs, report, ripe, sha, tap, tg };
 
 // A sheet open anywhere hides the tab bar. Most sheets live inside a screen,

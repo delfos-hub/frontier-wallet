@@ -157,7 +157,7 @@ function buildVerify(){
   chips.sort(() => Math.random() - 0.5);
   $('#tray').innerHTML = chips.map(w => '<div class="chip" data-w="' + w + '">' + w + '</div>').join('');
 
-  S.SEL = null;
+  S.SEL = null; S.SLOT = null;
   $('#btn-verify').disabled = true;
   wireDrag();
 }
@@ -236,6 +236,14 @@ function wireDrag(){
       if (!chip.hasPointerCapture || !moved) {
         if (!moved) {                      // treated as a tap
           tap();
+          // a slot picked first: the word goes straight into it
+          if (S.SLOT != null && !chip.classList.contains('used')) {
+            const i = S.SLOT; S.SLOT = null;
+            $('.slot[data-slot="' + i + '"]').classList.remove('hot');
+            if (S.SEL) { S.SEL.classList.remove('sel'); S.SEL = null; }
+            place(i, chip.dataset.w, chip);
+            return;
+          }
           if (S.SEL === chip) { chip.classList.remove('sel'); S.SEL = null; }
           else {
             if (S.SEL) S.SEL.classList.remove('sel');
@@ -262,7 +270,12 @@ function wireDrag(){
     el.addEventListener('click', () => {
       const i = +el.dataset.slot;
       if (S.SLOTS[i].word) { tap(); unplace(i); return; }
-      if (S.SEL) { place(i, S.SEL.dataset.w, S.SEL); S.SEL.classList.remove('sel'); S.SEL = null; tap(); }
+      if (S.SEL) { place(i, S.SEL.dataset.w, S.SEL); S.SEL.classList.remove('sel'); S.SEL = null; tap(); return; }
+      // no word picked yet: pick this slot, the next word tapped fills it
+      tap();
+      $$('#slots .slot.hot').forEach(x => x.classList.remove('hot'));
+      if (S.SLOT === i) { S.SLOT = null; return; }
+      S.SLOT = i; el.classList.add('hot');
     });
   });
 }
