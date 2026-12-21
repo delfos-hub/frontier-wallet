@@ -13,6 +13,7 @@ import { $, buzz, libs, tap } from './shell.js';
 import { S } from './state.js';
 import { decryptSeed } from './storage.js';
 import { pinFail, pinOk, pinWait, waitText } from './pinguard.js';
+import { dots, focusPin } from './onboarding.js';
 
 const PIN_LEN = 8;
 let TIMER = null;
@@ -25,6 +26,7 @@ function wipe(){
   const step = $('#rp-step-pin'); if (step) step.hidden = false;
   const shown = $('#rp-step-words'); if (shown) shown.hidden = true;
   const pin = $('#rp-pin'); if (pin) pin.value = '';
+  dots('rp-pinrow', 0);
   const m = $('#rp-msg'); if (m) m.textContent = '';
 }
 // which opening of the sheet this is: a PIN check that finishes after the
@@ -37,19 +39,21 @@ function open(){
   GEN++;
   wipe();
   $('#rp-sheet').hidden = false;
-  setTimeout(() => $('#rp-pin').focus(), 60);
+  setTimeout(() => focusPin('#rp-pin'), 60);
 }
 
 async function check(){
   const pin = $('#rp-pin').value.replace(/\D/g, '');
   $('#rp-pin').value = pin;
+  dots('rp-pinrow', pin.length);
   if (pin.length < PIN_LEN) return;
   const m = $('#rp-msg');
   const wait = pinWait();
   if (wait > 0) {
     m.textContent = 'Too many wrong PINs. Try again in ' + waitText(wait) + '.';
     m.style.color = 'var(--red)';
-    setTimeout(() => { $('#rp-pin').value = ''; }, 500);
+    dots('rp-pinrow', PIN_LEN, true);
+    setTimeout(() => { $('#rp-pin').value = ''; dots('rp-pinrow', 0); }, 500);
     return;
   }
   const gen = GEN, addr = S.SAVED && S.SAVED.addr;
@@ -74,7 +78,8 @@ async function check(){
     buzz('error');
     m.textContent = 'Wrong PIN' + (f.until > Date.now() ? '. Next try in ' + waitText(f.until - Date.now()) : '');
     m.style.color = 'var(--red)';
-    setTimeout(() => { $('#rp-pin').value = ''; }, 500);
+    dots('rp-pinrow', PIN_LEN, true);
+    setTimeout(() => { $('#rp-pin').value = ''; dots('rp-pinrow', 0); }, 500);
     return;
   }
   pinOk();
@@ -98,6 +103,7 @@ on('#rp-x', 'click', close);
 on('#rp-done', 'click', close);
 on('#rp-sheet', 'click', function (e) { if (e.target === this) close(); });
 on('#rp-pin', 'input', check);
+on('#rp-pinbox', 'click', () => focusPin('#rp-pin'));
 on('#rp-reveal', 'click', function () {
   tap();
   $('#rp-words').classList.remove('blur');

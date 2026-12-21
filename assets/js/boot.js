@@ -176,9 +176,18 @@ $('#home-addr').addEventListener('click', function () {
    Telegram the row is simply not there. */
 (function () {
   const row = $('#btn-close');
-  if (!row || !tg || typeof tg.close !== 'function') return;
+  if (!row) return;
+  const C = window.Capacitor;
+  const app = C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.App;
+  // telegram-web-app.js defines Telegram.WebApp everywhere; only a real
+  // launch from Telegram carries signed initData, and only there close() works
+  const inTg = tg && typeof tg.close === 'function' && typeof tg.initData === 'string' && tg.initData.length > 0;
+  if (!app && !inTg) return;
   row.hidden = false;
-  row.addEventListener('click', function () { tap(); try { tg.close(); } catch (e) {} });
+  row.addEventListener('click', function () {
+    tap();
+    try { if (app) app.exitApp(); else tg.close(); } catch (e) {}
+  });
 })();
 $('#act-send').addEventListener('click', () => {
   // the asset picker starts from whatever the wallet actually holds

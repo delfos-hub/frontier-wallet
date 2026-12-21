@@ -571,7 +571,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 
 <!-- ================= SWAP ================= -->
 <section class="step wpad" id="st-swap">
-  <div class="bar sw-bar"><button type="button" class="back" data-go="home" aria-label="Close"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button></div>
+  <div class="bar sw-bar"><button type="button" class="back" data-go="home" aria-label="Back"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button></div>
   <div class="head" style="margin:6px 4px 14px"><h2><svg class="sh-fx scr-fx" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.4h11V3.4l6.5 4.6-6.5 4.6v-3h-11z" fill="url(#fw-lv)"/><path d="M20.5 14.4h-11v-3L3 16l6.5 4.6v-3h11z" fill="url(#fw-cy)"/></svg><span>Swap</span></h2><span id="sw-net"></span></div>
 
   <div class="sw-pane">
@@ -609,7 +609,6 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
   <p class="tiny" id="sw-note">Quotes come from the pool itself, not from the price list.</p>
 
   <button class="btn solid" id="sw-go" disabled>Enter an amount</button>
-  <button class="btn quiet" data-go="home">Back</button>
 
   <div class="sw-sheet" id="sw-confirm" hidden>
     <div class="sw-sheet-in">
@@ -785,7 +784,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
      page only holds the keys; assets/js/p2p.js answers the frame's requests. -->
 <section class="step" id="st-p2p">
   <div class="p2p-top">
-    <div class="back" data-go="home"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></div>
+    <button type="button" class="back" data-go="home" aria-label="Back"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
     <h2>P2P market</h2>
   </div>
   <div class="p2p-frame" id="p2p-frame"><div class="empty"><span class="spin"></span>Loading</div></div>
@@ -1340,8 +1339,10 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
       <div id="rp-step-pin">
         <div class="warn"><svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
           <p><b>Anyone with these words owns this wallet.</b> Make sure nobody can see your screen. Frontier never asks for them, and neither does anyone you should trust.</p></div>
-        <div class="field"><label>Enter your PIN</label>
-          <input class="sd-pin" id="rp-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></div>
+        <div class="pinbox" id="rp-pinbox" style="margin-top:14px">
+          <label for="rp-pin">Enter your PIN</label>
+          <div class="pinrow" id="rp-pinrow"></div>
+          <input class="pinin" id="rp-pin" type="tel" inputmode="numeric" maxlength="8" autocomplete="off"></div>
         <div class="meter-txt" id="rp-msg"></div>
       </div>
       <div id="rp-step-words" hidden>

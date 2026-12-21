@@ -3126,6 +3126,7 @@ html.dk .step.as-modal h1{margin-top:0;padding-right:52px}
 html.dk #st-swap.as-modal>.head{margin:0 56px 14px 0!important}
 /* Swap has no arrow of its own: a close in the same place, only in the window */
 .sw-bar{display:none}
+html:not(.dk) .sw-bar{display:flex}           /* phones: the same top-left arrow as every page */
 html.dk #st-swap.as-modal>.sw-bar{display:flex}
 html.dk #st-swap.as-modal>.btn.quiet[data-go="home"]{display:none}
 /* the main button closes the form, not the window */
