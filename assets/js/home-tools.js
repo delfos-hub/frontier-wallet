@@ -62,7 +62,12 @@ async function refresh(){
   if (card) { card.classList.remove('done'); card.classList.add('loading'); }
   const t0 = Date.now();
   document.dispatchEvent(new CustomEvent('frontier:refresh'));
-  try { await refreshBalances(true); } catch (e) { /* the banner reports it */ }
+  // The bar shows the balances being read, not the whole token sweep: on a
+  // new or empty wallet that sweep probes hundreds of tokens and can run for
+  // minutes, which looked like a refresh that never ends. It keeps going in
+  // the background; the bar stops after at most 8 s.
+  try { await Promise.race([refreshBalances(true), new Promise(r => setTimeout(r, 8000))]); }
+  catch (e) { /* the banner reports it */ }
   // long enough to be seen, short enough not to be waited on
   const left = 600 - (Date.now() - t0);
   if (left > 0) await new Promise(r => setTimeout(r, left));
