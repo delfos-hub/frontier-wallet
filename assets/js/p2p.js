@@ -37,6 +37,7 @@ import { PIN_LEN, digitsOnly, dots, focusPin } from './onboarding.js';
 import { $, buzz, go, libs, report } from './shell.js';
 import { S } from './state.js';
 import { decryptSeed } from './storage.js';
+import { currentLang, formatRaw } from './amount.js';
 import { dryRunSwap, sendSwap } from './tx.js';
 
 /* ---------------- configuration ----------------
@@ -170,7 +171,15 @@ async function orderOf(id){
 const isUint = v => typeof v === 'string' && /^\d{1,39}$/.test(v);
 const isId = v => Number.isSafeInteger(v) && v >= 0;
 const onlyKey = o => (o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === 1) ? Object.keys(o)[0] : null;
-const show = (raw, m) => fmt(amt(raw, m.dec)) + ' ' + m.sym;
+// every digit of the base units, in the language's notation (audit C009):
+// a minimum shown rounded (2,460.04 for 2,460.0375 LUNC, 5 for 4.995) is not
+// the minimum signed
+const show = (raw, m) => formatRaw(raw, m.dec, currentLang()) + ' ' + m.sym;
+// what the contract sends back of a payment: everything past what the fill
+// uses (audit C010: 49.999999 and 50 against a 50 cap give back nothing,
+// 50.000001 gives back 0.000001, and the line says so)
+const backLine = (used, sent, m) => used < sent
+  ? ' (' + show((sent - used).toString(), m) + ' of the ' + show(sent.toString(), m) + ' sent comes back)' : '';
 
 function coinsOk(funds){
   return Array.isArray(funds) && funds.length <= 1 && funds.every(c =>
@@ -260,7 +269,7 @@ async function understand(req){
     const f = fillMath(o, pay.amount);
     const P = f.sent, used = f.used, net = f.net;
     lines.push(['Action', 'Buy from order #' + body.order_id]);
-    lines.push(['You pay', show(used.toString(), am) + (used < P ? ' (the rest of ' + show(pay.amount, am) + ' comes back)' : '')]);
+    lines.push(['You pay', show(used.toString(), am) + backLine(used, P, am)]);
     lines.push(['You get', 'about ' + show(net.toString(), om) + (om.taxed ? ', before the chain burn tax' : '')]);
     if (body.min_offer_out) lines.push(['Minimum', show(body.min_offer_out, om) + ' or the trade is cancelled']);
     lines.push(['Price', fmt(amt(o.ask_total, am.dec) / amt(o.offer_total, om.dec)) + ' ' + am.sym + ' per ' + om.sym]);
@@ -331,7 +340,7 @@ async function understandBatch(msgs){
 
   const lines = [];
   lines.push(['Action', 'Buy from ' + orders.length + ' orders (' + list + ')']);
-  lines.push(['You pay', show(used.toString(), am) + (used < sent ? ' (the rest of ' + show(sent.toString(), am) + ' comes back)' : '')]);
+  lines.push(['You pay', show(used.toString(), am) + backLine(used, sent, am)]);
   lines.push(['You get', 'about ' + show(net.toString(), om) + (om.taxed ? ', before the chain burn tax' : '')]);
   lines.push(['Minimum', show(floor.toString(), om) + ' in total, or the whole sweep is cancelled']);
   lines.push(['Average price', fmt(avg) + ' ' + am.sym + ' per ' + om.sym + ', fee included']);
@@ -378,7 +387,10 @@ function finish(result){
   $('#p2p-pin').value = '';
   dots('p2p-pinrow', 0);
   sheet(false);
-  if (result.txHash) reply({ type: 'execute-result', id: id, txHash: result.txHash });
+  // the statuses of widgets EMBEDDING.md (audit C008): rejected only when
+  // nothing was signed; failed or uncertain with the hash once something was
+  if (result.done) reply({ type: 'execute-result', id: id, txHash: result.txHash });
+  else if (result.txHash) reply({ type: 'error', id: id, message: String(result.error || 'outcome unknown'), status: result.failed ? 'failed' : 'uncertain', txHash: result.txHash });
   else refuse(id, result.error || 'rejected', result.rejected ? 'rejected' : undefined);
 }
 
@@ -402,7 +414,12 @@ async function ask(id, build, expected){
 
   let plan;
   try { plan = await build(); }
-  catch (e) { finish({ error: e && e.message || e, rejected: true }); return; }   // refused before the sheet: nothing signed
+  catch (e) {
+    // refused before the sheet: nothing signed. A late answer for a request
+    // already declined (or timed out) closes nothing else (audit C008)
+    if (PENDING && PENDING.id === id) finish({ error: e && e.message || e, rejected: true });
+    return;
+  }
   if (!PENDING || PENDING.id !== id) return;
   PENDING.steps = plan.steps;
   paintLines(plan.lines);
@@ -461,6 +478,7 @@ async function onPin(){
   $('#p2p-left').textContent = '';
   $('#p2p-pinbox').hidden = true;
   say('Signing and sending');
+  let signed = '';
   try {
     // recorded before signing: a cancel that confirms late must not read as sold
     // (if it fails, the order is still listed and nothing is announced)
@@ -471,17 +489,27 @@ async function onPin(){
         localStorage.setItem(k, JSON.stringify(had.concat(ids).slice(-300)));
       }
     } catch (e) {}
-    const res = await sendSwap(addrOf(), PENDING.steps, mnemonic, undefined, '', PENDING.fee);
+    // the hash is known once signed (audit C008): from then on the widget is
+    // told the outcome with it, never a refusal that would invite a repeat
+    const res = await sendSwap(addrOf(), PENDING.steps, mnemonic, undefined, '', PENDING.fee, h => { signed = h; });
     mnemonic = null;
+    signed = res.hash || signed;
+    reply({ type: 'submitted', id: PENDING.id, txHash: signed });
     say('Waiting for a block');
-    const done = await res.wait();
-    if (!done) { finish({ error: 'sent but not confirmed yet, check Activity: ' + res.hash }); return; }
+    let done;
+    try { done = await res.wait(); }
+    catch (e) {
+      if (/^failed on chain/.test(String(e && e.message || e))) { finish({ error: e.message, txHash: signed, failed: true }); return; }
+      throw e;
+    }
+    if (!done) { finish({ error: 'sent but not confirmed yet, check Activity: ' + signed, txHash: signed }); return; }
     buzz('success');
-    finish({ txHash: res.hash });
+    finish({ done: true, txHash: signed });
   } catch (e) {
     mnemonic = null;
     report('p2p', e);
-    finish({ error: e && e.message || e });
+    // signed: it may have reached a node, so its hash goes back as uncertain
+    finish(signed ? { error: e && e.message || e, txHash: signed } : { error: e && e.message || e, rejected: true });
   }
 }
 

@@ -356,3 +356,41 @@ group('envelopes: against the transactions these were read from');
      tsn.offer_asset.amount === OFFER,
      JSON.stringify(tsn.offer_asset));
 }
+
+group('audit C005: the guaranteed minimum is the signed floor, to the unit');
+{
+  const { formatRaw } = await import(path.join(SRC, 'amount.js'));
+  const body = [
+    'const SLIP = 0.01;',
+    lift(swap, 'const scaleRaw = (raw, f) =>'),
+    liftLine(swap, 'const slipText ='),
+    liftLine(swap, 'const floorOf ='),
+    liftLine(swap, 'const keyOf ='),
+    lift(swap, 'function envelope('),
+    lift(swap, 'function confirmLines('),
+    'return { confirmLines, envelope, floorOf };',
+  ].join('\n');
+  const build = (QUOTE, lang) => new Function('QUOTE', 'TO', 'FROM', 'fmt', 'poolDex', 'formatRaw', 'currentLang', 'gdInfo', 'btoa', body)(
+    QUOTE, { sym: 'USTC', denom: 'uusd' }, { sym: 'LUNC', denom: 'uluna' }, v => v.toLocaleString('en-US', { maximumFractionDigits: 2 }),
+    () => '', formatRaw, () => lang, () => ({ native_token: { denom: 'uluna' } }), s => Buffer.from(s).toString('base64'));
+  // CR07-24: 99.5 USTC quoted, 1% tolerance: 98.505 USTC = 98,505,000 uusd, not 98.51
+  const q = d => ({ dialect: d, pair: 'terra1pool', offerRaw: '1000000000', returnRaw: '99500000', feeRaw: '0', got: 99.5, dTo: 6, hops: 1, pct: 0,
+    legs: [{ pair: 'terra1pool', dialect: d, offerRaw: '1000000000', returnRaw: '99500000' }] });
+  for (const d of ['gd', 'cl']) {
+    const api = build(q(d), 'en');
+    const top = api.confirmLines({ gasFee: 1 })[0];
+    ok(`${d}: the review reads 98.505 USTC`, top.v === '98.505 USTC', top.v);
+    const m = api.envelope(undefined, q(d)).msg.swap;
+    const signed = m.min_receive || m.min_return;
+    ok(`${d}: the very floor the message signs, 98505000 uusd`, signed === '98505000' && api.floorOf(q(d)) === signed, JSON.stringify(m));
+    ok(`${d}: in French notation too`, build(q(d), 'fr').confirmLines({ gasFee: 1 })[0].v === '98,505 USTC');
+  }
+  const ts = build(q('ts'), 'en').confirmLines({ gasFee: 1 })[0];
+  ok('terraswap enforces a spread, not a floor: the figure is not promised as exact', ts.v === 'about 98.505 USTC', ts.v);
+  // one unit: 1 uusd quoted at 1% is a floor of 0, and 100000001 at 1% is 99000000 (rounded down, never up)
+  const tiny = build({ ...q('gd'), returnRaw: '100000001' }, 'en');
+  ok('rounded down to the unit, never up', tiny.floorOf({ returnRaw: '100000001' }) === '99000000');
+  // the check before sending compares against the same floor, in base units
+  const send = swap.slice(swap.indexOf('the price now, against the floor shown'), swap.indexOf('const res = await sendSwap'));
+  ok('the check before sending uses the same floor, in BigInt', /BigInt\(floorOf\(leg\)\)/.test(send) && !/Math\.floor/.test(send), send.slice(0, 300));
+}

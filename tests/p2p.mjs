@@ -31,6 +31,11 @@ const ORDERS = {
        offer_remaining: '500000000000', ask: { cw20: { address: TOKEN } }, ask_total: '10000000', fee_bps: 10 },
   12: { id: 12, seller: SOMEONE, offer: { native: { denom: 'uusd' } }, offer_total: '100000000',
        offer_remaining: '100000000', ask: { cw20: { address: TOKEN } }, ask_total: '10000000', fee_bps: 10 },
+  // audit C009 / C010: H08-26 (order 35, a 50 USTC cap), L08-03 and H08-27 (36)
+  35: { id: 35, seller: SOMEONE, offer: { native: { denom: 'uluna' } }, offer_total: '5000000000000',
+       offer_remaining: '5000000000000', ask: { native: { denom: 'uusd' } }, ask_total: '50000000', fee_bps: 0 },
+  36: { id: 36, seller: SOMEONE, offer: { native: { denom: 'uluna' } }, offer_total: '5000000000',
+       offer_remaining: '5000000000', ask: { native: { denom: 'uusd' } }, ask_total: '50000', fee_bps: 10 },
   9: { id: 9, seller: ME, offer: { native: { denom: 'uluna' } }, offer_total: '2000000',
        offer_remaining: '1500000', ask: { native: { denom: 'uusd' } }, ask_total: '30000', fee_bps: 10 },
 };
@@ -59,9 +64,13 @@ const el=sel=>({addEventListener(t,f){(globalThis.__on||(globalThis.__on={}))[se
 export const $=sel=>ELS[sel]||(ELS[sel]=el(sel)); export const buzz=()=>{}; export const go=()=>{}; export const libs=async()=>{}; export const report=()=>{};`,
   'state.js': `export const S={ADDR:'${ME}',MNEMONIC:'x',SAVED:{addr:'${ME}',blob:{}}};`,
   'storage.js': `export const decryptSeed=async()=>'x';`,
-  'tx.js': `export const dryRunSwap=async()=>({gasFee:1}); export const sendSwap=async(a)=>{(globalThis.__sent||(globalThis.__sent=[])).push(a);return {hash:'AB'.repeat(32),wait:async()=>true};};`,
+  // __txMode: 'lost' (signed, then the broadcast answer is lost), 'pending'
+  // (not in a block in time), 'failed' (in a block with a code), else confirmed
+  'tx.js': `export const dryRunSwap=async()=>({gasFee:1}); export const sendSwap=async(a,st,mn,net,memo,fee,onSigned)=>{(globalThis.__sent||(globalThis.__sent=[])).push(a);const m=globalThis.__txMode;if(onSigned)await onSigned('AB'.repeat(32));if(m==='lost')throw new Error('socket hang up');return {hash:'AB'.repeat(32),wait:async()=>{if(m==='failed')throw new Error('failed on chain (code 5): out of funds');return m==='pending'?null:true;}};};`,
 };
 for (const [f, src] of Object.entries(stubs)) fs.writeFileSync(path.join(dir, f), src);
+// amount.js has no imports and no DOM: the shipped one
+fs.copyFileSync(path.resolve('assets/js/amount.js'), path.join(dir, 'amount.js'));
 
 const shipped = fs.readFileSync(path.resolve('assets/js/p2p.js'), 'utf8')
   .replace(/\?v=[0-9a-f]+/g, '');
@@ -138,7 +147,7 @@ await expect('CW20 fill: pays, gets proportional share minus 0.1%, excess refund
   // order 7: 1,000,000 LUNC for 10 TUSD, 400,000 LUNC left. Paying 5 TUSD would
   // buy 500,000 - capped at 400,000, which costs 4 TUSD, 1 TUSD comes back.
   const p = await m.understand({ contract: TOKEN, msg: { send: { contract: P2P, amount: '5000000', msg: hook({ fill_order: { order_id: 7, min_offer_out: null } }) } }, funds: [] });
-  if (!/^4 TUSD .*the rest of 5 TUSD/.test(lineOf(p, 'You pay'))) throw new Error(lineOf(p, 'You pay'));
+  if (!/^4 TUSD [^(]*\(terra1[^)]*\) \(1 TUSD .* of the 5 TUSD .* sent comes back\)$/.test(lineOf(p, 'You pay'))) throw new Error(lineOf(p, 'You pay'));
   if (!/about 399,600 LUNC, before the chain burn tax/.test(lineOf(p, 'You get'))) throw new Error(lineOf(p, 'You get'));
 });
 await expect('native fill of a CW20 order, minimum shown', async () => {
@@ -219,6 +228,33 @@ await expect('sweep of two orders summed as one trade', async () => {
   if (!/^0\.000016 TUSD/.test(lineOf(p, 'Average price'))) throw new Error(lineOf(p, 'Average price'));
 });
 
+await expect('audit C009: a minimum is shown to the unit (L08-03: 2,460.0375 LUNC, H08-27: 4.995 LUNC), also in French', async () => {
+  const fill = (id, pay, min) => ({ contract: P2P, msg: { fill_order: { order_id: id, min_offer_out: min } }, funds: [{ denom: 'uusd', amount: pay }] });
+  let p = await m.understand(fill(35, '25000000', '2460037500'));
+  if (!/^2,460\.0375 LUNC or the trade is cancelled$/.test(lineOf(p, 'Minimum'))) throw new Error(lineOf(p, 'Minimum'));
+  p = await m.understand(fill(36, '50000', '4995000'));
+  if (!/^4\.995 LUNC /.test(lineOf(p, 'Minimum'))) throw new Error(lineOf(p, 'Minimum'));
+  if (!/^about 4,995 LUNC/.test(lineOf(p, 'You get'))) throw new Error(lineOf(p, 'You get'));
+  globalThis.document = { documentElement: { lang: 'fr' } };
+  try {
+    p = await m.understand(fill(35, '25000000', '2460037500'));
+    if (!/^2\s460,0375 LUNC /.test(lineOf(p, 'Minimum'))) throw new Error(lineOf(p, 'Minimum'));
+  } finally { delete globalThis.document; }
+  // a batch keeps each minimum to its order: the total is their exact sum
+  const b = await m.understandBatch([fill(35, '25000000', '2460037500'), fill(36, '50000', '4995000')]);
+  if (!/^2,465\.0325 LUNC in total/.test(lineOf(b, 'Minimum'))) throw new Error(lineOf(b, 'Minimum'));
+});
+await expect('audit C010: a 50 USTC cap paid with 49.999999, 50 and 50.000001: 0, 0 and 0.000001 USTC back, the payment never over the cap', async () => {
+  const pay = a => m.understand({ contract: P2P, msg: { fill_order: { order_id: 35, min_offer_out: null } }, funds: [{ denom: 'uusd', amount: a }] });
+  let p = await pay('49999999');
+  if (lineOf(p, 'You pay') !== '49.999999 USTC') throw new Error(lineOf(p, 'You pay'));
+  p = await pay('50000000');
+  if (lineOf(p, 'You pay') !== '50 USTC') throw new Error(lineOf(p, 'You pay'));
+  p = await pay('50000001');
+  if (lineOf(p, 'You pay') !== '50 USTC (0.000001 USTC of the 50.000001 USTC sent comes back)') throw new Error(lineOf(p, 'You pay'));
+  if (!/^about 5,000,000 LUNC/.test(lineOf(p, 'You get'))) throw new Error(lineOf(p, 'You get'));
+});
+
 console.log('\nnetwork and account (widgets EMBEDDING.md)');
 {
   const { S } = await import(pathToFileURL(path.join(dir, 'state.js')).href);
@@ -271,8 +307,54 @@ console.log('\nnetwork and account (widgets EMBEDDING.md)');
     $('#p2p-pin').value = '12345678';
     await globalThis.__on['#p2p-pin:input']();
     await tick();
-    const done = FRAMEWIN.posted.find(p => p.msg.id === 'e5');
-    if (!done || done.msg.type !== 'execute-result' || globalThis.__sent.length !== 1) throw new Error(JSON.stringify(FRAMEWIN.posted));
+    const got = FRAMEWIN.posted.filter(p => p.msg.id === 'e5').map(p => p.msg.type + ':' + p.msg.txHash);
+    if (got.join() !== ['submitted:' + 'AB'.repeat(32), 'execute-result:' + 'AB'.repeat(32)].join() || globalThis.__sent.length !== 1) throw new Error(JSON.stringify(FRAMEWIN.posted));
+  });
+  // audit C008: after a signature the widget is told the outcome with the
+  // hash, never a refusal that would invite it to send again
+  for (const [mode, status] of [['pending', 'uncertain'], ['failed', 'failed'], ['lost', 'uncertain']]) {
+    await expect(`audit C008: signed, then ${mode}: status ${status} with the hash, one send`, async () => {
+      globalThis.__sent = []; globalThis.__txMode = mode;
+      const id = 'c8-' + mode;
+      try {
+        send(Object.assign({ type: 'execute', id, chainId: 'columbus-5', expectedAddress: ME }, cancel9));
+        await tick();
+        const { $ } = await import(pathToFileURL(path.join(dir, 'shell.js')).href);
+        $('#p2p-pin').value = '12345678';
+        await globalThis.__on['#p2p-pin:input']();
+        await tick();
+      } finally { globalThis.__txMode = undefined; }
+      const mine = FRAMEWIN.posted.filter(p => p.msg.id === id).map(p => p.msg);
+      const last = mine[mine.length - 1];
+      if (!last || last.type !== 'error' || last.status !== status || last.txHash !== 'AB'.repeat(32) || globalThis.__sent.length !== 1) throw new Error(JSON.stringify(mine));
+      if (mine.filter(x => x.type === 'error').length !== 1) throw new Error('one outcome only: ' + JSON.stringify(mine));
+    });
+  }
+  await expect('audit C008: declined while the order is read, the late read closes nothing, and the next request goes on', async () => {
+    let release; const hold = new Promise(r => { release = r; });
+    const prev = globalThis.__smart;
+    let first = true;          // only the first request's order read is held, then fails
+    globalThis.__smart = async (addr, msg) => {
+      if (msg.order && first) { first = false; await hold; throw new Error('order read failed'); }
+      return prev(addr, msg);
+    };
+    try {
+      send(Object.assign({ type: 'execute', id: 'c8-a', chainId: 'columbus-5', expectedAddress: ME }, cancel9));
+      await tick();
+      await globalThis.__on['#p2p-reject:click']();
+      const a = FRAMEWIN.posted.filter(p => p.msg.id === 'c8-a').map(p => p.msg);
+      if (a.length !== 1 || a[0].status !== 'rejected' || a[0].type !== 'error') throw new Error(JSON.stringify(a));
+      // a second request opens while the first one's read is still out
+      send(Object.assign({ type: 'execute', id: 'c8-b', chainId: 'columbus-5', expectedAddress: ME }, cancel9));
+      await tick();
+      release(); await tick();
+      const after = FRAMEWIN.posted.map(p => p.msg);
+      if (after.some(x => x.id === 'c8-a')) throw new Error('the declined request answered twice: ' + JSON.stringify(after));
+      if (after.some(x => x.id === 'c8-b')) throw new Error('the next request was closed by the late read: ' + JSON.stringify(after));
+      await globalThis.__on['#p2p-reject:click']();         // clean up: c8-b declined, once
+      const b = FRAMEWIN.posted.filter(p => p.msg.id === 'c8-b').map(p => p.msg);
+      if (b.length !== 1 || b[0].status !== 'rejected') throw new Error(JSON.stringify(b));
+    } finally { globalThis.__smart = prev; }
   });
   await expect('the wallet changed while the sheet was open: refused at the PIN, nothing signed', async () => {
     globalThis.__sent = [];
