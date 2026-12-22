@@ -100,12 +100,15 @@ function doText(n){
     if (WROTE.get(n) === src) src = ORIG.get(n);           // still ours: start from the English
     else { WROTE.delete(n); ORIG.delete(n); }              // the app wrote new text into it
   }
-  const key = src.trim();
-  if (!key) return;
+  const raw = src.trim();
+  if (!raw) return;
+  // a sentence that wraps over two lines in index.html carries the line break
+  // and indent in its text node; the dictionary has it on one line
+  const key = raw.replace(/\s+/g, ' ');
   const sc = p.closest('[data-i18n-scope]');
   const tr = LANG !== 'en' && lookup(key, sc ? sc.getAttribute('data-i18n-scope') : '');
   if (tr) {
-    const out = src.replace(key, tr);
+    const out = src.replace(raw, tr);
     ORIG.set(n, src); WROTE.set(n, out);
     if (n.nodeValue !== out) n.nodeValue = out;
   } else if (ORIG.has(n)) {
