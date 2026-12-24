@@ -27,7 +27,7 @@ import { $, ask, tap, tg } from './shell.js';
 import { LANGS, DICT } from './i18n-dict.js';
 
 const KEY = 'fw:lang';
-const SKIP = 'script,style,code,textarea,input,select,[data-no-i18n],.sd-words,.tx-hash';
+const SKIP = 'script,style,code,textarea,input,select,[data-no-i18n],.sd-words,#seedgrid .word b,.slot-w,.chip[data-w],.dragghost,.tx-hash';
 let LANG = 'en';
 const ORIG = new WeakMap();   // text node -> its English text
 const WROTE = new WeakMap();  // text node -> the text this module wrote into it
