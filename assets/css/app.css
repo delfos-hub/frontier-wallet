@@ -3796,6 +3796,11 @@ html.dk .br-net{width:66px;flex:none}
 .br-rt-n{display:flex;gap:4px}.br-rt-n .br-chain{width:22px;height:22px}
 .br-chain{display:block;border-radius:50%;flex:none}
 .br-net .br-chain{filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
+.br-off .br-seg,.br-off .br-row2,.br-off .br-rcpt,.br-off .br-tiles,.br-off .br-cost,.br-off .br-go{display:none}
+.br-off .br-acts{grid-template-columns:minmax(0,1fr)}
+@media (max-width:600px){.br-off .br-form-top .br-pill,.br-off .br-rt .br-pill{display:none}}
+.br-stop{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:12px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.4)}
+.br-stop p{margin:0;font-size:13.5px;line-height:1.55;color:#FDE7C2}
 .br-foot{font-size:11.5px;line-height:1.55;color:#6F84A8;margin:0 4px}
 @media (max-width:600px){.br-tiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.br-acts,.br-row2{grid-template-columns:minmax(0,1fr)}
   .br-route{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;width:100%}
