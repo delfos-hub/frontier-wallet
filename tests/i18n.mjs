@@ -359,4 +359,22 @@ group('#93 review: switching languages on the page');
   ok('back to English: everything as written', g.com === '2,5% of rewards' && g.comK === 'Commission' && g.act === 'Stake 5 000 LUNC' && g.name === 'Commission' && g.memo === 'Fee: 5% of rewards', JSON.stringify(g));
 }
 
+group('W-F01: recovery words are shown as they are, in every language');
+{
+  const { wordlist } = await import(pathToFileURL(path.join(ROOT, 'vendor', 'crypto.js')).href);
+  const seed = new Set(wordlist);
+  const both = LANGS.slice(1).flatMap(l => Object.keys(DICT[l.code])).filter(k => seed.has(k));
+  ok('the case is real: some seed words are dictionary keys too', seed.size === 2048 && both.includes('cancel') && both.includes('change') && both.includes('close'), Array.from(new Set(both)).join());
+  // every place onboarding.js writes a seed word: the grid, the filled slot, the chips, the dragged copy
+  const onb = fs.readFileSync(path.join(SRC, 'onboarding.js'), 'utf8');
+  ok('the phrase grid is marked', onb.includes("'</i><b data-no-i18n>' + w + '</b></div>'"));
+  ok('the filled slot is marked', onb.includes('<span class="slot-w" data-no-i18n></span>'));
+  ok('the chips are marked', /<div class="chip" data-no-i18n data-w="' \+ w \+ '">' \+ w \+ '<\/div>/.test(onb));
+  ok('the dragged copy is marked before it is in the page',
+     onb.indexOf("ghost.setAttribute('data-no-i18n', '')") > 0 && onb.indexOf("ghost.setAttribute('data-no-i18n', '')") < onb.indexOf('document.body.appendChild(ghost)'));
+  // and i18n.js skips them by itself, should a mark be lost in a rewrite
+  const skip = /const SKIP = '([^']+)'/.exec(fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8'))[1].split(',');
+  ok('i18n.js skips them too, and the words in Settings', ['[data-no-i18n]', '.sd-words', '#seedgrid .word b', '.slot-w', '.chip[data-w]', '.dragghost'].every(x => skip.includes(x)), skip.join());
+}
+
 report();
