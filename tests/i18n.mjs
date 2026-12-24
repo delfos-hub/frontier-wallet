@@ -35,6 +35,52 @@ ok('the rows other modules wire up are still there', ['id="set-wallets"', 'id="s
 const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
 ok('app.js loads i18n.js', /import '\.\/i18n\.js(\?v=[0-9a-f]+)?';/.test(app));
 
+group('#121 review: the native questions follow the language');
+{
+  const read = f => fs.readFileSync(path.join(SRC, f), 'utf8');
+  const sh = read('shell.js');
+  const at = sh.indexOf('const ask = ');
+  const ask = new Function(sh.slice(at, sh.indexOf(';\n', at) + 1) + '\nreturn ask;')();
+  const Q = ['Delete every wallet from this device? Only their recovery phrases can bring them back.',
+    'Forget this wallet? Only its recovery phrase can bring it back.', 'Name for this wallet', 'Stop watching {a}?',
+    'Remove {a} from this device? Only its recovery phrase can bring it back.', 'Relayer address (https://...)'];
+  ok('before i18n.js loads: English', ask(Q[0]) === Q[0] && ask(Q[3], { a: 'Send' }) === 'Stop watching Send?');
+  ok('i18n.js gives it the dictionary', /ask\.in = s => \(LANG !== 'en' && DICT\[LANG\]\[s\]\) \|\| s;/.test(read('i18n.js')));
+  for (const l of LANGS.slice(1)) {
+    ask.in = s => DICT[l.code][s] || s;
+    ok(l.code + ': all six are translated', Q.every(q => DICT[l.code][q] && ask(q) !== q), Q.filter(q => !DICT[l.code][q]).join());
+    ok(l.code + ': a wallet named "Send" or "$& {a}" keeps its name', ask(Q[4], { a: 'Send' }).includes('Send') && ask(Q[4], { a: '$& {a}' }).includes('$& {a}'));
+    ok(l.code + ': one wallet and all wallets are two different questions', ask(Q[0]) !== ask(Q[1]));
+  }
+  // the real remove handler of wallets.js, up to the native dialog: what confirm() is given
+  {
+    const wl = read('wallets.js');
+    const i = wl.indexOf("const rm = e.target.closest('[data-remove]');");
+    const body = wl.slice(i, wl.indexOf('const was = ', i)) + 'return "went on"; }';
+    const asked = async (lang, w) => {
+      let got = null;
+      ask.in = s => DICT[lang][s] || s;
+      const e = { target: { closest: () => ({ dataset: { remove: w.id } }) } };
+      const run = new (Object.getPrototypeOf(async () => {}).constructor)('e', 'wallets', 'ask', 'confirm', body);
+      const after = await run(e, () => [w], ask, m => { got = m; return false; });
+      return { got, stopped: after === undefined };
+    };
+    const watched = { id: 'w1', name: 'Mon compte', watch: true }, keyed = { id: 'w2', name: 'Send', watch: false };
+    const a = await asked('fr', watched), b = await asked('fr', keyed);
+    ok('French, a watched address: the dialog is in French, the name as entered', a.got === 'Arrêter de suivre Mon compte ?' && a.stopped, a.got);
+    ok('French, a wallet with a key named "Send": in French, still "Send"', b.got === 'Retirer Send de cet appareil ? Seule sa phrase de récupération peut le ramener.' && b.stopped, b.got);
+    for (const l of LANGS.slice(1)) {
+      const x = await asked(l.code, { id: 'x', name: 'Close', watch: true }), y = await asked(l.code, { id: 'y', name: 'Close', watch: false });
+      ok(l.code + ': both dialogs translated, a wallet named "Close" kept', x.got.includes('Close') && y.got.includes('Close') && !/Stop watching|recovery phrase/.test(x.got + y.got), x.got + ' | ' + y.got);
+    }
+  }
+  // no native question left with a bare English text
+  const bare = [];
+  for (const f of fs.readdirSync(SRC).filter(f => f.endsWith('.js'))) for (const m of read(f).matchAll(/\b(?:confirm|prompt|alert)\(\s*['"`][^)]*/g)) bare.push(f + ': ' + m[0].slice(0, 60));
+  ok('every confirm() and prompt() goes through ask()', bare.length === 0, bare.join('\n'));
+  ok('the questions in the code are the dictionary\'s keys', Q.every(q => ['boot.js', 'wallets.js', 'gram.js'].some(f => read(f).includes("ask('" + q + "'"))));
+}
+
 group('Core assets');
 const core = fs.readFileSync(path.join(SRC, 'core.js'), 'utf8');
 ok('a cell is rewritten only when what this module would write changes (no repaint loop)',

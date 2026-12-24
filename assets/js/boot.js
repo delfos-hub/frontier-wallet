@@ -3,7 +3,7 @@ import { finish } from './crypto.js';
 import { PIN_LEN, digitsOnly, dots, focusPin, weakPin } from './onboarding.js';
 // base was never imported here, so checking a watch address threw on every
 // address and the catch reported it as a bad checksum
-import { $, base, bip39, buzz, dropKeyboard, go, libs, report, tap, tg } from './shell.js';
+import { $, ask, base, bip39, buzz, dropKeyboard, go, libs, report, tap, tg } from './shell.js';
 import { S } from './state.js';
 import { activeId, addWatch, clearBook, decryptSeed, loadBook, removeWallet, saveWallet, short, showStore, Store, wallets } from './storage.js';
 import { dropWallet } from './sync.js';
@@ -230,7 +230,7 @@ setInterval(() => {
 }, 30 * 1000);
 
 $('#btn-reset').addEventListener('click', async () => {
-  if (!confirm('Delete every wallet from this device? Only their recovery phrases can bring them back.')) return;
+  if (!confirm(ask('Delete every wallet from this device? Only their recovery phrases can bring them back.'))) return;
   for (const w of wallets()) await dropWallet(w.addr);
   await clearBook();
   S.MNEMONIC = null; S.PASS = null;
@@ -240,7 +240,7 @@ $('#btn-reset').addEventListener('click', async () => {
 
 // the wallet on the unlock screen only; the others stay
 $('#btn-forget').addEventListener('click', async () => {
-  if (!confirm('Forget this wallet? Only its recovery phrase can bring it back.')) return;
+  if (!confirm(ask('Forget this wallet? Only its recovery phrase can bring it back.'))) return;
   const id = activeId(), w = wallets().find(x => x.id === id);
   if (w && !wallets().some(x => x.id !== id && x.addr === w.addr)) await dropWallet(w.addr);
   await removeWallet(id);
