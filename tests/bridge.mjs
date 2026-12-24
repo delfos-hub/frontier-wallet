@@ -88,7 +88,7 @@ ok('an empty field is no error', B.amountErr('', 'en') === '');
   const chains = { ethereum: { kind: 'evm', domain: 1 } };
   // stand-ins for the network, the screen and the debounce
   const make = new Function('smartQ', 'ROUTES', 'CHAINS', 'MAILBOX', 'b58hex', 'F', 'quoteKey', 'toMicro', 'drawNums', 'drawBal', 'setTimeout', 'clearTimeout',
-    [Q, H, Fo, M, FV, G, 'const QUOTE = gate(); let qTimer = null;', RQ].join('\n') +
+    ['const PAUSED = false;', Q, H, Fo, M, FV, G, 'const QUOTE = gate(); let qTimer = null;', RQ].join('\n') +
     '\nreturn { quote, hookOf, feeOf, maxOff, feeView, requote };');
   function rig(answers){
     const F = { tok: 'LUNC', chain: 'ethereum', amount: '100', fee: null, feeKey: '', feeErr: false };
@@ -176,7 +176,7 @@ ok('an empty field is no error', B.amountErr('', 'en') === '');
 
 // 5. the real balance read, with the user faster than the node (audit C050)
 {
-  const code = [lift('const DEC ='), lift('const showRaw ='), lift('function gate('), lift('function feeView('), lift('const balKey ='), lift('const balReady ='),
+  const code = ['const PAUSED = false;', lift('const DEC ='), lift('const showRaw ='), lift('function gate('), lift('function feeView('), lift('const balKey ='), lift('const balReady ='),
     lift('function maxOff('), lift('function drawBal('), 'const fromMicro = n => showRaw(n, "en"), BAL = gate();', lift('async function loadBal(')].join('\n');
   const make = new Function('F', 'addrOf', 'bankOf', '$', 'ROUTES', 'quoteKey', 'formatRaw', 'currentLang', code + '\nreturn { loadBal, balReady };');
   const A = 'terra1aaa', W = 'terra1bbb';
@@ -233,6 +233,26 @@ ok('opening the Bridge reads the balance again (a wallet change goes to Home fir
 ok('MAX waits for a current balance', /if \(!balReady\(\)\) return;/.test(src));
 ok('no fallback hook and no silent fee filter left', !/catch \(e\) \{\}\s*\n\s*const d = await smartQ\(MAILBOX/.test(src) && !/\.filter\(c => c\.denom === 'uluna'\)/.test(src));
 ok('MAX is drawn through maxOff', /mx\.disabled = maxOff\(F, quoteKey\(\), balReady\(\)\)/.test(src));
+
+// 6. paused on 24 Dec 2026: no quote, no form, no promise that the coins are backed
+{
+  ok('paused', /^const PAUSED = true;/m.test(src));
+  let asked = 0;
+  const run = new Function('PAUSED', 'F', 'QUOTE', 'BAL', 'drawBal', 'drawNums', 'quoteKey', 'balKey', 'addrOf', 'toMicro', 'quote', 'bankOf', 'ROUTES', 'setTimeout', 'clearTimeout',
+    'let qTimer;' + lift('function requote(') + lift('async function loadBal(') + '\nreturn { requote, loadBal };');
+  const g = { take: () => ({}), ok: () => true }, hit = async () => { asked++; return 1n; };
+  const go = async P => { asked = 0; const later = []; const R = run(P, { tok: 'LUNC', chain: 'bsc' }, g, g, () => {}, () => {}, () => '', () => '', () => 'terra1me', () => 1n, hit, hit, { LUNC: { denom: 'uluna' } }, f => later.push(f), () => {});
+    R.requote(); await R.loadBal(); for (const f of later) await f(); return asked; };
+  ok('paused: neither the fee nor the balance is asked for', await go(true) === 0);
+  ok('(not paused, both are)', await go(false) === 2);
+  ok('the notice says what happened, and that the wallet is not affected', /class="br-stop" role="note"/.test(src) && /reserve behind this bridge on Terra Classic was found empty/.test(src) && /in your own wallet on Terra Classic are not affected/.test(src));
+  ok('no fixed text promises the backing any more, paused or not', !/1:1|backed/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')));
+  ok('the form is disabled, not only hidden', /if \(PAUSED\) sec\.querySelectorAll\('\.br-form input, \.br-form button'\)/.test(src));
+  const { DICT } = await import('../assets/js/i18n-dict.js');
+  const texts = ['Transfers are paused', 'Paused', 'LUNC and USTC, every network', 'Hyperlane routes between Terra Classic and other networks'].concat(
+    [...src.slice(src.indexOf('br-stop')).matchAll(/<p>([^<]+)<\/p>/g)].slice(0, 3).map(m => m[1]), ['Frontier sends nothing over these routes. The coins locked for each one are read live from the chain.']);
+  for (const l of ['ru', 'fr', 'it', 'es', 'tr']) { const miss = texts.filter(t => !(t in DICT[l])); ok(l + ': the pause texts are translated', !miss.length, miss.join(' | ')); }
+}
 
 // the rail (Nans's idea): a soft streak gliding down the left edge, quiet under reduced motion
 ok('rail: the streak runs down the left of the column', /class="br-rail" aria-hidden="true"><i><\/i><\/span>/.test(src) && /railH\(\);/.test(src));
