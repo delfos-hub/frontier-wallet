@@ -1407,6 +1407,12 @@ Object.assign(EXTRA, {
   'some TRX of energy and bandwidth, paid by the signing wallet': ['некоторое количество TRX на энергию и пропускную способность. Платит кошелёк, который подписывает транзакцию', 'un montant en TRX pour l’énergie et la bande passante. Le portefeuille signataire paie ces frais', 'un importo in TRX per energia e larghezza di banda. Paga il portafoglio firmatario', 'una cantidad en TRX por energía y ancho de banda. Paga la billetera firmante', 'enerji ve bant genişliği için bir miktar TRX. Ücreti imzalayan cüzdan öder'],
   'from {V} · {a} of {b} days': ['от {V} · {a} из {b} {b|дня|дней|дней}', 'de {V} · {a} sur {b} jours', 'da {V} · {a} di {b} giorni', 'de {V} · {a} de {b} días', '{V} · {b} günün {a}. günü'],
 });
+// Why the offers service starts no new USDT deal (DEC05).
+
+Object.assign(EXTRA, {
+  'part|Tron network fees are too high right now': ['сейчас слишком высокие комиссии сети Tron', 'les frais du réseau Tron sont trop élevés en ce moment', 'in questo momento le commissioni della rete Tron sono troppo alte', 'las comisiones de la red Tron son demasiado altas en este momento', 'Tron ağ ücretleri şu anda çok yüksek'],
+  'part|the relayer is waiting for more TRX': ['ретранслятор ожидает пополнения TRX', 'le relais attend un réapprovisionnement en TRX', 'il relayer è in attesa di altri TRX', 'el retransmisor espera más TRX', 'aktarıcı TRX takviyesi bekliyor'],
+});
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 
