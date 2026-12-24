@@ -1101,6 +1101,22 @@ group('audit C022: the relayer’s answer is read, a hold is shown as a hold');
       const then = K.buy().problem || '';
       ok('a saved "claim yourself" is replaced on the round after the button goes', /claim the LUNC yourself now/.test(first) && !/yourself/.test(then) && /Get my USDT back/.test(then), first + ' | ' + then);
     }
+    // #119 review 2: three rounds on the card itself, the middle one with the lock unreadable
+    for (const down of [false, true]) {
+      const realNow = Date.now, end = t0() + 160;
+      let read = async () => ({ data: { status: 'open', timeout: end, hash: 'ab'.repeat(32), recipient: A } });
+      const good = read;
+      const K = load({ buys: claiming({ terraTimeout: end, relay: down ? 'accepted' : null }), fetch: async () => { throw new Error('down'); }, api: async () => ({}), getJSON: async u => read(u) });
+      const card = async () => { await K.M.watchBuys(); const h = K.html(); return { h, asks: /claim the LUNC yourself (now|when)/.test(h), button: /tr-selfclaim/.test(h), unsure: /still needs confirmation/.test(h) }; };
+      const a = await card();
+      let b, c;
+      Date.now = () => realNow() + 20000;
+      try { read = async () => { throw new Error('lcd'); }; b = await card(); read = good; c = await card(); } finally { Date.now = realNow; }
+      const what = down ? 'the relayer unreachable' : 'not handed over';
+      ok(what + ', time left: instruction and button on the card', a.asks && a.button && !a.unsure, a.h);
+      ok(what + ', past the cut and the lock cannot be read: neither, and it says so', !b.asks && !b.button && b.unsure && /USDT comes back/.test(b.h), b.h);
+      ok(what + ', read again: neither, nothing left to confirm', !c.asks && !c.button && !c.unsure && /USDT comes back/.test(c.h), c.h);
+    }
     // a watch-only wallet has no button at any time
     for (const down of [false, true]) {
       const W = load({ S: { ADDR: A, SAVED: { addr: A } }, buys: claiming({ terraTimeout: t0() + 250, relay: down ? 'accepted' : null }), fetch: async () => { throw new Error('down'); }, api: async () => ({}) });

@@ -44,7 +44,7 @@ async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, r
     NET: { tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, fetch: relay || (async () => ({ ok: true }))
   };
   const names = Object.keys(env);
-  const helpers = ['function handoffLeft(', 'function selfClaimOpen(', 'function lateClaimText(', 'function receiptOf(t){', 'async function claimReceipt(b){', 'function receiptFields(rc, me){', 'function needsReceipt(b){', 'async function readReceipt(me, id, b){'].map(h => lift(src, h)).join('\n');
+  const helpers = ['function handoffLeft(', 'function selfClaimOpen(', 'function lateClaimText(', 'function relayerDownText(', 'function receiptOf(t){', 'async function claimReceipt(b){', 'function receiptFields(rc, me){', 'function needsReceipt(b){', 'async function readReceipt(me, id, b){'].map(h => lift(src, h)).join('\n');
   const consts = src.slice(src.indexOf('const watchClaimText = '), src.indexOf('function lateClaimText('));
   const f = new Function(...names, consts + helpers + '\n' + lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
   await f();
@@ -211,6 +211,36 @@ ok('the relayer answered: the pair is marked handed', r.b.handed === true);
     const p = u.b.problem || '';
     ok(`DEC13: watch-only with 400 s left, ${what}: no "claim yourself", how to claim, by when, and when the GRAM comes back`,
       !/yourself/.test(p) && /watch-only here/.test(p) && p.includes(new Date((NOW + 100) * 1000).toLocaleString()) && p.includes(new Date(TON_END * 1000).toLocaleString()), p);
+  }
+  // #119 review 2: the instruction and the button come from the same check at every drawing, a round that cannot read the lock included (mainnet margin)
+  {
+    const NOW0 = 1797000000, END = NOW0 + 31 * 60, TON = NOW0 + 20 * 3600;
+    const steps = async (buy, canSign, downRelay) => {
+      let clock = NOW0, lcd = null;
+      const st = { [ID]: Object.assign({ stage: 'claiming', terraLockId: 7, secret: 'ab', timeout: TON, since: NOW0 - 600, lunc: '10', gram: '5' }, buy) };
+      const env = { WATCHING_BUYS: false, document: { hidden: false }, REFUSAL_FINAL_SEC: 120, now: () => clock, addrOf: () => ME, buysOf: () => st,
+        saveBuyOf: (a, id, v) => { st[id] = Object.assign({}, st[id], v); }, saveBuy: () => {}, readLock: async () => OPEN, api: async () => ({}), notify: () => {}, drawBuys: () => {},
+        sellerLockOk: async () => [], chime: () => {}, buzz: () => {}, load: () => {}, getJSON: async () => { if (lcd instanceof Error) throw lcd; return lcd; },
+        relayerUrl: () => 'https://relayer.test', human: x => String(x), CLAIM_MARGIN: 3600, HANDOFF_ALLOWANCE: 60, CHAIN_SKEW: 0, canSign: () => canSign, CLAIM_FEE_MAX: 1, BAL: null,
+        NET: { name: 'mainnet', chain: 'columbus-5', tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, esc: x => String(x), fetch: async () => { if (downRelay) throw new Error('down'); throw new Error('not to be called'); } };
+      const code = src.slice(src.indexOf('const watchClaimText = '), src.indexOf('function lateClaimText(')) +
+        ['function handoffLeft(', 'function selfClaimOpen(', 'function lateClaimText(', 'function relayerDownText(', 'function problemOf(', 'function problemHtml(', 'function selfClaimBtn(', 'async function watchBuys(){'].map(h => lift(src, h)).join('\n');
+      const M = new Function(...Object.keys(env), code + '\nreturn { watchBuys, card: b => problemHtml(ID_, b) + selfClaimBtn(ID_, b) };'.replace(/ID_/g, JSON.stringify(ID)))(...Object.values(env));
+      const at = async (min, answer) => { clock = END - min * 60; lcd = answer; await M.watchBuys(); const h = M.card(st[ID]); return { text: h, asks: /claim the LUNC yourself (now|when)/.test(h), button: /gx-selfclaim/.test(h), unsure: /still needs confirmation/.test(h) }; };
+      const good = { data: { status: 'open', timeout: END } };
+      return [await at(31, good), await at(29, new Error('lcd')), await at(29, good), await at(29, {})];
+    };
+    for (const [what, buy, down] of [['not handed over', {}, false], ['the relayer unreachable', { handed: true }, true]]) {
+      const [a, b, c, d] = await steps(buy, true, down);
+      ok('mainnet, ' + what + ', 31 min: instruction and button', a.asks && a.button && !a.unsure, a.text);
+      ok('29 min and the lock cannot be read: neither, and it says so', !b.asks && !b.button && b.unsure && /GRAM comes back/.test(b.text), b.text);
+      ok('29 min, read again: neither, nothing left to confirm', !c.asks && !c.button && !c.unsure && /GRAM comes back/.test(c.text), c.text);
+      ok('an answer with no lock in it counts as not read', !d.asks && !d.button && d.unsure, d.text);
+    }
+    const old = await steps({ problem: 'The seller\u2019s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.', terraTimeout: END }, true, false);
+    ok('a buy saved by the version before follows too', !old[1].asks && !old[1].button, old[1].text);
+    const watch = await steps({}, false, false);
+    ok('watch-only: no instruction to press a button at any step', watch.every(x => !/yourself/.test(x.text) && !x.button), watch.map(x => x.text).join(' | '));
   }
   // Nans's two cases on mainnet timings (margin 3600)
   {

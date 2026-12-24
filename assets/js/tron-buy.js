@@ -578,15 +578,31 @@ const lateClaimText = b => !claimLeft(b)
   ? 'The seller’s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here. Your USDT comes back' + usdtBackText(b) + ': Frontier then shows “Get my USDT back”.'
   : canSign() ? 'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.'
   : watchClaimText(b) + ' Otherwise your USDT comes back' + usdtBackText(b) + '.';
+// buys whose seller's lock could not be read on the last round (this session only)
+const UNREAD = new Set();
+const UNREAD_TEXT = 'The seller\u2019s lock could not be read just now, so this still needs confirmation. Frontier reads it again in a few seconds.';
+const relayerDownText = b => 'The relayer is not reachable; Frontier keeps trying.' + (b.terraTimeout && !claimLeft(b) ? ' It is too late to claim the LUNC yourself safely. If it is not claimed, your USDT comes back' + usdtBackText(b) + '.'
+  : canSign() ? ' If it stays down, claim the LUNC yourself when the button appears.'
+  : b.terraTimeout ? ' ' + watchClaimText(b) + ' If it is not claimed, your USDT comes back' + usdtBackText(b) + '.' : '');
+// What a card says about a claim in progress, worked out again at every
+// drawing from the reason kept (claimWhy), with the same check as the button:
+// a round that cannot read the lock leaves no "claim yourself now" without
+// its button (#119 review 2, the same as on GRAM).
+function problemOf(id, b){
+  if (b.stage !== 'claiming') return b.problem || '';
+  const why = b.claimWhy || (/claim the LUNC yourself (now|when)/.test(b.problem || '') ? 'late' : '');
+  const text = why === 'down' ? relayerDownText(b) : why && b.terraTimeout ? lateClaimText(b) : b.problem || '';
+  return UNREAD.has(id) ? (text ? text + ' ' : '') + UNREAD_TEXT : text;
+}
 async function handToRelayer(me, id, b){
   // the first handoff only with time for the relayer to take it (audit C027);
   // once the relayer holds the pair, a repeat is answered from its store
   if (!['accepted', 'retrying', 'held'].includes(b.relay) && b.terraTimeout && !TX.handoffLeft(b.terraTimeout, now(), CLAIM_MARGIN)) {
     const late = lateClaimText(b);
-    if (b.relay !== 'late' || b.problem !== late) saveBuyOf(me, id, { relay: 'late', problem: late });
+    if (b.relay !== 'late' || b.problem !== late || b.claimWhy !== 'late') saveBuyOf(me, id, { relay: 'late', problem: late, claimWhy: 'late' });
     return;
   }
-  let problem = null, relay = 'unavailable';
+  let problem = null, why = null, relay = 'unavailable';
   try {
     const r = await fetch(relayerUrl() + '/tron/claim', { method: 'POST', headers: { 'content-type': 'application/json' },
       signal: AbortSignal.timeout(15000), body: JSON.stringify({ terraLockId: b.terraLockId, lock: id, secret: b.secret }) });
@@ -594,11 +610,10 @@ async function handToRelayer(me, id, b){
     try { body = await r.json(); } catch (e) {}
     relay = TX.relayState(r.status, body);
     if (!r.ok) problem = r.status >= 500 || r.status === 429 ? 'The relayer is busy (' + r.status + '), trying again.' : 'The relayer refused: ' + ((body && body.error) || r.status);
-  } catch (e) { problem = 'The relayer is not reachable; Frontier keeps trying.' + (b.terraTimeout && !claimLeft(b) ? ' It is too late to claim the LUNC yourself safely. If it is not claimed, your USDT comes back' + usdtBackText(b) + '.'
-    : canSign() ? ' If it stays down, claim the LUNC yourself when the button appears.'
-    : b.terraTimeout ? ' ' + watchClaimText(b) + ' If it is not claimed, your USDT comes back' + usdtBackText(b) + '.' : ''); }
+  } catch (e) { problem = relayerDownText(b); why = 'down'; }
   const patch = {};
   if (problem !== (b.problem || null)) patch.problem = problem;
+  if (why !== (b.claimWhy || null)) patch.claimWhy = why;
   if (relay !== b.relay) patch.relay = relay;
   if (Object.keys(patch).length) saveBuyOf(me, id, patch);
 }
@@ -735,7 +750,9 @@ async function watchBuys(){
           } else if (t.status === 'unanswered' && b.stage === 'announced') saveBuyOf(me, id, { stage: 'unanswered' });
           else if (t.status === 'pending' && b.stage === 'unanswered') saveBuyOf(me, id, { stage: 'announced', problem: null });
         } else if (b.stage === 'claiming') {
-          const l = await terraLock(b.terraLockId);
+          let l;
+          try { l = await terraLock(b.terraLockId); } catch (e) { UNREAD.add(id); throw e; }
+          if (l && l.status) UNREAD.delete(id); else UNREAD.add(id);
           if (l.status === 'claimed') {
             // the LUNC is here (Terra says so); the seller's USDT is reported
             // only once Tron says the lock was claimed (#97 review 3)
@@ -821,7 +838,7 @@ function drawBuys(){
   $('#tr-buys-head').hidden = !ids.length;
   box.innerHTML = ids.map(id => {
     const b = all[id];
-    const step = STEP[b.stage];
+    const step = STEP[b.stage], problem = problemOf(id, b);
     const steps = step === undefined ? '' : '<div class="gx-steps">' + STEP_NAMES.map((n, k) => '<span class="' + (k < step ? 'ok' : k === step ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
     let btn = '';
     if (b.stage === 'unanswered' && b.refundable && now() >= Number(b.terms.timeout))
@@ -833,7 +850,7 @@ function drawBuys(){
       '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'USDT' }) + iconHTML({ sym: 'LUNC' }) + '</span>' +
       '<div class="gx-l"><b>' + human(b.lunc, 6) + ' LUNC for ' + usdtTxt(b.usdt) + ' USDT' + (FINAL[b.stage] ? ' · ' + FINAL[b.stage] : '') + '</b>' +
         '<span>' + esc(line(b)) + '</span>' + steps +
-        (b.problem ? '<div class="gx-problem">' + esc(b.problem) + '</div>' : '') + '</div>' + btn +
+        (problem ? '<div class="gx-problem">' + esc(problem) + '</div>' : '') + '</div>' + btn +
     '</div>';
   }).join('');
   paintIcons(box);
