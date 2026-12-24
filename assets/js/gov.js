@@ -501,7 +501,7 @@ function drawPhone(){
     return '<button class="gv-card gov-row" data-id="' + esc(p.id) + '" type="button">' +
       '<span class="gv-meta"><span class="gv-id">#' + esc(p.id) + '</span><span class="gv-kind">' + esc(kindOf(p)) + '</span>' +
         '<span class="gv-time">' + CLOCK + '<span>' + left(p.voting_end_time) + '</span></span></span>' +
-      '<span class="gv-title">' + esc(titleOf(p)) + '</span>' +
+      '<span class="gv-title" data-no-i18n>' + esc(titleOf(p)) + '</span>' +
       (s ? bar(s) + turnout(s, rulesFor(p, d.rules)) : '') +
       '<span class="gv-foot">' +
         (s ? '<span class="gv-verdict ' + (s.verdict.ok ? 'ok' : 'bad') + '">' + esc(s.verdict.text) + '</span>' : '<span></span>') +
@@ -517,7 +517,7 @@ function drawPhone(){
       const f = finalSplit(p);
       return '<button class="gv-row gov-row" data-id="' + esc(p.id) + '" data-old="1" type="button">' +
         '<span class="gv-st ' + esc(st) + '">' + (ST_ICON[st] || '') + '</span>' +
-        '<span class="gv-row-main"><span class="gv-title sm">' + esc(titleOf(p)) + '</span>' +
+        '<span class="gv-row-main"><span class="gv-title sm" data-no-i18n>' + esc(titleOf(p)) + '</span>' +
           '<span class="gv-sub">#' + esc(p.id) + ' \u00b7 ' + esc(kindOf(p)) + '</span>' +
           (f ? '<span class="gv-mini">' + bar(f) + '</span>' : '') + '</span>' +
         '<span class="gv-pill ' + esc(st) + '">' + esc(STATUS[p.status] || p.status) + '</span></button>';
@@ -626,7 +626,7 @@ function changesHTML(p){
     (p._slim ? '<p class="tiny gvd-todo" id="gov-ch-note">The details of these actions were not kept on this device. Reading them from the chain\u2026</p>' : '') +
     '<div class="gvd-ch">' + ch.map(x => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('') + '</div>' +
     (msgs.length && !p._slim ? '<details class="gvd-raw"><summary>Every action as data (' + msgs.length + ')</summary>' +
-      msgs.map((m, i) => '<details class="gvd-act" data-i="' + i + '"><summary>Action ' + (i + 1) + ' \u00b7 ' + esc(typeOf(m)) + '</summary><pre class="gov-text"></pre></details>').join('') +
+      msgs.map((m, i) => '<details class="gvd-act" data-i="' + i + '"><summary>Action ' + (i + 1) + ' \u00b7 ' + esc(typeOf(m)) + '</summary><pre class="gov-text" data-no-i18n></pre></details>').join('') +
       '</details>' : '') +
     '<p class="tiny gvd-src">Read from the proposal\u2019s messages.</p>';
 }
@@ -684,7 +684,7 @@ function drawDesk(){
         '<span class="gvd-meta"><span class="gv-id">#' + esc(p.id) + '</span><span class="gv-kind">' + esc(kindOf(p)) + '</span>' +
         (live ? '<span class="gv-time">' + CLOCK + '<span>' + left(p.voting_end_time) + '</span></span>'
               : '<span class="gv-pill ' + esc(st(p)) + '">' + esc(STATUS[p.status] || p.status) + '</span>') + '</span>' +
-        '<span class="gv-title">' + esc(titleOf(p)) + '</span>' + (s ? bar(s) : '') +
+        '<span class="gv-title" data-no-i18n>' + esc(titleOf(p)) + '</span>' + (s ? bar(s) : '') +
         '<span class="gvd-foot"><span>' + (live && s ? 'Turnout ' + s.turnout.toFixed(1) + '% of ' + (rulesFor(p, d.rules).quorum * 100).toFixed(0) + '%'
           : st(p) === 'deposit' ? 'Waiting for its deposit' : esc(when(p.voting_end_time).split(',')[0] || '')) + '</span>' +
         (live ? (mine ? '<b class="gvd-you ' + (my.split ? 'split' : (VOTE_C[mine] || '')) + '">You voted ' + esc(my.text) + '</b>'
@@ -819,7 +819,7 @@ function open(id){
   let txt = '';
   if (text) {
     const long = text.length > (desk ? 1200 : 700);
-    txt = '<div class="gov-text' + (long ? ' clip' : '') + '" id="gov-text">' + linkify(text, p.status !== 'PROPOSAL_STATUS_DEPOSIT_PERIOD') + '</div>' +
+    txt = '<div class="gov-text' + (long ? ' clip' : '') + '" id="gov-text" data-no-i18n>' + linkify(text, p.status !== 'PROPOSAL_STATUS_DEPOSIT_PERIOD') + '</div>' +
       (long ? '<button class="dust" id="gov-more" type="button">Show all</button>' : '');
   }
   let vote = '';
@@ -846,7 +846,7 @@ function open(id){
       [live || st === 'deposit' ? 'Voting ends' : 'Voting ended', p.voting_end_time]].filter(x => when(x[1]));
     const ch = changesOf(p);
     const at = ch.find(x => x[0] === 'At block');
-    host.innerHTML = '<section class="gvd-head ' + esc(st) + '">' + meta + '<h2>' + esc(titleOf(p)) + '</h2>' +
+    host.innerHTML = '<section class="gvd-head ' + esc(st) + '">' + meta + '<h2 data-no-i18n>' + esc(titleOf(p)) + '</h2>' +
         '<div class="gvd-dates">' + dates.concat(at ? [['Upgrade at block', at[1]]] : []).map(x =>
           '<div><span>' + x[0] + '</span><b>' + esc(x[0] === 'Upgrade at block' ? x[1] : when(x[1])) + '</b></div>').join('') + '</div>' +
         (!live && addrOf() && st !== 'deposit' ? '<div class="gvd-me" id="gov-me-ended"></div>' : '') + '</section>' +
@@ -861,7 +861,7 @@ function open(id){
         '<section class="gvd-card gvd-tcard"><div id="gov-voters"><div class="empty"><span class="spin"></span>Reading votes and comments</div></div></section>' : '');
   } else {
     host = $('#gov-sheet-body');
-    host.innerHTML = meta + '<h3 class="gov-title">' + esc(titleOf(p)) + '</h3>' + tally +
+    host.innerHTML = meta + '<h3 class="gov-title" data-no-i18n>' + esc(titleOf(p)) + '</h3>' + tally +
       (live ? '<div class="gv-ends">Ends ' + new Date(p.voting_end_time).toLocaleString(document.documentElement.lang || 'en-GB',
         { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '</div>' : '') +
       txt + vote + votersBox;
@@ -1012,9 +1012,9 @@ function voterListHTML(accs, votes, v, byAcc, known, filt, opened, total, weight
           : (v.stakeMiss && v.stakeMiss[a]) || v.step === 3 ? 'stake not read' : '\u2026';
         return '<div class="gov-voter' + (i >= 20 ? ' more' : '') + '" data-v="' + voterState(o, known) + '"' + (c ? ' data-m="1"' : '') + '>' +
           '<div class="gov-voter-top"><span class="gov-rank">' + (i + 1) + '</span>' + face(val ? val.name : a.slice(6), a, val && val.op, val && val.ident) +
-          '<span class="gov-who">' + esc(val ? val.name : shortAcc(a)) + '<small>' + stakeText + '</small></span>' +
+          '<span class="gov-who"><span data-no-i18n>' + esc(val ? val.name : shortAcc(a)) + '</span><small>' + stakeText + '</small></span>' +
             (v.split && v.split[a] ? '<b class="gov-v split">' + esc(splitText(v.split[a])) + '</b>' : tag(o)) + '</div>' +
-          (c ? '<div class="gov-memo">' + esc(c) + '</div>' : '') + '</div>';
+          (c ? '<div class="gov-memo" data-no-i18n>' + esc(c) + '</div>' : '') + '</div>';
       }).join('') + '</div>' +
       (accs.length > 20 && !opened ? '<button class="dust" id="gov-vals-all" type="button">Show all ' + accs.length + '</button>' : '');
 }
@@ -1222,7 +1222,7 @@ function paintTable(id, live, v, vals, T, again){
         return '<tr class="gvd-tr' + (c ? ' has' : '') + (isOpen ? ' open' : '') + '" data-a="' + esc(r.a) + '">' +
           '<td><span class="gvd-voter">' + (r.val ? '<span class="gvd-rank">' + r.rank + '</span>' + face(r.val.name, r.a, r.val.op, r.val.ident)
             : '<span class="gvd-rank d">D</span><span class="gv-ava gvd-del" style="--h:' + hue(r.a) + '"><em>' + esc(r.a.slice(6, 7).toUpperCase()) + '</em></span>') +
-            '<span class="gvd-vn"><b>' + esc(r.val ? r.val.name : shortAcc(r.a)) + '</b><small>' + (r.val ? 'Validator' : 'Delegator') + '</small></span></span></td>' +
+            '<span class="gvd-vn"><b data-no-i18n>' + esc(r.val ? r.val.name : shortAcc(r.a)) + '</b><small>' + (r.val ? 'Validator' : 'Delegator') + '</small></span></span></td>' +
           '<td class="r c-stake">' + stkHTML + '</td>' +
           // the stake again under the bar, shown only when its column is folded away
           '<td><span class="gvd-vp"' + (r.stake > 0n ? ' title="' + esc(big(r.stake)) + ' LUNC"' : '') + '><i style="width:' + vpBar(r.stake, bonded) + '%"></i><b>' + vpLabel(r.stake, bonded, p) + '</b></span>' +
@@ -1236,7 +1236,7 @@ function paintTable(id, live, v, vals, T, again){
             '<small class="gvd-when">' + (tx ? '<a class="gvd-hash" href="' + FINDER_TX + esc(tx.hash) + '" target="_blank" rel="noopener noreferrer" title="Transaction ' + esc(tx.hash) + '">' +
               esc(tx.time ? ago(tx.time) : tx.hash.slice(0, 8) + '\u2026') + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a>'
               : r.o && v.step < 2 ? '\u2026' : '') + '</small></td></tr>' +
-          (c ? '<tr class="gvd-memo-r"' + (isOpen ? '' : ' hidden') + '><td colspan="4"><div class="gvd-memo">' + esc(c) + '</div></td></tr>' : '');
+          (c ? '<tr class="gvd-memo-r"' + (isOpen ? '' : ' hidden') + '><td colspan="4"><div class="gvd-memo" data-no-i18n>' + esc(c) + '</div></td></tr>' : '');
       }).join('') + '</tbody></table></div>' : '<div class="empty">No votes match.</div>') +
     (list.length > shown.length ? '<button class="dust gvd-more" id="gvd-more" type="button">Show ' + Math.min(40, list.length - shown.length) + ' more' + (list.length - shown.length > 40 ? ' of ' + (list.length - shown.length) : '') + '</button>' : '');
 

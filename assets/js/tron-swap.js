@@ -25,7 +25,7 @@ import { S } from './state.js';
 import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
-import { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
+import { api, consent, say, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS } from './gram.js';
 import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor, luncBoundsFor } from './tron-htlc.js';
 
@@ -39,8 +39,11 @@ const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.to
 const sha256hex = async u => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', u)), b => b.toString(16).padStart(2, '0')).join('');
 const short = a => a && a.length > 16 ? a.slice(0, 8) + '…' + a.slice(-6) : (a || '');
 // micro-USDT as "12.5", LUNC per 1 USDT at a price in micro-USDT per 1M LUNC
-const usdtTxt = raw => human(raw, 6);
-const luncPerUsdt = price => Math.round(1e12 / Number(price)).toLocaleString('en-US');
+// an amount on screen, from its base units, every digit kept, in the separators of
+// the wallet's language (#123 review); what is signed is the base units themselves
+const amt = (raw, dec) => formatRaw(raw, dec, currentLang());
+const usdtTxt = raw => amt(raw, 6);
+const luncPerUsdt = price => amt(String(Math.round(1e12 / Number(price))), 0);
 
 const card = $('#xc-gram');
 const live = $('#xc-tron-live'), soon = $('#xc-tron-soon');
@@ -278,14 +281,14 @@ function homeMine(){
     s: 'They locked USDT on Tron · lock their LUNC within the answer window', go: 'Answer', hot: true };
   if (!d) {
     const run = ownDeals()[0];
-    if (run) d = { t: 'Selling ' + human(run.lunc, 6) + ' LUNC for ' + usdtTxt(run.usdt || (run.terms && run.terms.amount) || 0) + ' USDT',
+    if (run) d = { t: 'Selling ' + amt(run.lunc, 6) + ' LUNC for ' + usdtTxt(run.usdt || (run.terms && run.terms.amount) || 0) + ' USDT',
       s: (STATUS[run.lock_id] || {}).terra === 'claimed' ? 'The buyer claimed · your USDT is on its way' : 'Your LUNC is locked · waiting for the buyer to claim', go: 'Open' };
   }
   if (!d && MINE_LIVE.length) {
     const left = MINE_LIVE.reduce((a, o) => a + BigInt(o.remaining_lunc), 0n);
     const best = MINE_LIVE.slice().sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1))[0];
     d = { t: MINE_LIVE.length > 1 ? 'Your ' + MINE_LIVE.length + ' offers are live' : 'Your offer is live',
-      s: human(left, 6) + ' LUNC at 1 USDT = ' + luncPerUsdt(best.price) + ' LUNC · waiting for a buyer', go: 'Open' };
+      s: amt(left, 6) + ' LUNC at 1 USDT = ' + luncPerUsdt(best.price) + ' LUNC · waiting for a buyer', go: 'Open' };
   }
   box.hidden = !d;
   box.classList.toggle('hot', !!(d && d.hot));
@@ -347,7 +350,7 @@ async function load(){
     BAL_DOWN = bal === null;
     BAL = BAL_DOWN ? null : BigInt((bal.balance && bal.balance.amount) || '0');
     BAL_FOR = me;
-    $('#tr-bal').textContent = BAL_DOWN ? 'not available right now' : human(BAL, 6) + ' LUNC';
+    $('#tr-bal').textContent = BAL_DOWN ? 'not available right now' : amt(BAL, 6) + ' LUNC';
     const offers = book.offers || [];
     MY_OFFERS = offers.filter(o => o.maker === me);
     MY_LIVE = MY_OFFERS.reduce((s, o) => s + BigInt(o.remaining_lunc), 0n);
@@ -386,8 +389,8 @@ function drawOffers(){
   box.innerHTML = MY_OFFERS.map(o =>
     '<div class="gx-item tr-offer" data-offer="' + esc(o.id) + '">' +
       '<div class="gx-l"><b>1 USDT = ' + luncPerUsdt(o.price) + ' LUNC</b>' +
-        '<span>' + human(o.remaining_lunc, 6) + ' of ' + human(o.total_lunc, 6) + ' LUNC left · ' +
-        human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' per take · ends in ' + left(o.expires - now()) +
+        '<span>' + amt(o.remaining_lunc, 6) + ' of ' + amt(o.total_lunc, 6) + ' LUNC left · ' +
+        amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' per take · ends in ' + left(o.expires - now()) +
         ' · paid to ' + esc(short(o.maker_tron)) + '</span></div>' +
       '<button class="dust tr-cancel" type="button" data-id="' + esc(o.id) + '">cancel</button>' +
     '</div>').join('');
@@ -402,7 +405,7 @@ function drawBook(){
     const mine = o.maker === addrOf();
     return '<div class="gx-item' + (mine ? ' tr-own' : '') + '">' +
       '<div class="gx-l"><b>1 USDT = ' + luncPerUsdt(o.price) + ' LUNC</b>' +
-        '<span>' + human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' LUNC · ' +
+        '<span>' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC · ' +
         usdtTxt(usdtFor(o.min_lunc, o.price)) + '–' + usdtTxt(usdtFor(o.max_lunc, o.price)) + ' USDT · ends in ' + left(o.expires - now()) +
         ((s.answered || s.unanswered) ? ' · seller ' + (s.answered || 0) + ' answered, ' + (s.unanswered || 0) + ' missed' : '') + '</span></div>' +
       (mine ? '<span class="gx-tag tr-yours">your offer</span>' :
@@ -466,7 +469,7 @@ function drawTakes(){
   const deals = ownDeals().filter(o => !answering.some(t => t.lock_id === o.lock_id));
   const rows = [];
   const pair = '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'USDT' }) + iconHTML({ sym: 'LUNC' }) + '</span>';
-  const head = t => '<b>' + human(t.lunc, 6) + ' LUNC</b> for ' + usdtTxt(t.usdt || (t.terms && t.terms.amount) || 0) + ' USDT';
+  const head = t => '<b>' + amt(t.lunc, 6) + ' LUNC</b> for ' + usdtTxt(t.usdt || (t.terms && t.terms.amount) || 0) + ' USDT';
   for (const t of pending) {
     rows.push('<div class="gx-item gx-deal" data-lock="' + esc(t.lock_id) + '">' + pair +
       '<div class="gx-l">' + head(t) + '<span>' + (mineFor(t.lock_id).tx ? 'Your LUNC lock was sent from here (tx ' + esc(String(mineFor(t.lock_id).tx).slice(0, 10)) + '…) · check it to find its lock' : 'Waiting for your answer · ' + left(windowLeftOf(t)) + ' left') + '</span>' + stepper(1) + '</div>' +
@@ -532,7 +535,7 @@ async function followDeals(){
       if (st === 'refunded') {
         setFinal(d.lock_id, 'refunded', me); changed = true;
         if (was.terra === 'open') notify({ key: 'tron:back:' + d.lock_id, wallet: me, kind: 'info', icon: 'LUNC', label: 'Deal ended · USDT',
-          title: 'Your LUNC came back', text: 'The buyer did not claim in time, so the LUNC locked for them is back on your address: about ' + human(d.lunc, 6) + ' LUNC, ' + backNote() + '.' });
+          title: 'Your LUNC came back', text: 'The buyer did not claim in time, so the LUNC locked for them is back on your address: about ' + amt(d.lunc, 6) + ' LUNC, ' + backNote() + '.' });
         continue;
       }
       if (st !== 'claimed') continue;
@@ -542,12 +545,12 @@ async function followDeals(){
       if (ts === 'claimed') {
         setFinal(d.lock_id, 'claimed', me); changed = true;
         notify({ key: 'tron:done:' + d.lock_id, wallet: me, kind: 'success', icon: 'USDT', label: 'Deal done · USDT',
-          title: 'Sold ' + human(d.lunc, 6) + ' LUNC',
+          title: 'Sold ' + amt(d.lunc, 6) + ' LUNC',
           text: 'The buyer claimed the LUNC and ' + usdtTxt(d.usdt || (d.terms && d.terms.amount) || 0) + ' USDT was paid to your Tron address.' });
       } else if (ts === 'refunded') {
         setFinal(d.lock_id, 'lost', me); changed = true;
         notify({ key: 'tron:lost:' + d.lock_id, wallet: me, kind: 'warn', icon: 'USDT', label: 'Deal · USDT', title: 'The USDT was not released in time',
-          text: 'The buyer claimed ' + human(d.lunc, 6) + ' LUNC, but the Tron lock was refunded before the USDT was claimed for you. Contact the Delfos team with this deal.' });
+          text: 'The buyer claimed ' + amt(d.lunc, 6) + ' LUNC, but the Tron lock was refunded before the USDT was claimed for you. Contact the Delfos team with this deal.' });
       }
     }
   } finally { FOLLOWING = false; }
@@ -592,7 +595,7 @@ async function loadMarket(){
   } catch (e) {}
   const box = $('#tr-rates');
   if (!MARKET) box.innerHTML = '<span>Market prices are not available right now. You can still set the USDT amount yourself.</span>';
-  else box.innerHTML = '<b>1 USDT ≈ ' + Math.round(1 / MARKET).toLocaleString('en-US') + ' LUNC</b><span>LUNC $' +
+  else box.innerHTML = '<b>1 USDT ≈ ' + amt(String(Math.round(1 / MARKET)), 0) + ' LUNC</b><span>LUNC $' +
     MARKET.toPrecision(3) + ' · ' + MARKET_AT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span>';
   follow();
 }
@@ -674,7 +677,7 @@ function readForm(){
       const floor = bounds.lo;
       if (!minTxt && out.min < floor) out.min = floor;
       if (out.total < floor) out.errs.push('An offer must be worth at least ' + usdtTxt(lim.min) + ' USDT here.');
-      else if (out.min < floor) out.errs.push('The smallest part must be worth at least ' + usdtTxt(lim.min) + ' USDT (' + human(floor, 6) + ' LUNC at your price).');
+      else if (out.min < floor) out.errs.push('The smallest part must be worth at least ' + usdtTxt(lim.min) + ' USDT (' + amt(floor, 6) + ' LUNC at your price).');
     }
     if (lim.max) {
       const ceil = bounds.hi;
@@ -686,7 +689,7 @@ function readForm(){
   out.hours = HOURS;
   const av = available();
   if (BAL_DOWN && out.total > 0n) out.errs.push('Your LUNC balance on ' + NET.chain + ' could not be read, so no offer can be made against it yet. Press refresh to try again.');
-  if (av !== null && out.total > av) out.errs.push('You can offer up to ' + human(av, 6) + ' LUNC (balance after the burn tax, minus your other live Tron offers and takes waiting for you, and ' + human(GAS_RESERVE, 6) + ' LUNC kept for gas).');
+  if (av !== null && out.total > av) out.errs.push('You can offer up to ' + amt(av, 6) + ' LUNC (balance after the burn tax, minus your other live Tron offers and takes waiting for you, and ' + amt(GAS_RESERVE, 6) + ' LUNC kept for gas).');
   return out;
 }
 function summary(){
@@ -699,8 +702,8 @@ function summary(){
     const minUsdt = usdtFor(f.min, f.price);
     box.innerHTML =
       '<div><span>You receive</span><b>' + usdtTxt(f.usdt) + ' USDT on Tron</b></div>' +
-      '<div><span>Your rate</span><b>1 USDT = ' + Math.round(sell / get).toLocaleString('en-US') + ' LUNC' + esc(vs) + '</b></div>' +
-      '<div><span>Buyers take</span><b>any part from ' + human(f.min, 6) + ' LUNC (' + usdtTxt(minUsdt) + ' USDT)</b></div>' +
+      '<div><span>Your rate</span><b>1 USDT = ' + amt(String(Math.round(sell / get)), 0) + ' LUNC' + esc(vs) + '</b></div>' +
+      '<div><span>Buyers take</span><b>any part from ' + amt(f.min, 6) + ' LUNC (' + usdtTxt(minUsdt) + ' USDT)</b></div>' +
       '<div><span>Buyers pay</span><b>the Delfos fee (' + (TRON.fee_bps / 100) + '%, at least ' + usdtTxt(TRON.min_fee) + ' USDT) and the Tron network fee on top: you get the full amount</b></div>' +
       '<div><span>Live for</span><b>' + f.hours + ' h</b></div>';
     box.hidden = false;
@@ -721,7 +724,7 @@ function balanceProblem(who, total){
   if (LOADING) return 'Your LUNC balance is being read again, so this offer was not published. Publish once the balance shows.';
   if (BAL_DOWN || BAL === null || BAL_FOR !== who) return 'The balance, offers and deals for this wallet could not all be read, so this offer was not published. Press refresh to try again.';
   const av = available();
-  if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + human(av || 0n, 6) + ' LUNC now, so this offer was not published.';
+  if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + amt(av || 0n, 6) + ' LUNC now, so this offer was not published.';
   return '';
 }
 async function post(){
@@ -748,9 +751,9 @@ async function post(){
     price: String(f.price), expires: expires, nonce: hex(16)
   });
   const lines = [
-    ['You sell', human(f.total, 6) + ' LUNC'],
+    ['You sell', amt(f.total, 6) + ' LUNC'],
     ['You receive', 'up to ' + usdtTxt(usdtFor(f.total, f.price)) + ' USDT'],
-    ['Buyers take', 'from ' + human(f.min, 6) + ' LUNC'],
+    ['Buyers take', 'from ' + amt(f.min, 6) + ' LUNC'],
     ['USDT goes to', f.addr + ' (Tron)'],
     ['Ends', new Date(expires * 1000).toLocaleString()],
     ['Network', NET.chain + ' + Tron ' + (NET.name === 'testnet' ? 'Nile' : 'mainnet')]
@@ -776,7 +779,7 @@ async function post(){
     }, null, {
       steps: ['Signing the offer', 'Publishing it to buyers'],
       done: () => ({ title: 'Offer published',
-        text: 'Buyers see it now: ' + human(f.total, 6) + ' LUNC for up to ' + usdtTxt(usdtFor(f.total, f.price)) + ' USDT, paid to ' + short(f.addr) + '. When one locks USDT you hear a chime here.' })
+        text: 'Buyers see it now: ' + amt(f.total, 6) + ' LUNC for up to ' + usdtTxt(usdtFor(f.total, f.price)) + ' USDT, paid to ' + short(f.addr) + '. When one locks USDT you hear a chime here.' })
     });
     $('#tr-sell').value = ''; $('#tr-get').value = ''; $('#tr-min').value = ''; MODE = 0;
     await load();
@@ -797,7 +800,7 @@ async function cancel(e){
   const id = b.dataset.id;
   const o = MY_OFFERS.find(x => x.id === id);
   const payload = JSON.stringify({ type: 'htlc-offer-tron-cancel', v: 1, id: id });
-  const lines = o ? [['Offer', human(o.remaining_lunc, 6) + ' LUNC left of ' + human(o.total_lunc, 6)], ['Price', '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC']]
+  const lines = o ? [['Offer', amt(o.remaining_lunc, 6) + ' LUNC left of ' + amt(o.total_lunc, 6)], ['Price', '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC']]
                   : [['Offer', id.slice(0, 16) + '…']];
   try {
     await consent('Cancel this offer', lines, payload, async function (m, step) {
@@ -870,7 +873,7 @@ async function answerTake(t, b){
   try {
     if (had.id) {
       const payload = JSON.stringify({ type: 'htlc-take-locked', v: 2, network: NET.name, chain: 'tron', lock: t.lock_id, terra_lock_id: had.id });
-      await consent('Send your answer', [['Terra lock', '#' + had.id], ['For', human(t.lunc, 6) + ' LUNC to ' + short(t.taker_terra)]],
+      await consent('Send your answer', [['Terra lock', '#' + had.id], ['For', amt(t.lunc, 6) + ' LUNC to ' + short(t.taker_terra)]],
         payload, async function (m, st) { st(0); await report(t, had.id, m, who); }, null, {
           steps: ['Signing and sending your answer'],
           done: () => ({ title: 'Answer sent', text: 'The buyer can claim the LUNC now. The USDT is released to your Tron address when they do.' })
@@ -906,7 +909,7 @@ async function answerTake(t, b){
     say('#tr-status', 'Checking the buyer’s USDT lock on Tron…');
     const c = await check(t);
     if (c.problems.length) { say('#tr-status', 'Not answering: ' + c.problems.join('; ') + '.', true); buzz('error'); return; }
-    if (BAL !== null && BAL < c.gross) { say('#tr-status', 'You need ' + human(c.gross, 6) + ' LUNC on ' + NET.chain + ' for this lock.', true); return; }
+    if (BAL !== null && BAL < c.gross) { say('#tr-status', 'You need ' + amt(c.gross, 6) + ' LUNC on ' + NET.chain + ' for this lock.', true); return; }
     say('#tr-status', '');
     const p = TP;
     const step = { contract: NET.htlc, msg: { lock: { hash: t.hash, recipient: t.taker_terra, refund_to: null, timeout: c.timeout } },
@@ -914,8 +917,8 @@ async function answerTake(t, b){
     const fee = await feeFor([step]);
     const lines = [
       ['Buyer locked', usdtTxt(t.terms.amount) + ' USDT ✓ checked on Tron'],
-      ['You lock', human(c.gross, 6) + ' LUNC (incl. burn tax)'],
-      ['Buyer receives', human(t.lunc, 6) + ' LUNC'],
+      ['You lock', amt(c.gross, 6) + ' LUNC (incl. burn tax)'],
+      ['Buyer receives', amt(t.lunc, 6) + ' LUNC'],
       ['Buyer', t.taker_terra],
       ['USDT goes to', t.terms.recipient + ' (Tron)'],
       ['Claim until', 'about ' + new Date(c.timeout * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' (set when you sign)'],
@@ -945,9 +948,9 @@ async function answerTake(t, b){
       await report(t, id, m, who);
       return { id: id, timeout: step.msg.lock.timeout };
     }, 'A transaction: it locks your LUNC on ' + NET.chain + ' for this buyer, then signs your answer. If the buyer never claims, the LUNC comes back to you, ' + backNote() + '.', {
-      steps: ['Locking ' + human(c.gross, 6) + ' LUNC on ' + NET.chain, 'Waiting for the block', 'Sending your answer to the buyer'],
+      steps: ['Locking ' + amt(c.gross, 6) + ' LUNC on ' + NET.chain, 'Waiting for the block', 'Sending your answer to the buyer'],
       done: r => ({ title: 'Answered',
-        text: human(t.lunc, 6) + ' LUNC is locked for the buyer (lock #' + r.id + '). When they claim it, ' + usdtTxt(t.terms.amount) +
+        text: amt(t.lunc, 6) + ' LUNC is locked for the buyer (lock #' + r.id + '). When they claim it, ' + usdtTxt(t.terms.amount) +
           ' USDT is released to your Tron address. If they never do, the LUNC comes back to you after ' +
           new Date(r.timeout * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ', ' + backNote() + '.' })
     });
@@ -1021,7 +1024,7 @@ async function watchTakes(){
       notify({
         key: 'tron:take:' + t.lock_id, kind: 'info', theme: 'gram', live: true, icon: 'USDT', wallet: me,
         label: 'New buyer · USDT',
-        title: human(t.lunc, 6) + ' LUNC for ' + usdtTxt(t.usdt || t.terms.amount) + ' USDT',
+        title: amt(t.lunc, 6) + ' LUNC for ' + usdtTxt(t.usdt || t.terms.amount) + ' USDT',
         text: () => 'Answer within ' + left(windowLeftOf(t)) + ', or the take counts against your offer.',
         valid: () => windowLeftOf(t) > 0 && !mineFor(t.lock_id).id,
         actions: [{ label: 'Answer', primary: true, run: () => openDeal(t.lock_id, true) }]

@@ -7,10 +7,12 @@
 */
 import fs from 'fs';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
 import { luncBoundsFor } from '../assets/js/tron-htlc.js';
 
 const src = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
+const { formatRaw: REAL_FORMAT } = await import(pathToFileURL(path.resolve('assets/js/amount.js')).href);
 const A = 'terra1' + 'a'.repeat(38), B = 'terra1' + 'b'.repeat(38);
 const TA = 'T' + 'A'.repeat(33), TB = 'T' + 'B'.repeat(33);
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
@@ -44,7 +46,7 @@ function load(env){
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
     S, sendSwap: env.sendSwap || (async () => ({})), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
     notify: env.notify || (() => {}), dismiss: () => {},
-    currentLang: () => 'en', formatRaw: (r) => String(r), rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
+    currentLang: () => 'en', formatRaw: REAL_FORMAT, rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
     api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
     consent: env.consent || (async (title, lines, payload, run) => { consented.push(payload); (env.lines || []).push(lines); return run('m', () => {}); }),
     say: env.say ? (sel, text) => { P.el(sel.replace('#', '')).textContent = text; } : () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: env.feeFor || (async () => null), feeLine: () => ['Fee', '-'],
@@ -561,7 +563,7 @@ group('the Terra node down (17 Dec 2026) does not take the Tron screen with it')
   ok('nothing signed for it', !E.consented.some(x => /htlc-offer-tron/.test(x)));
   down = false;
   await E.M.load(); await flush();
-  ok('the node back: the balance shows and the notice goes', E.P.el('tr-bal').textContent === '9000 LUNC' && E.P.el('tr-status').textContent === '', E.P.el('tr-bal').textContent + ' | ' + E.P.el('tr-status').textContent);
+  ok('the node back: the balance shows and the notice goes', E.P.el('tr-bal').textContent === '9,000 LUNC' && E.P.el('tr-status').textContent === '', E.P.el('tr-bal').textContent + ' | ' + E.P.el('tr-status').textContent);
   ok('and the form no longer refuses for it', !E.M.readForm().errs.some(e => /could not be read/.test(e)));
 }
 
@@ -640,7 +642,7 @@ group('#104 review: another wallet opened while the policy loads');
   ok('B gets its own balance read', reads.join(',') === 'A,B', reads.join(','));
   ok('B\u2019s address replaces A\u2019s', E.P.el('tr-me').textContent === B.slice(0, 8) + '\u2026' + B.slice(-6), E.P.el('tr-me').textContent);
   ok('B\u2019s offers replace A\u2019s', /data-offer="ofB"/.test(E.P.el('tr-offers').innerHTML) && !/data-offer="ofA"/.test(E.P.el('tr-offers').innerHTML), E.P.el('tr-offers').innerHTML.slice(0, 80));
-  ok('B\u2019s balance shows', E.P.el('tr-bal').textContent === '7000 LUNC', E.P.el('tr-bal').textContent);
+  ok('B\u2019s balance shows', E.P.el('tr-bal').textContent === '7,000 LUNC', E.P.el('tr-bal').textContent);
 }
 
 group('#104: an incomplete refresh cannot leave a previous balance available for signing');
@@ -674,12 +676,12 @@ group('#104: an incomplete refresh cannot leave a previous balance available for
   let release;
   confirm = new Promise(r => { release = r; });
   const posting = E.M.post(); await flush();
-  ok('the review opened with 9000 LUNC and A’s offer', sheets.length === 1 && el('tr-bal').textContent === '9000 LUNC' && el('tr-offers').innerHTML.includes(A));
+  ok('the review opened with 9,000 LUNC and A’s offer', sheets.length === 1 && el('tr-bal').textContent === '9,000 LUNC' && el('tr-offers').innerHTML.includes(A));
   // The balance read succeeds with 1 LUNC. Only the takes endpoint is down.
   amount = '1000000'; fail = '/tron/takes';
   await E.M.load(); await flush();
   const blocked = () => el('tr-post').disabled && el('tr-max-btn').disabled;
-  ok('the incomplete read clears the old balance and disables Max and Publish', el('tr-bal').textContent !== '9000 LUNC' && blocked());
+  ok('the incomplete read clears the old balance and disables Max and Publish', el('tr-bal').textContent !== '9,000 LUNC' && blocked());
   release(); await posting; confirm = null;
   ok('the open review cannot sign or submit against the old balance', !sigs.length && !posts.length);
   const attempts = () => [sheets.length, sigs.length, posts.length].join('/');
@@ -694,7 +696,7 @@ group('#104: an incomplete refresh cannot leave a previous balance available for
   hold = new Promise(r => { release = r; });
   const pending = E.M.load(); await flush();
   E.S.ADDR = B; E.S.SAVED.addr = B; E.P.fire('frontier:wallet', { addr: B }); await flush();
-  const noA = () => el('tr-bal').textContent !== '9000 LUNC' && !el('tr-offers').innerHTML.includes(A) && !el('tr-book').innerHTML && blocked();
+  const noA = () => el('tr-bal').textContent !== '9,000 LUNC' && !el('tr-offers').innerHTML.includes(A) && !el('tr-book').innerHTML && blocked();
   ok('B sees nothing of A while A’s balance is still pending', noA());
   fail = '/tron/offers'; hold = null; release(); await pending; await flush();
   ok('B’s failed read cannot bring back A’s offer or balance', reads.slice(-2).join(',') === 'A,B' && noA());
@@ -702,7 +704,7 @@ group('#104: an incomplete refresh cannot leave a previous balance available for
   fill(); await E.M.post();
   ok('B cannot sign against A’s balance', attempts() === beforeB);
   fail = ''; amount = '7000000000'; await E.M.load(); await flush();
-  ok('a full refresh gives B its own balance and offers', el('tr-bal').textContent === '7000 LUNC' && el('tr-offers').innerHTML.includes(B) && !el('tr-post').disabled && !el('tr-max-btn').disabled);
+  ok('a full refresh gives B its own balance and offers', el('tr-bal').textContent === '7,000 LUNC' && el('tr-offers').innerHTML.includes(B) && !el('tr-post').disabled && !el('tr-max-btn').disabled);
   const nSigned = sigs.length, nPosted = posts.length;
   await E.M.post();
   ok('B can now sign and submit once', sigs.length === nSigned + 1 && sigs[nSigned] === B && posts.length === nPosted + 1);

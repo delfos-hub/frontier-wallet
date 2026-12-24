@@ -353,7 +353,7 @@ console.log('\nthe current vote, the phone list, missing stakes');
   check('coverage 1 of 2, Bob’s 99 LUNC is all of the known stake', ab4.known + ' of ' + ab4.all + ', ' + String(ab4.total), '1 of 2, 99000000');
 
   // the desktop table, rendered: each voter's own Voting stake cell
-  const deskSrc = pick('const big = raw =>', 'const ago = t =>') + pick('const FINDER_TX =', 'function paintTable(') +
+  const deskSrc = pick('const big = raw =>', 'const ago = t =>') + pick('const ago = t =>', 'const FINDER_TX =') + pick('const FINDER_TX =', 'function paintTable(') +
     pick('function paintTable(', '// a vote flow holds');
   const boxes = {};
   const el = () => ({ innerHTML: '', querySelectorAll: () => [], addEventListener(){} });
@@ -440,7 +440,7 @@ console.log('\nthe current vote, the phone list, missing stakes');
     const base = { memo: {}, split: {}, stake: {}, stakeMiss: {}, step: 2 };
     dels.forEach(a => { base.memo[a] = 'why'; });
     const phone = st => listLib.voterListHTML(dels, {}, st, {}, true, 'all', true, 1000000n, a => st.stake[a] || 0n);
-    const line = (html, a) => { const i = html.indexOf('>' + a + '<small>'); return i < 0 ? 'no row' : html.slice(i).match(/<small>([^<]*)<\/small>/)[1]; };
+    const line = (html, a) => { const i = html.indexOf('>' + a + '</span><small>'); return i < 0 ? 'no row' : html.slice(i).match(/<small>([^<]*)<\/small>/)[1]; };
     const pend = phone(base);
     check('phone: the first voter while the read is pending reads …', line(pend, 'd001'), '\u2026');
     // the read reaches the first 300; 99 LUNC for the first, an empty answer for the second
@@ -452,6 +452,35 @@ console.log('\nthe current vote, the phone list, missing stakes');
     check('phone: a successful empty delegation answer reads no stake', line(fin, 'd002'), 'no stake');
     check('phone: the 301st, past the 300 read, reads stake not read once reading ends', line(fin, 'd301'), 'stake not read');
     check('phone: a failed read says so even before the phase ends', line(phone(Object.assign({}, base, { stakeMiss: { d001: true } })), 'd001'), 'stake not read');
+  }
+
+  // #121 review: what voters wrote stays as written, on both layouts, while the
+  // interface and the real times around it change language
+  {
+    const { parse, translator } = await import('./minidom.mjs');
+    const show = await translator(path.resolve('assets/js'));
+    const names = ['Refund', 'just now'], said = { val1: '3 days ago', val2: 'Validator' };
+    const vals = { val1: { name: names[0], tokens: 1000000n, op: 'o1' }, val2: { name: names[1], tokens: 1000000n, op: 'o2' } };
+    const phone = listLib.voterListHTML(['val1', 'val2'], { val1: 'VOTE_OPTION_YES' }, { memo: said, split: {}, stake: {}, step: 3, stakeMiss: {} }, vals, true, 'all', false, 2000000n, () => 1000000n);
+    const st = { memo: { alice: said.val1, bob: said.val2 }, txv: { alice: 'VOTE_OPTION_YES', bob: 'VOTE_OPTION_NO' }, votes: {}, split: {}, step: 3, txok: true,
+      stake: { alice: 1000000n, bob: 1000000n }, stakeMiss: {}, tx: { alice: { hash: 'AB'.repeat(32), time: new Date(Date.now() - 5 * 864e5 - 60000).toISOString() } } };
+    desk.paintTable('10', false, st, [], T0(), () => {});
+    for (const [what, html, ui, time] of [['phone', phone, ['Voters', 'Not voted'], null], ['desktop', boxes['#gov-voters'].innerHTML, ['Voting stake', 'Voting power'], '5 days ago']]) {
+      const page = parse(html), first = page.all();
+      check(what + ': the comments are there to begin with', page.has(said.val1) && page.has(said.val2), true);
+      const bad = [];
+      for (const l of ['fr', 'ru', 'it', 'es', 'tr', 'fr']) {
+        show(page, l);
+        if (!page.has(said.val1) || !page.has(said.val2)) bad.push(l + ': comment ' + page.all().join('|'));
+        if (what === 'phone' && !names.every(n => page.has(n))) bad.push(l + ': a name');
+        if (ui.some(x => page.has(x))) bad.push(l + ': the interface stayed in English');
+        if (time && page.has(time)) bad.push(l + ': the time of the vote stayed in English');
+      }
+      check(what + ': comments and names as written, interface and times translated, in five languages', bad.join('; '), '');
+      if (time) check(what + ': the time of the vote in French', page.has('il y a 5 jours'), true);
+      check(what + ': back to English, as drawn', show(page, 'en').all().join('|'), first.join('|'));
+    }
+    check('titles and proposal texts are marked too', (gsrc.match(/class="(?:gv-title(?: sm)?|gov-title)" data-no-i18n/g) || []).length === 4 && /<h2 data-no-i18n>/.test(gsrc) && (gsrc.match(/class="gov-text[^>]*data-no-i18n/g) || []).length >= 1, true);
   }
 
   // the desktop voting-power cell: label and bar on one scale
