@@ -70,6 +70,8 @@ function plural(v, forms){
 function fill(tr, m, d){
   return tr.replace(/\{(\w+)(?:\|([^}]*))?\}/g, (x, n, forms) => {
     const v = m.groups[n];
+    // {V}: a name somebody chose (a validator), put in as it is, whatever it says
+    if (/^[A-Z]/.test(n)) return v;
     return forms ? plural(v, forms.split('|')) : (d[v] || part(v, d) || v);
   });
 }

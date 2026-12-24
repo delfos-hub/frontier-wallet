@@ -28,7 +28,7 @@ import { S } from './state.js';
 import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
-import { api, consent, say, human, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS,
+import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS,
   clockProblem } from './gram.js';
 import { pinTronPolicy, lockState, solidLockState, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
@@ -48,9 +48,12 @@ const now = () => Math.floor(Date.now() / 1000);
 const toHex = u => Array.from(u, b => b.toString(16).padStart(2, '0')).join('');
 const sha256hex = async u => toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', u)));
 const short = a => a && a.length > 16 ? a.slice(0, 8) + '…' + a.slice(-6) : (a || '');
-const usdtTxt = raw => human(raw, 6);
-const trxTxt = sun => human(sun, 6);
-const luncPerUsdt = price => Math.round(1e12 / Number(price)).toLocaleString('en-US');
+// an amount on screen, from its base units, every digit kept, in the separators of
+// the wallet's language (#123 review); what is signed is the base units themselves
+const amt = (raw, dec) => formatRaw(raw, dec, currentLang());
+const usdtTxt = raw => amt(raw, 6);
+const trxTxt = sun => amt(sun, 6);
+const luncPerUsdt = price => amt(String(Math.round(1e12 / Number(price))), 0);
 
 // TRX the paying address needs besides the network fee: the energy of the
 // approve (~23k) and the lock (~87k, up to ~112k for a new account) burnt at
@@ -156,7 +159,7 @@ async function openBuy(id){
   if (!o || !o.live) { say('#tr-status', 'This offer is no longer available.', true); return; }
   BUYING = o;
   $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
-  $('#tr-bb-range').textContent = 'From ' + human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' LUNC';
+  $('#tr-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
   $('#tr-bb-lunc').value = formatRaw(String(o.min_lunc), 6, currentLang(), { group: false });
   $('#tr-buybox').hidden = false;
   QUOTE = null;
@@ -220,8 +223,8 @@ function buyTerms(){
   const usdt = usdtFor(lunc > 0n ? lunc : 0n, o.price);
   const fee = tronFeeFor(TRON, usdt);
   const err = bad ? bad : !(lunc > 0n) ? 'Enter how much LUNC you want.'
-    : lunc < BigInt(o.min_lunc) ? 'This seller sells from ' + human(o.min_lunc, 6) + ' LUNC.'
-    : lunc > BigInt(o.max_lunc) ? 'This seller has ' + human(o.max_lunc, 6) + ' LUNC available.' : '';
+    : lunc < BigInt(o.min_lunc) ? 'This seller sells from ' + amt(o.min_lunc, 6) + ' LUNC.'
+    : lunc > BigInt(o.max_lunc) ? 'This seller has ' + amt(o.max_lunc, 6) + ' LUNC available.' : '';
   return { o: o, lunc: lunc, usdt: usdt, fee: fee, err: err };
 }
 function quote(){
@@ -248,7 +251,7 @@ function quote(){
       ? usdtTxt(q.fee) + ' USDT + about ' + trxTxt(c.trxSun) + ' TRX'
       : 'about ' + TX.usdTxt(c.feesUsd) + ', ' + TX.pctTxt(c.pct) + ' of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(live.trx_usd).toFixed(3) + ')') + '</b></div>' +
     '<div><span>Keep in the Tron wallet</span><b>' + (c ? 'at least ' + trxTxt(c.trxSun) + ' TRX for the network fee, approving and locking' : 'reading…') + '</b></div>' +
-    '<div><span>You receive</span><b>' + (q.lunc > 0n ? human(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
+    '<div><span>You receive</span><b>' + (q.lunc > 0n ? amt(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
   $('#tr-bb-msg').textContent = msg;
@@ -380,7 +383,7 @@ async function pay(){
     if (fresh.paused) { sayHere('#tr-bb-msg', 'New USDT buys are paused: ' + String(fresh.paused) + '. Nothing was paid.', true); return; }
     if (fresh.price !== q.o.price || fresh.maker_tron !== q.o.maker_tron) { sayHere('#tr-bb-msg', 'The seller changed this offer. Open it again before paying.', true); return; }
     if (BigInt(fresh.remaining_lunc) < q.lunc || BigInt(fresh.min_lunc) > q.lunc || Number(fresh.expires) < now() + p.answer_window_sec) {
-      sayHere('#tr-bb-msg', 'This offer cannot take ' + human(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); return;
+      sayHere('#tr-bb-msg', 'This offer cannot take ' + amt(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); return;
     }
     // the lock's timeout is worked out from this device's clock
     const clk = await clockProblem(true);
@@ -725,7 +728,7 @@ async function watchBuys(){
             // only once Tron says the lock was claimed (#97 review 3)
             saveBuyOf(me, id, { stage: 'received', problem: null });
             notify({ key: 'tron:bought:' + id, wallet: me, kind: 'success', icon: 'LUNC', label: 'Buy done · USDT',
-              title: 'Received ' + human(b.lunc, 6) + ' LUNC', text: 'It is on your Frontier address.' });
+              title: 'Received ' + amt(b.lunc, 6) + ' LUNC', text: 'It is on your Frontier address.' });
             document.dispatchEvent(new CustomEvent('frontier:tx', { detail: {} }));
             await sellerPaid(me, id);
           } else if (l.status === 'refunded' || (l.status === 'open' && now() >= Number(l.timeout))) {
@@ -784,8 +787,8 @@ function line(b){
     + 'This device does not hold the secret, so the LUNC cannot be claimed from here; your USDT can come back to ' + short(b.terms.refund_to) + ' after the Tron lock ends (' + clock(Number(b.terms.timeout)) + ').';
   if (b.stage === 'unanswered') return 'The seller did not answer. Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.');
   if (b.stage === 'refunding') return 'Refund sent. The USDT goes back to ' + short(b.terms.refund_to) + ' in a minute.';
-  if (b.stage === 'received') return 'Received ' + human(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';
-  if (b.stage === 'done') return 'Received ' + human(b.lunc, 6) + ' LUNC.' + (b.sellerPaid === true ? ' The seller got the USDT.' : '');
+  if (b.stage === 'received') return 'Received ' + amt(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';
+  if (b.stage === 'done') return 'Received ' + amt(b.lunc, 6) + ' LUNC.' + (b.sellerPaid === true ? ' The seller got the USDT.' : '');
   if (b.stage === 'refunded') return usdtTxt(backOf(b)) + ' USDT went back to ' + short(b.terms.refund_to) + '.';
   return 'Nothing was locked.';
 }
@@ -814,7 +817,7 @@ function drawBuys(){
     else if (FINAL[b.stage]) btn = '<button class="gx-link tr-close-buy" type="button" data-id="' + esc(id) + '">close</button>';
     return '<div class="gx-item gx-deal" data-buy="' + esc(id) + '">' +
       '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'USDT' }) + iconHTML({ sym: 'LUNC' }) + '</span>' +
-      '<div class="gx-l"><b>' + human(b.lunc, 6) + ' LUNC for ' + usdtTxt(b.usdt) + ' USDT' + (FINAL[b.stage] ? ' · ' + FINAL[b.stage] : '') + '</b>' +
+      '<div class="gx-l"><b>' + amt(b.lunc, 6) + ' LUNC for ' + usdtTxt(b.usdt) + ' USDT' + (FINAL[b.stage] ? ' · ' + FINAL[b.stage] : '') + '</b>' +
         '<span>' + esc(line(b)) + '</span>' + steps +
         (b.problem ? '<div class="gx-problem">' + esc(b.problem) + '</div>' : '') + '</div>' + btn +
     '</div>';
@@ -922,8 +925,8 @@ async function selfClaim(me, id, btn){
     // only when sending, and refuses a fee above it. It lets a fee through up
     // to 1.25x the one given, so the ceiling / 1.25 is given.
     const fee = Math.floor(CLAIM_FEE_MAX / 1.25);
-    await consent('Claim your LUNC', [['Terra lock', '#' + b.terraLockId], ['You receive', human(b.lunc, 6) + ' LUNC'], ['Paid to', short(me) + ' (this account)'],
-      ['Contract', short(NET.htlc)], ['Network fee', 'at most ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC']],
+    await consent('Claim your LUNC', [['Terra lock', '#' + b.terraLockId], ['You receive', amt(b.lunc, 6) + ' LUNC'], ['Paid to', short(me) + ' (this account)'],
+      ['Contract', short(NET.htlc)], ['Network fee', 'at most ' + amt(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC']],
       JSON.stringify({ claim: { id: b.terraLockId, secret: '(hidden: the secret kept on this device)' } }), async function (m, st) {
         st(0);
         // the review may have stayed open: the lock is read again, and the clock
@@ -942,7 +945,7 @@ async function selfClaim(me, id, btn){
         try { s2 = await sendSwap(me, [step], m, NET, '', fee); }
         catch (e) {
           if (/shown in the review/.test(String(e && e.message)))
-            throw new Error('the network fee is now above the ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC ceiling shown. Nothing was signed; try again in a minute.');
+            throw new Error('the network fee is now above the ' + amt(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC ceiling shown. Nothing was signed; try again in a minute.');
           throw e;
         }
         st(1);
@@ -950,7 +953,7 @@ async function selfClaim(me, id, btn){
         if (!res) throw new Error('the claim was sent but is not confirmed yet (tx ' + s2.hash.slice(0, 10) + '…). Refresh in a minute.');
       }, 'A transaction: it claims the LUNC locked for you, revealing the secret on ' + NET.chain + '. With it the relayer then releases the USDT to the seller.', {
         steps: ['Sending the claim', 'Waiting for the block'],
-        done: () => ({ title: 'LUNC claimed', text: human(b.lunc, 6) + ' LUNC is on your address.' })
+        done: () => ({ title: 'LUNC claimed', text: amt(b.lunc, 6) + ' LUNC is on your address.' })
       });
     watchBuys();
   } catch (e) { if (e && !e.shown && e.message !== 'cancelled') say('#tr-status', String(e.message || e), true); }
@@ -976,6 +979,14 @@ function start(){
   $('#tr-bb-pay').addEventListener('click', pay);
   $('#tr-buys').addEventListener('click', onBuys);
   document.addEventListener('frontier:wallet', () => { showRoom(addrOf()); drawBuys(); watchBuys(); });
+  // the amounts are written in the language's separators: another language draws
+  // them again, and a message on the form stays (#123 review)
+  document.addEventListener('frontier:lang', () => {
+    const m = $('#tr-bb-msg'), text = m.textContent, bad = m.classList.contains('bad');
+    quote();
+    if (text && !m.textContent) say('#tr-bb-msg', text, bad);
+    paintPay(); drawBuys();
+  });
   TW.restoreWalletConnect(TRON.walletconnect, NET.name).catch(() => {});
   drawBuys();
   setInterval(watchBuys, 10000);

@@ -270,7 +270,7 @@ function draw(){
         '<div><span>' + (i + 1) + '</span><b>' + x[0] + '</b><small>' + x[1] + '</small></div>').join('') + '</div>' +
       '<div class="head" style="margin:18px 4px 10px"><h2>Popular validators</h2><span class="stk-acts"><button class="stk-find" id="stk-find" type="button" aria-label="Search validators"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></button><button class="dust" id="stk-all" type="button">See all</button></span></div>' +
       top.map(v => '<button class="row stk-val stk-pop" data-val="' + esc(v.addr) + '" type="button">' + ico(v) +
-        '<div class="row-main"><div class="row-name">' + esc(v.name) + '</div><div class="row-amt">' +
+        '<div class="row-main"><div class="row-name" data-no-i18n>' + esc(v.name) + '</div><div class="row-amt">' +
         (Number(v.tokens * 10000n / total) / 100).toFixed(2) + '% of votes</div></div>' +
         '<div class="row-val"><div class="row-fiat">' + (v.rate * 100).toFixed(1) + '%</div><div class="row-sub">commission</div></div></button>').join('') +
       '<p class="tiny">Unstaking takes ' + UNBOND_DAYS + ' days. Moving stake to another validator is instant.</p>';
@@ -314,7 +314,7 @@ function draw(){
     const part = staked > 0n ? Number(r.amount * 1000n / staked) / 10 : 0;
     return '<div class="stk-card' + (bad ? ' bad' : '') + (open ? ' open' : '') + '" data-val="' + esc(r.val) + '">' +
       '<div class="stk-card-top">' + ico(v) +
-      '<div class="stk-card-mid"><div class="stk-card-name"><span>' + esc(v.name) + '</span>' +
+      '<div class="stk-card-mid"><div class="stk-card-name"><span data-no-i18n>' + esc(v.name) + '</span>' +
       '<em class="' + (bad ? 'bad' : 'ok') + '">' + (v.jailed ? 'Jailed' : !v.bonded ? 'Inactive' : 'Active') + '</em></div>' +
       '<small>' + (v.rate * 100).toFixed(1) + '% commission' + (APR != null && !bad ? ' \u00b7 you earn ~' + pctTxt(APR * (1 - v.rate)) : '') + '</small></div>' +
       '<div class="stk-card-val"><b>' + L(r.amount) + '</b><small class="g">+' + L(r.reward) + '</small></div></div>' +
@@ -429,7 +429,7 @@ function startPick(kind, from){
       const top = ranked.indexOf(v.addr) < 10;
       return '<button class="row stk-val" data-val="' + esc(v.addr) + '" type="button">' +
         ico(v) +
-        '<div class="row-main"><div class="row-name">' + esc(v.name) + (top ? ' <span class="stk-flag">top 10</span>' : '') + '</div>' +
+        '<div class="row-main"><div class="row-name"><span data-no-i18n>' + esc(v.name) + '</span>' + (top ? ' <span class="stk-flag">top 10</span>' : '') + '</div>' +
         '<div class="row-amt">' + share.toFixed(2) + '% of votes</div></div>' +
         '<div class="row-val"><div class="row-fiat">' + (v.rate * 100).toFixed(1) + '%</div><div class="row-sub">commission</div></div></button>';
     }).join('') || '<div class="empty">No validator matches.</div>';
@@ -487,7 +487,7 @@ function startAmount(f){
   const who = FLOW.kind === 'redelegate'
     ? esc(nameOf(FLOW.from)) + ' \u2192 ' + esc(nameOf(FLOW.to))
     : esc(nameOf(FLOW.validator));
-  view('<div class="p2p-lines"><div class="p2p-line"><span>Validator</span><b>' + who + '</b></div></div>' +
+  view('<div class="p2p-lines"><div class="p2p-line"><span>Validator</span><b data-no-i18n>' + who + '</b></div></div>' +
     '<div class="field"><label>Amount <span class="tiny">' + lim.label + ' ' + L(lim.max) + ' LUNC</span></label>' +
     '<div style="display:flex;gap:8px;align-items:center"><input id="stk-amt" type="text" inputmode="decimal" placeholder="0.000000" autocomplete="off" style="flex:1">' +
     '<button class="dust" id="stk-max" type="button">max</button></div>' +

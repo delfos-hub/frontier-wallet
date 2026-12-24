@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
+import { parse, translator } from './minidom.mjs';
 
 const SRC = path.resolve(process.argv[2] || 'assets/js');
 const ROOT = path.resolve(SRC, '..', '..');
@@ -214,6 +215,43 @@ group('#93 review: the page marks what is typed by people');
     /toggleAttribute\('data-no-i18n', !!w\.name\)/.test(wl) && (wl.match(/<span data-no-i18n>' \+ esc\(w\.name\)/g) || []).length === 2 && /n\.setAttribute\('data-no-i18n', ''\); n\.textContent = w\.name/.test(st));
   ok('marked text is skipped by the walker', /\[data-no-i18n\]/.test(i18n));
 }
+group('#123 review: a validator keeps its name on every staking screen, in every language');
+{
+  const src = fs.readFileSync(path.join(SRC, 'stake.js'), 'utf8').replace(/^import [\s\S]*?;\s*$/mg, '').replace(/^export \{[^}]*\};\s*$/mg, '');
+  // names that are also words of the interface, none of them on these screens
+  const NAMES = ['Send', 'Swap', 'Settings'];
+  const vals = NAMES.map((name, i) => ({ addr: 'terravaloper1' + String(i).repeat(38), name, rate: 0.05, tokens: BigInt(9 - i) * 10n ** 12n, jailed: false, bonded: true, ident: '' }));
+  const els = {};
+  const el = id => els[id] = els[id] || { id, innerHTML: '', textContent: '', value: '', hidden: false, dataset: {}, style: {}, addEventListener(){}, focus(){}, blur(){},
+    classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, querySelectorAll: () => [], querySelector: () => null, getAttribute: () => null };
+  const doc = { documentElement: { lang: 'en', classList: { contains: () => false } }, querySelectorAll: () => [], querySelector: () => null, getElementById: () => null, addEventListener(){}, body: el('body') };
+  const { formatRaw } = await import(pathToFileURL(path.join(SRC, 'amount.js')).href);
+  const deps = { LCD: '', amt: (r, d) => Number(r) / 10 ** d, fmt: n => String(n), getJSON: async () => ({}), prices: async () => ({}), $: s => el(s.slice(1)), buzz(){}, S: { ADDR: 'terra1me' },
+    luncRaw: () => 5e9, refreshBalances(){}, dryRunStake: async () => ({}), sendStake: async () => ({}), toRaw: x => x, currentLang: () => 'en', formatRaw, document: doc,
+    IntersectionObserver: class { observe(){} disconnect(){} }, MutationObserver: class { observe(){} disconnect(){} }, setTimeout: () => 0, fetch: async () => { throw new Error('no fetch'); }, localStorage: { getItem: () => null, setItem(){} }, navigator: {}, window: { addEventListener(){} } };
+  const M = new Function(...Object.keys(deps), src + '\nreturn { draw, startPick, startAmount, set: d => { DATA = d; } };')(...Object.values(deps));
+  const byAddr = Object.fromEntries(vals.map(v => [v.addr, v]));
+  const mine = { dels: vals.map(v => ({ val: v.addr, amount: 5000000n, reward: 2000000n })), unbonding: vals.map(v => ({ val: v.addr, amount: 1000000n, at: new Date(Date.now() + 18 * 86400000) })), vals, byAddr, bondedTotal: 10n ** 14n, restakeOk: true };
+  const tr = await translator(SRC);
+  const screens = {};
+  M.set(mine); M.draw(); screens['your validators and what is unstaking'] = [el('stk-body').innerHTML, 6];
+  M.set(Object.assign({}, mine, { dels: [], unbonding: [] })); M.draw(); screens['popular validators'] = [el('stk-body').innerHTML, 3];
+  M.set(mine); M.startPick('delegate'); await new Promise(r => setImmediate(r)); screens['the validator list'] = [el('stk-vals').innerHTML, 3];
+  M.startAmount({ kind: 'redelegate', from: vals[0].addr, to: vals[1].addr });
+  const sheet = Object.values(els).find(e => /p2p-line/.test(e.innerHTML)); screens['the amount step'] = [sheet ? sheet.innerHTML : '', 1];
+  for (const [name, [html, n]] of Object.entries(screens)) {
+    // the same page through every language, then back to English
+    const page = parse(html), en = page.all(), at = en.map((t, i) => i).filter(i => NAMES.some(x => en[i].includes(x)));
+    for (const lang of ['ru', 'fr', 'it', 'es', 'tr']) {
+      const got = tr(page, lang).all(), lost = at.filter(i => !NAMES.every(x => !en[i].includes(x) || got[i].includes(x))).map(i => en[i] + ' => ' + got[i]);
+      ok(lang + ', ' + name + ': the names stay', at.length === n && !lost.length, at.length + ' ' + JSON.stringify(lost));
+    }
+    ok('the language changed five times, then English: ' + name + ' as written', JSON.stringify(tr(page, 'en').all()) === JSON.stringify(en));
+  }
+  const line = parse('<small>from Send \u00b7 3 of 21 days</small>');
+  ok('the unstaking line: its words are translated, the name is not', tr(line, 'fr').all()[0] === 'de Send \u00b7 3 sur 21 jours', line.all()[0]);
+}
+
 group('#93 review: switching languages on the page');
 {
   const src = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
