@@ -1413,6 +1413,16 @@ Object.assign(EXTRA, {
   'part|Tron network fees are too high right now': ['сейчас слишком высокие комиссии сети Tron', 'les frais du réseau Tron sont trop élevés en ce moment', 'in questo momento le commissioni della rete Tron sono troppo alte', 'las comisiones de la red Tron son demasiado altas en este momento', 'Tron ağ ücretleri şu anda çok yüksek'],
   'part|the relayer is waiting for more TRX': ['ретранслятор ожидает пополнения TRX', 'le relais attend un réapprovisionnement en TRX', 'il relayer è in attesa di altri TRX', 'el retransmisor espera más TRX', 'aktarıcı TRX takviyesi bekliyor'],
 });
+// The last sentences of the late-claim cards (#119, #123 review 2).
+Object.assign(EXTRA, {
+  'The relayer kept the secret back: a lock is too close to its end to claim safely.': ['Ретранслятор не раскрыл секрет, так как одна из блокировок скоро истечёт и получить средства без риска уже нельзя.', 'Le relais a conservé le secret, car un blocage expire trop tôt pour une récupération sans risque.', 'Il relayer ha trattenuto il segreto perché un blocco scade troppo presto per riscuotere in sicurezza.', 'El retransmisor retuvo el secreto porque un bloqueo vence demasiado pronto para cobrar con seguridad.', 'Aktarıcı, kilitlerden birinin süresi güvenle alım yapılamayacak kadar kısa olduğu için gizli bilgiyi paylaşmadı.'],
+  'Claim the LUNC yourself now.': ['Заберите LUNC самостоятельно сейчас.', 'Récupérez vous-même les LUNC maintenant.', 'Riscuoti subito i LUNC in autonomia.', 'Cobra los LUNC por tu cuenta ahora.', 'LUNC’u şimdi kendiniz alın.'],
+  'The relayer confirmed earlier that it has the claim, but it cannot be asked right now: what became of it is not known yet.': ['Ретранслятор ранее подтвердил, что принял запрос, но сейчас он не отвечает. Результат пока неизвестен.', 'Le relais avait confirmé avoir reçu la demande, mais il ne répond pas pour le moment. Son issue n’est pas encore connue.', 'Il relayer aveva confermato di avere la richiesta, ma al momento non risponde. L’esito non è ancora noto.', 'El retransmisor había confirmado que tenía la solicitud, pero ahora no responde. Aún no se conoce el resultado.', 'Aktarıcı isteği aldığını daha önce onaylamıştı, ancak şu anda yanıt vermiyor. Sonuç henüz bilinmiyor.'],
+});
+// The limits of an offer, GRAM and USDT (#123 follow-up).
+Object.assign(EXTRA, {
+  'From {a} to {b} LUNC': ['От {a} до {b} LUNC', 'De {a} à {b} LUNC', 'Da {a} a {b} LUNC', 'De {a} a {b} LUNC', '{a} ile {b} LUNC arasında'],
+});
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 

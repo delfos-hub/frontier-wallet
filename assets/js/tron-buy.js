@@ -142,10 +142,40 @@ function holdForSigning(){
   return true;
 }
 function unhold(){
+  // a language chosen while the form was held
+  if (FORM_LANG && FORM_LANG !== currentLang()) setTimeout(relangForm, 0);
   SIGNING = null;
   $('#tr-bb-lunc').readOnly = false;
   if ($('#tr-status').textContent === SIGNING_MSG) say('#tr-status', '');
 }
+// the offer's rate and limits, in the separators of the language
+function offerHead(o){
+  FORM_LANG = currentLang();
+  $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
+  $('#tr-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
+}
+// The amount as last read from the field, { text, raw } (raw null when it was
+// not one amount), in the language the form was drawn in. Another language
+// writes the same number in its own separators; a text that could mean two
+// numbers stays refused until it is edited, or "12,345" would turn from a
+// question into 12.345 by itself (#123 review 2).
+let FORM_LANG = '', TYPED = null, UNCLEAR = '';
+function relangForm(){
+  if (!BUYING || SIGNING || FORM_LANG === currentLang()) return;
+  const f = $('#tr-bb-lunc'), t = TYPED && TYPED.text === f.value.trim() ? TYPED : null;
+  offerHead(BUYING);
+  if (t && t.raw !== null) f.value = formatRaw(t.raw, 6, currentLang(), { group: false });
+  else if (t && t.unclear) UNCLEAR = t.text;
+  const was = MSG, own = was.text === FORM_MSG;
+  quote();
+  // a message about a payment stays; the form's own is written again by quote()
+  if (was.text && !own && !MSG.text) tell(was.text, was.bad);
+}
+// FORM_MSG: what the form itself last said (quote()). MSG: the message under Pay
+// as it was written here, in English: the page may show its translation, which
+// no other language could be made from (#123 follow-up)
+let FORM_MSG = '', MSG = { text: '', bad: false };
+function tell(text, bad){ MSG = { text: text || '', bad: !!bad }; say('#tr-bb-msg', text, bad); }
 async function openBuy(id){
   if (holdForSigning()) return;
   const seq = ++OPEN_SEQ;
@@ -158,8 +188,8 @@ async function openBuy(id){
   if (seq !== OPEN_SEQ) return;
   if (!o || !o.live) { say('#tr-status', 'This offer is no longer available.', true); return; }
   BUYING = o;
-  $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
-  $('#tr-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
+  offerHead(o);
+  TYPED = null; UNCLEAR = '';
   $('#tr-bb-lunc').value = formatRaw(String(o.min_lunc), 6, currentLang(), { group: false });
   $('#tr-buybox').hidden = false;
   QUOTE = null;
@@ -220,7 +250,19 @@ function buyTerms(){
   const o = BUYING;
   if (!o) return null;
   let lunc, bad = '';
-  try { lunc = BigInt(toRaw($('#tr-bb-lunc').value.trim(), 6)); } catch (e) { lunc = 0n; if (e.code && e.code !== 'empty') bad = e.message; }
+  const text = $('#tr-bb-lunc').value.trim();
+  if (UNCLEAR && UNCLEAR === text) {
+    // the same question as amount.js asks, with this language's decimal
+    const whole = text.replace(/[^0-9]/g, ''), dec = formatRaw(whole, 3, currentLang(), { group: false });
+    lunc = 0n; bad = 'This could mean ' + whole + ' or ' + dec + '. Enter ' + whole + ' for the whole number or ' + dec + ' for the decimal amount.';
+  } else if (TYPED && TYPED.raw !== null && TYPED.text === text && FORM_LANG && FORM_LANG !== currentLang()) {
+    // still written in the form's own language (a change held back by a signature)
+    lunc = BigInt(TYPED.raw);
+  } else {
+    UNCLEAR = '';
+    try { lunc = BigInt(toRaw(text, 6)); TYPED = { text: text, raw: String(lunc) }; }
+    catch (e) { lunc = 0n; TYPED = { text: text, raw: null, unclear: e.code === 'ambiguous' }; if (e.code && e.code !== 'empty') bad = e.message; }
+  }
   const usdt = usdtFor(lunc > 0n ? lunc : 0n, o.price);
   const fee = tronFeeFor(TRON, usdt);
   const err = bad ? bad : !(lunc > 0n) ? 'Enter how much LUNC you want.'
@@ -255,9 +297,9 @@ function quote(){
     '<div><span>You receive</span><b>' + (q.lunc > 0n ? amt(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
-  $('#tr-bb-msg').textContent = msg;
-  $('#tr-bb-msg').classList.toggle('bad', !!q.err);
-  $('#tr-bb-pay').disabled = !!msg || nf === null || !relayerUrl();
+  FORM_MSG = msg;
+  tell(msg, !!q.err);
+  paintPay();
   $('#tr-bb-pay').textContent = w ? 'Pay with ' + w.name + (w.kind === 'walletconnect' ? ' (phone)' : '') : 'Pay with Tron wallet';
 }
 
@@ -294,14 +336,21 @@ const roomLeft = me => Math.max(0, (ROOM.at.get(me) || 0) - now());
 // and off for every wallet while a buy is being signed, whichever Terra
 // account started it: one Tron wallet, one prompt at a time (#102 review 6)
 const PAYING = new Set();
-function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
+// The one test for Pay, wherever it is painted from: the form can be paid (a
+// valid amount, both wallets, this offer's quote, a relayer), and nothing
+// holds it (#123 review 2)
+function payReady(){
+  const q = buyTerms();
+  return !!q && !q.err && !!addrOf() && !!TW.current() && !!QUOTE && QUOTE.offer === BUYING.id && !!relayerUrl();
+}
+function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = !payReady() || PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
 function showRoom(me){
   clearInterval(ROOM.timer); ROOM.timer = 0;
   const btn = $('#tr-bb-pay');
   if (!roomLeft(me)) {
     ROOM.at.delete(me);
     // another wallet's countdown leaves the screen with it; any other message stays
-    if (ROOM.shown) { say('#tr-bb-msg', ''); ROOM.shown = false; }
+    if (ROOM.shown) { tell(''); ROOM.shown = false; }
     paintPay();
     return;
   }
@@ -309,9 +358,9 @@ function showRoom(me){
   const tick = () => {
     if (addrOf() !== me) { clearInterval(ROOM.timer); return; }
     const left = roomLeft(me);
-    if (left <= 0) { clearInterval(ROOM.timer); ROOM.at.delete(me); ROOM.shown = false; paintPay(); say('#tr-bb-msg', 'You can press Pay again now.'); return; }
+    if (left <= 0) { clearInterval(ROOM.timer); ROOM.at.delete(me); ROOM.shown = false; paintPay(); tell('You can press Pay again now.'); return; }
     btn.disabled = true; ROOM.shown = true;
-    say('#tr-bb-msg', head + ' You can press Pay again in ' + mmss(left) + '. Nothing was paid.', true);
+    tell(head + ' You can press Pay again in ' + mmss(left) + '. Nothing was paid.', true);
   };
   tick();
   ROOM.timer = setInterval(tick, 1000);
@@ -332,7 +381,7 @@ async function waitForRoom(me, m){
     ROOM.at.delete(me);
     if (addrOf() !== me) return;
     showRoom(me);
-    say('#tr-bb-msg', head + ' Finish the ones under Your buys or wait for them to end, then press Pay again. Nothing was paid.', true);
+    tell(head + ' Finish the ones under Your buys or wait for them to end, then press Pay again. Nothing was paid.', true);
     return;
   }
   ROOM.at.set(me, at); ROOM.head.set(me, head);
@@ -359,7 +408,7 @@ async function pay(){
   const picked = BUYING;
   const saw = SHOWN && picked && SHOWN.offer === picked.id ? Object.assign({}, SHOWN) : null;
   const here = () => BUYING === picked;
-  const sayHere = (sel, m, bad) => { if (here()) say(sel, m, bad); };
+  const sayHere = (sel, m, bad) => { if (here()) { if (sel === '#tr-bb-msg') tell(m, bad); else say(sel, m, bad); } };
   const me = addrOf();
   const w = TW.current();
   const btn = $('#tr-bb-pay');
@@ -428,7 +477,9 @@ async function pay(){
     ALLOW = { addr: w.address, v: allowed };
     const cur = { fee: nf, energyPrice: qt.energy_price, need: q.usdt + q.fee, approve: cost.approve, allowed: allowed, trxSun: cost.trxSun, holdSun: cost.holdSun };
     const changes = seen ? quoteChanges(seen, cur) : [];
-    if (!shownCost || changes.length || cost.trxSun > shownCost.trxSun) {
+    // the TRX to keep counts on its own: with a lower relayer fee and dearer
+    // energy it goes up while the total goes down (#126 review)
+    if (!shownCost || changes.length || cost.trxSun > shownCost.trxSun || cost.holdSun > shownCost.holdSun) {
       quote();
       // the part that moved is named, with whether an approve is needed; nothing
       // is registered or signed before Pay is pressed again on the new total
@@ -598,10 +649,17 @@ function problemOf(id, b){
   const text = why === 'down' ? relayerDownText(b) : why && b.terraTimeout ? lateClaimText(b) : b.problem || '';
   return UNREAD.has(id) ? (text ? text + ' ' : '') + UNREAD_TEXT : text;
 }
+// Whether the relayer ever confirmed it holds this claim, kept apart from the
+// last try to reach it (`handed`, as on GRAM): a request that fails later does
+// not undo it, so the buy is never called "not handed over" again, and the
+// relayer is asked again whatever the time left (#119 review 3). A record from
+// before `handed` was kept has it only in its last answer.
+const CONFIRMED = ['accepted', 'retrying', 'held'];
+const handedOver = b => !!b.handed || CONFIRMED.includes(b.relay);
 async function handToRelayer(me, id, b){
   // the first handoff only with time for the relayer to take it (audit C027);
   // once the relayer holds the pair, a repeat is answered from its store
-  if (!['accepted', 'retrying', 'held'].includes(b.relay) && b.terraTimeout && !TX.handoffLeft(b.terraTimeout, now(), CLAIM_MARGIN)) {
+  if (!handedOver(b) && b.terraTimeout && !TX.handoffLeft(b.terraTimeout, now(), CLAIM_MARGIN)) {
     const late = lateClaimText(b);
     if (b.relay !== 'late' || b.problem !== late || b.claimWhy !== 'late') saveBuyOf(me, id, { relay: 'late', problem: late, claimWhy: 'late' });
     return;
@@ -618,7 +676,13 @@ async function handToRelayer(me, id, b){
   const patch = {};
   if (problem !== (b.problem || null)) patch.problem = problem;
   if (why !== (b.claimWhy || null)) patch.claimWhy = why;
-  if (relay !== b.relay) patch.relay = relay;
+  // an answer that confirms nothing leaves the last confirmed one in place,
+  // marked as not checked: what became of the claim is not known until the
+  // relayer answers again, or the seller's lock says it
+  const sure = CONFIRMED.includes(relay), handed = sure || handedOver(b);
+  if (handed && !b.handed) patch.handed = true;
+  if ((sure || !handed) && relay !== b.relay) patch.relay = relay;
+  if (handed && !sure !== !!b.unsure) patch.unsure = !sure;
   if (Object.keys(patch).length) saveBuyOf(me, id, patch);
 }
 
@@ -748,7 +812,7 @@ async function watchBuys(){
           if (t.status === 'locked' && fresh) {
             const problems = await sellerLock(b, t);
             if (problems.length) { saveBuyOf(me, id, { problem: 'The seller’s lock did not pass the check: ' + problems.join('; ') + '. The secret stays on this device; your USDT comes back after the timeout.' }); continue; }
-            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null });
+            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null, handed: false, unsure: false });
             buzz('success');
             await handToRelayer(me, id, buysOf(me)[id]);
           } else if (t.status === 'unanswered' && b.stage === 'announced') saveBuyOf(me, id, { stage: 'unanswered' });
@@ -811,6 +875,7 @@ function line(b){
   if (b.stage === 'claiming') {
     const ends = b.terraTimeout ? ' The seller’s lock ends at ' + clock(b.terraTimeout) + '.' : '';
     const head = 'The seller locked your LUNC and this wallet checked it ✓.';
+    if (b.unsure) return head + ' The relayer confirmed earlier that it has the claim, but it cannot be asked right now: what became of it is not known yet.' + ends;
     if (b.relay === 'held') return head + ' The relayer holds back and will not claim it: too little time is left to do it safely.' + ends +
       (selfClaimOk(b) ? ' Claim it yourself below before then.' : ' If it is not claimed, your USDT comes back after the Tron lock’s timeout (' + clock(Number(b.terms.timeout)) + ').');
     if (b.relay === 'accepted') return head + ' The relayer accepted the claim and is sending it.' + ends;
@@ -1009,19 +1074,15 @@ function start(){
   });
   $('#tr-book').addEventListener('click', e => { const b = e.target.closest('.tr-buy-btn'); if (b) openBuy(b.dataset.id); });
   $('#tr-bb-x').addEventListener('click', () => { if (holdForSigning()) return; $('#tr-buybox').hidden = true; BUYING = null; });
-  $('#tr-bb-max').addEventListener('click', () => { if (BUYING && !SIGNING) { $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
-  $('#tr-bb-lunc').addEventListener('input', quote);
+  $('#tr-bb-max').addEventListener('click', () => { if (BUYING && !SIGNING) { UNCLEAR = ''; $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
+  // any edit, like Max, is the buyer's own answer to an unclear amount
+  $('#tr-bb-lunc').addEventListener('input', () => { UNCLEAR = ''; quote(); });
   $('#tr-bb-pay').addEventListener('click', pay);
   $('#tr-buys').addEventListener('click', onBuys);
   document.addEventListener('frontier:wallet', () => { showRoom(addrOf()); drawBuys(); watchBuys(); });
   // the amounts are written in the language's separators: another language draws
-  // them again, and a message on the form stays (#123 review)
-  document.addEventListener('frontier:lang', () => {
-    const m = $('#tr-bb-msg'), text = m.textContent, bad = m.classList.contains('bad');
-    quote();
-    if (text && !m.textContent) say('#tr-bb-msg', text, bad);
-    paintPay(); drawBuys();
-  });
+  // the open form and the buys again
+  document.addEventListener('frontier:lang', () => { relangForm(); drawBuys(); });
   TW.restoreWalletConnect(TRON.walletconnect, NET.name).catch(() => {});
   drawBuys();
   setInterval(watchBuys, 10000);
