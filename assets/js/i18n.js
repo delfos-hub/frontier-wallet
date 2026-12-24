@@ -19,7 +19,7 @@
 
    The first choice follows Telegram's language when Frontier has it; after
    that the user's pick is kept on this device (fw:lang). */
-import { $, tap, tg } from './shell.js';
+import { $, ask, tap, tg } from './shell.js';
 import { LANGS, DICT } from './i18n-dict.js';
 
 const KEY = 'fw:lang';
@@ -187,6 +187,10 @@ function apply(code){
 
 // for modules that build text in code: t('Paid')
 function t(s){ return (LANG !== 'en' && lookup(s)) || s; }
+
+// native confirm() and prompt() texts (shell.js ask): the dictionary's own
+// entry only, its placeholders left for the caller to fill
+ask.in = s => (LANG !== 'en' && DICT[LANG][s]) || s;
 
 const sheet = $('#lang-sheet');
 const close = () => { if (sheet) sheet.hidden = true; };

@@ -10,7 +10,7 @@
    everything that would sign is switched off (body.is-watch), and the header
    says "Read only". Importing that address's phrase later turns it into a
    full wallet in place. */
-import { $, buzz, go, tap } from './shell.js';
+import { $, ask, buzz, go, tap } from './shell.js';
 import { S } from './state.js';
 import { activeId, removeWallet, renameWallet, setActive, short, wallets } from './storage.js';
 import { dots } from './onboarding.js';
@@ -114,7 +114,7 @@ $('#wl-list').addEventListener('click', async function (e) {
   const ren = e.target.closest('[data-rename]');
   if (ren) {
     const w = wallets().filter(x => x.id === ren.dataset.rename)[0];
-    const name = prompt('Name for this wallet', w ? w.name : '');
+    const name = prompt(ask('Name for this wallet'), w ? w.name : '');
     if (name !== null) { await renameWallet(ren.dataset.rename, name); header(); draw(); }
     return;
   }
@@ -122,8 +122,8 @@ $('#wl-list').addEventListener('click', async function (e) {
   if (rm) {
     const w = wallets().filter(x => x.id === rm.dataset.remove)[0];
     if (!w) return;
-    const msg = w.watch ? 'Stop watching ' + w.name + '?'
-      : 'Remove ' + w.name + ' from this device? Only its recovery phrase can bring it back.';
+    const msg = w.watch ? ask('Stop watching {a}?', { a: w.name })
+      : ask('Remove {a} from this device? Only its recovery phrase can bring it back.', { a: w.name });
     if (!confirm(msg)) return;
     const was = activeId() === w.id;
     // its server copy can be deleted only while its key is at hand

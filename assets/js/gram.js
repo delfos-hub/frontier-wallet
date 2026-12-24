@@ -15,7 +15,7 @@
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
-import { $, buzz, go, libs, report as report_ } from './shell.js';
+import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
 import { S } from './state.js';
 import { decryptSeed } from './storage.js';
 import { dryRunSwap, sendSwap, signArbitrary, toRaw } from './tx.js';
@@ -2462,7 +2462,7 @@ showRelayer();
 $('#gx-relay-edit').hidden = NET.name !== 'testnet';
 $('#gx-relay-edit').addEventListener('click', function(){
   if (NET.name !== 'testnet') return;
-  const v = prompt('Relayer address (https://...)', relayerUrl());
+  const v = prompt(ask('Relayer address (https://...)'), relayerUrl());
   if (v === null) return;
   try {
     // an empty answer goes back to the pinned address

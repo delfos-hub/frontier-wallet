@@ -905,6 +905,7 @@ Object.assign(EXTRA, {
   'Activity will show it once it lands.': ['Появится в «Активности», когда попадёт в блок.', 'Activité l’affichera une fois inclus.', 'Attività lo mostrerà quando sarà incluso.', 'Actividad lo mostrará cuando entre.', 'Bloğa girdiğinde Etkinlik’te görünür.'],
   'Raise it, or trade a smaller amount.': ['Увеличьте её или обменяйте меньшую сумму.', 'Augmentez-la, ou échangez un montant plus petit.', 'Aumentala, oppure scambia un importo minore.', 'Súbela, o intercambia una cantidad menor.', 'Artırın ya da daha küçük bir miktar takas edin.'],
   'Raise the tolerance, or trade a smaller amount.': ['Увеличьте допуск или обменяйте меньшую сумму.', 'Augmentez la tolérance, ou échangez un montant plus petit.', 'Aumenta la tolleranza, oppure scambia un importo minore.', 'Sube la tolerancia, o intercambia una cantidad menor.', 'Toleransı artırın ya da daha küçük bir miktar takas edin.'],
+  'Relayer address (https://...)': ['Адрес релеера (https://...)', 'Adresse du relayer (https://...)', 'Indirizzo del relayer (https://...)', 'Dirección del relayer (https://...)', 'Relayer adresi (https://...)'],
   'Name for this wallet': ['Название этого кошелька', 'Nom de ce portefeuille', 'Nome di questo portafoglio', 'Nombre de esta billetera', 'Bu cüzdanın adı'],
   'Stop watching': ['Прекратить наблюдение', 'Arrêter le suivi', 'Smetti di osservare', 'Dejar de observar', 'İzlemeyi bırak'],
   'Create wallet': ['Создать кошелёк', 'Créer le portefeuille', 'Crea il portafoglio', 'Crear billetera', 'Cüzdan oluştur'],

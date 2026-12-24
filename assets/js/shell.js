@@ -207,7 +207,13 @@ function libs(){
 // bip32, base, ripe and sha are filled in by libs() and read by crypto.js.
 // Live bindings, so an importer sees the value libs() assigned, not the
 // undefined it started as.
-export { $, $$, base, bip32, bip39, buzz, dropKeyboard, go, libs, report, ripe, sha, tap, tg };
+// The text of a native confirm() or prompt(), in the interface's language.
+// They are not in the page, so i18n.js cannot translate them after the fact;
+// it sets ask.in when it loads, last (app.js). Values ({a}) go in as they
+// are: a wallet named "Send" keeps its name.
+const ask = (text, values = {}) => (ask.in ? ask.in(text) : text).replace(/\{(\w+)\}/g, (x, n) => (n in values ? String(values[n]) : x));
+
+export { ask, $, $$, base, bip32, bip39, buzz, dropKeyboard, go, libs, report, ripe, sha, tap, tg };
 
 // A sheet open anywhere hides the tab bar. Most sheets live inside a screen,
 // and a screen is its own layer under the bar, so the bar covered the bottom
