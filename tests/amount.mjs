@@ -36,7 +36,7 @@ ok('"12.345" in French and Russian (English decimals, or Italian grouping?)', P(
 ok('"12,345" in French is the French decimal: 12.345', P('12,345', 'fr') === '12345000');
 ok('"12.345" in English is the English decimal: 12.345', P('12.345', 'en') === '12345000');
 let msg = ''; try { A.parseAmount('12,345', 6, 'en'); } catch (e) { msg = e.message; }
-ok('the question names both readings and how to write each', msg === 'That could be 12345 or 12.345: write 12345, or 12.345 for the decimals.', msg);
+ok('the question names both readings and how to write each', msg === 'This could mean 12345 or 12.345. Enter 12345 for the whole number or 12.345 for the decimal amount.', msg);
 
 console.log('\nwhat can only mean one thing is read');
 ok('"1,5" in English: one and a half (a comma that cannot group)', P('1,5', 'en') === '1500000');

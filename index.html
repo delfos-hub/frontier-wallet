@@ -227,7 +227,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
     <div class="dots"><i class="dot on"></i><i class="dot on"></i><i class="dot"></i></div>
   </div>
   <h1>Your recovery phrase</h1>
-  <p class="lede" id="seed-lede">These words ARE your wallet. Write them down in order. Anyone who reads them owns your funds.</p>
+  <p class="lede" id="seed-lede">These words give access to your wallet. Write them down in order. Anyone who knows them can transfer your funds.</p>
 
   <div class="seedwrap">
     <div class="seed" id="seedgrid"></div>
@@ -249,7 +249,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 
   <div class="warn">
     <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg>
-    <p>Telegram cannot block screenshots in a Mini App, and the clipboard is readable by other apps. <b>Paper is safer than both.</b></p>
+    <p>Avoid screenshots of your recovery phrase. Other apps may be able to read the clipboard. <b>It is safer to write the phrase on paper.</b></p>
   </div>
 
   <div class="check" id="chk">
@@ -270,7 +270,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
   <h1>Check your copy</h1>
   <p class="lede">Drag the two matching words from below into their places. Two of the ten belong to your phrase.</p>
 
-  <div class="slots" id="slots"></div>
+  <div class="slots" id="slots" data-i18n-scope="seed"></div>
   <div class="tray" id="tray"></div>
   <p class="hint">Drag a word, or tap a word and a slot in either order. Tap a filled slot to send the word back.</p>
 
@@ -968,9 +968,9 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
         <div class="gx-mkt" id="tr-bb-range" style="margin-top:6px"></div>
       </div>
       <div class="gx-sum" id="tr-bb-sum"></div>
-      <p class="gx-hint tr-refund-note">If the swap is refunded, your USDT and the Delfos fee come back; the TRX network fee does not, it pays for the refund.</p>
+      <p class="gx-hint tr-refund-note">If the swap is refunded, you get back your USDT and the Delfos fee. The network fee in TRX pays for the refund and is not returned.</p>
       <button class="btn solid" id="tr-bb-pay" type="button">Pay with Tron wallet</button>
-      <p class="gx-hint">Your Tron wallet asks you to sign twice: once to let the swap contract take the USDT, once to lock it. Then Frontier checks the seller&rsquo;s LUNC lock and hands this swap&rsquo;s secret to the Delfos relayer, which claims your LUNC for you and pays the seller. Keep Frontier open until the purchase completes.</p>
+      <p class="gx-hint">If more spending approval is needed, your Tron wallet will ask you to authorize the swap contract to spend USDT. You then confirm the lock. Frontier checks the seller&rsquo;s LUNC lock and sends this swap&rsquo;s secret to the Delfos relayer. It collects your LUNC and pays the seller. Keep Frontier open until the purchase is complete.</p>
       <div class="gx-msg" id="tr-bb-msg"></div>
     </div>
 
@@ -1024,7 +1024,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 
     <div class="gx-sum" id="tr-sum" hidden></div>
     <button class="btn solid" id="tr-post" type="button" disabled>Sign and publish</button>
-    <p class="gx-duty">When a buyer locks USDT you have the answer window to lock their LUNC, or the take counts against your offers. The Delfos relayer releases the USDT to your Tron address once the buyer claims the LUNC.</p>
+    <p class="gx-duty">Once the buyer locks USDT, lock the LUNC you are selling within the response period. If you miss the deadline, the request counts as unanswered against your offers. When the buyer claims the LUNC, the Delfos relayer releases the USDT to your Tron address.</p>
     <div class="gx-msg" id="tr-msg"></div>
   </div>
   </div>
@@ -1069,7 +1069,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
       <p class="gx-sheet-note">Before your first swap, please read the Terms of Use. The main points:</p>
       <ul class="gx-terms-pts">
         <li><b>A swap cannot be undone.</b> Each side's coins stay in a smart contract until the swap completes or its time limit passes.</li>
-        <li><b>A buyer's GRAM can stay locked for about 30 hours</b> if the seller does not answer, and only then comes back.</li>
+        <li><b>If the seller does not respond, the buyer&rsquo;s GRAM may be locked for about 30 hours. The buyer can only recover it once that period ends.</b></li>
         <li><b>Delfos Hub never holds your coins</b> and cannot move them. Every amount and fee is shown before you sign.</li>
       </ul>
       <p class="gx-sheet-note"><a href="terms.html" id="gx-terms-full">Read the full Terms of Use</a>, version <b id="gx-terms-v"></b>.</p>
@@ -1082,7 +1082,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 
 <!-- ================= GOVERNANCE ================= -->
 <!-- Bridge: tokens to BSC, Ethereum and Solana over Hyperlane; bridge.js draws it -->
-<section class="step wpad" id="st-bridge"></section>
+<section class="step wpad" id="st-bridge" data-i18n-scope="bridge"></section>
 
 <section class="step wpad" id="st-gov">
   <div class="head" style="margin-top:6px"><h2>Governance</h2><span>Terra Classic</span></div>
@@ -1339,7 +1339,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
       <div class="sw-sheet-top"><span>Recovery phrase</span><button class="sw-x" id="rp-x" type="button">Close</button></div>
       <div id="rp-step-pin">
         <div class="warn"><svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
-          <p><b>Anyone with these words owns this wallet.</b> Make sure nobody can see your screen. Frontier never asks for them, and neither does anyone you should trust.</p></div>
+          <p><b>Anyone who knows these words can access your wallet and transfer your funds.</b> Make sure nobody can see your screen. Frontier never asks for them, and neither does anyone you should trust.</p></div>
         <div class="field"><label>Enter your PIN</label>
           <input class="sd-pin" id="rp-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></div>
         <div class="meter-txt" id="rp-msg"></div>

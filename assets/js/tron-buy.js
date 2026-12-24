@@ -28,7 +28,7 @@ import { S } from './state.js';
 import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
-import { api, consent, say, human, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS,
+import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS,
   clockProblem } from './gram.js';
 import { pinTronPolicy, lockState, solidLockState, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
@@ -48,9 +48,12 @@ const now = () => Math.floor(Date.now() / 1000);
 const toHex = u => Array.from(u, b => b.toString(16).padStart(2, '0')).join('');
 const sha256hex = async u => toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', u)));
 const short = a => a && a.length > 16 ? a.slice(0, 8) + '…' + a.slice(-6) : (a || '');
-const usdtTxt = raw => human(raw, 6);
-const trxTxt = sun => human(sun, 6);
-const luncPerUsdt = price => Math.round(1e12 / Number(price)).toLocaleString('en-US');
+// an amount on screen, from its base units, every digit kept, in the separators of
+// the wallet's language (#123 review); what is signed is the base units themselves
+const amt = (raw, dec) => formatRaw(raw, dec, currentLang());
+const usdtTxt = raw => amt(raw, 6);
+const trxTxt = sun => amt(sun, 6);
+const luncPerUsdt = price => amt(String(Math.round(1e12 / Number(price))), 0);
 
 // TRX the paying address needs besides the network fee: the energy of the
 // approve (~23k) and the lock (~87k, up to ~112k for a new account) burnt at
@@ -139,10 +142,36 @@ function holdForSigning(){
   return true;
 }
 function unhold(){
+  // a language chosen while the form was held
+  if (FORM_LANG && FORM_LANG !== currentLang()) setTimeout(relangForm, 0);
   SIGNING = null;
   $('#tr-bb-lunc').readOnly = false;
   if ($('#tr-status').textContent === SIGNING_MSG) say('#tr-status', '');
 }
+// the offer's rate and limits, in the separators of the language
+function offerHead(o){
+  FORM_LANG = currentLang();
+  $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
+  $('#tr-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
+}
+// The amount as last read from the field, { text, raw } (raw null when it was
+// not one amount), in the language the form was drawn in. Another language
+// writes the same number in its own separators; a text that could mean two
+// numbers stays refused until it is edited, or "12,345" would turn from a
+// question into 12.345 by itself (#123 review 2).
+let FORM_LANG = '', TYPED = null, UNCLEAR = '';
+function relangForm(){
+  if (!BUYING || SIGNING || FORM_LANG === currentLang()) return;
+  const f = $('#tr-bb-lunc'), t = TYPED && TYPED.text === f.value.trim() ? TYPED : null;
+  offerHead(BUYING);
+  if (t && t.raw !== null) f.value = formatRaw(t.raw, 6, currentLang(), { group: false });
+  else if (t && t.unclear) UNCLEAR = t.text;
+  const m = $('#tr-bb-msg'), text = m.textContent, bad = m.classList.contains('bad'), own = FORM_MSG && text === FORM_MSG;
+  quote();
+  // a message about a payment stays; the form's own is written again by quote()
+  if (text && !own && !m.textContent) say('#tr-bb-msg', text, bad);
+}
+let FORM_MSG = '';
 async function openBuy(id){
   if (holdForSigning()) return;
   const seq = ++OPEN_SEQ;
@@ -155,8 +184,8 @@ async function openBuy(id){
   if (seq !== OPEN_SEQ) return;
   if (!o || !o.live) { say('#tr-status', 'This offer is no longer available.', true); return; }
   BUYING = o;
-  $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
-  $('#tr-bb-range').textContent = 'From ' + human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' LUNC';
+  offerHead(o);
+  TYPED = null; UNCLEAR = '';
   $('#tr-bb-lunc').value = formatRaw(String(o.min_lunc), 6, currentLang(), { group: false });
   $('#tr-buybox').hidden = false;
   QUOTE = null;
@@ -209,19 +238,31 @@ function quoteChanges(seen, cur){
 // whether this buy asks for an approve, from the allowance read at Pay
 function approveLine(cur){
   return cur.approve
-    ? 'An approve comes first, then the lock: ' + usdtTxt(cur.allowed || 0n) + ' USDT is approved, ' + usdtTxt(cur.need) + ' is needed (two prompts in the Tron wallet).'
-    : 'No new approve: ' + usdtTxt(cur.allowed) + ' USDT is approved already, ' + usdtTxt(cur.need) + ' is needed (one prompt, the lock).';
+    ? 'The approved amount is ' + usdtTxt(cur.allowed || 0n) + ' USDT. This purchase needs ' + usdtTxt(cur.need) + '. Your Tron wallet will ask you to approve spending, then to confirm the lock.'
+    : 'You have already approved ' + usdtTxt(cur.allowed) + ' USDT. This purchase needs ' + usdtTxt(cur.need) + '. Your Tron wallet will only ask you to confirm the lock.';
 }
 function buyTerms(){
   const o = BUYING;
   if (!o) return null;
   let lunc, bad = '';
-  try { lunc = BigInt(toRaw($('#tr-bb-lunc').value.trim(), 6)); } catch (e) { lunc = 0n; if (e.code && e.code !== 'empty') bad = e.message; }
+  const text = $('#tr-bb-lunc').value.trim();
+  if (UNCLEAR && UNCLEAR === text) {
+    // the same question as amount.js asks, with this language's decimal
+    const whole = text.replace(/[^0-9]/g, ''), dec = formatRaw(whole, 3, currentLang(), { group: false });
+    lunc = 0n; bad = 'This could mean ' + whole + ' or ' + dec + '. Enter ' + whole + ' for the whole number or ' + dec + ' for the decimal amount.';
+  } else if (TYPED && TYPED.raw !== null && TYPED.text === text && FORM_LANG && FORM_LANG !== currentLang()) {
+    // still written in the form's own language (a change held back by a signature)
+    lunc = BigInt(TYPED.raw);
+  } else {
+    UNCLEAR = '';
+    try { lunc = BigInt(toRaw(text, 6)); TYPED = { text: text, raw: String(lunc) }; }
+    catch (e) { lunc = 0n; TYPED = { text: text, raw: null, unclear: e.code === 'ambiguous' }; if (e.code && e.code !== 'empty') bad = e.message; }
+  }
   const usdt = usdtFor(lunc > 0n ? lunc : 0n, o.price);
   const fee = tronFeeFor(TRON, usdt);
   const err = bad ? bad : !(lunc > 0n) ? 'Enter how much LUNC you want.'
-    : lunc < BigInt(o.min_lunc) ? 'This seller sells from ' + human(o.min_lunc, 6) + ' LUNC.'
-    : lunc > BigInt(o.max_lunc) ? 'This seller has ' + human(o.max_lunc, 6) + ' LUNC available.' : '';
+    : lunc < BigInt(o.min_lunc) ? 'This seller sells from ' + amt(o.min_lunc, 6) + ' LUNC.'
+    : lunc > BigInt(o.max_lunc) ? 'This seller has ' + amt(o.max_lunc, 6) + ' LUNC available.' : '';
   return { o: o, lunc: lunc, usdt: usdt, fee: fee, err: err };
 }
 function quote(){
@@ -243,17 +284,18 @@ function quote(){
     '<div><span>Delfos fee</span><b>' + usdtTxt(q.fee) + ' USDT (' + (TRON.fee_bps / 100) + '%, at least ' + usdtTxt(TRON.min_fee) + ')</b></div>' +
     '<div><span>Fee goes to</span><b title="' + esc(TRON.fee_to) + '">Delfos Hub treasury ' + esc(short(TRON.fee_to)) + '</b></div>' +
     '<div><span>Network fee</span><b>' + (nf !== null ? trxTxt(nf) + ' TRX to the relayer for the claim' : 'reading…') + '</b></div>' +
-    '<div><span>Your approve and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy' + (c.approve ? ' (approve and lock)' : ' (lock only: enough is approved already)') : 'reading…') + '</b></div>' +
+    '<div><span>Approval and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy' + (c.approve ? ' (approve and lock)' : ' (lock only: enough is approved already)') : 'reading…') + '</b></div>' +
     '<div><span>All fees</span><b>' + (!c ? 'reading…' : !some ? '—' : c.feesUsd === null || c.pct === null
       ? usdtTxt(q.fee) + ' USDT + about ' + trxTxt(c.trxSun) + ' TRX'
       : 'about ' + TX.usdTxt(c.feesUsd) + ', ' + TX.pctTxt(c.pct) + ' of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(live.trx_usd).toFixed(3) + ')') + '</b></div>' +
     '<div><span>Keep in the Tron wallet</span><b>' + (c ? 'at least ' + trxTxt(c.trxSun) + ' TRX for the network fee, approving and locking' : 'reading…') + '</b></div>' +
-    '<div><span>You receive</span><b>' + (q.lunc > 0n ? human(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
+    '<div><span>You receive</span><b>' + (q.lunc > 0n ? amt(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
+  FORM_MSG = msg;
   $('#tr-bb-msg').textContent = msg;
   $('#tr-bb-msg').classList.toggle('bad', !!q.err);
-  $('#tr-bb-pay').disabled = !!msg || nf === null || !relayerUrl();
+  paintPay();
   $('#tr-bb-pay').textContent = w ? 'Pay with ' + w.name + (w.kind === 'walletconnect' ? ' (phone)' : '') : 'Pay with Tron wallet';
 }
 
@@ -290,7 +332,14 @@ const roomLeft = me => Math.max(0, (ROOM.at.get(me) || 0) - now());
 // and off for every wallet while a buy is being signed, whichever Terra
 // account started it: one Tron wallet, one prompt at a time (#102 review 6)
 const PAYING = new Set();
-function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
+// The one test for Pay, wherever it is painted from: the form can be paid (a
+// valid amount, both wallets, this offer's quote, a relayer), and nothing
+// holds it (#123 review 2)
+function payReady(){
+  const q = buyTerms();
+  return !!q && !q.err && !!addrOf() && !!TW.current() && !!QUOTE && QUOTE.offer === BUYING.id && !!relayerUrl();
+}
+function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = !payReady() || PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
 function showRoom(me){
   clearInterval(ROOM.timer); ROOM.timer = 0;
   const btn = $('#tr-bb-pay');
@@ -380,7 +429,7 @@ async function pay(){
     if (fresh.paused) { sayHere('#tr-bb-msg', 'New USDT buys are paused: ' + String(fresh.paused) + '. Nothing was paid.', true); return; }
     if (fresh.price !== q.o.price || fresh.maker_tron !== q.o.maker_tron) { sayHere('#tr-bb-msg', 'The seller changed this offer. Open it again before paying.', true); return; }
     if (BigInt(fresh.remaining_lunc) < q.lunc || BigInt(fresh.min_lunc) > q.lunc || Number(fresh.expires) < now() + p.answer_window_sec) {
-      sayHere('#tr-bb-msg', 'This offer cannot take ' + human(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); return;
+      sayHere('#tr-bb-msg', 'This offer cannot take ' + amt(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); return;
     }
     // the lock's timeout is worked out from this device's clock
     const clk = await clockProblem(true);
@@ -449,7 +498,7 @@ async function pay(){
     saveBuyOf(me, id, { offerId: fresh.id, lunc: String(q.lunc), usdt: String(bt.amount), fee: String(bt.fee), terms: bt.terms,
       secret: toHex(secret), hash: hash, payer: w.address, htlc: TRON.htlc, stage: 'paying', created: now() });
     const kept = buysOf(me)[id];
-    if (!kept || kept.secret !== toHex(secret)) { sayHere('#tr-bb-msg', 'This browser did not keep the swap’s data, so nothing was paid. Allow this site to store data (not a private window) and try again.', true); return; }
+    if (!kept || kept.secret !== toHex(secret)) { sayHere('#tr-bb-msg', 'Frontier could not save the swap details on this device. No payment was made. Try again. A private browser window does not keep data.', true); return; }
 
     // registered before paying: the seller is told when the lock shows up on
     // Tron, even if this page is never opened again, and the relayer can
@@ -771,7 +820,7 @@ async function watchBuys(){
             // only once Tron says the lock was claimed (#97 review 3)
             saveBuyOf(me, id, { stage: 'received', problem: null });
             notify({ key: 'tron:bought:' + id, wallet: me, kind: 'success', icon: 'LUNC', label: 'Buy done · USDT',
-              title: 'Received ' + human(b.lunc, 6) + ' LUNC', text: 'It is on your Frontier address.' });
+              title: 'Received ' + amt(b.lunc, 6) + ' LUNC', text: 'It is on your Frontier address.' });
             document.dispatchEvent(new CustomEvent('frontier:tx', { detail: {} }));
             await sellerPaid(me, id);
           } else if (l.status === 'refunded' || (l.status === 'open' && now() >= Number(l.timeout))) {
@@ -832,8 +881,8 @@ function line(b){
     + 'This device does not hold the secret, so the LUNC cannot be claimed from here; your USDT can come back to ' + short(b.terms.refund_to) + ' after the Tron lock ends (' + clock(Number(b.terms.timeout)) + ').';
   if (b.stage === 'unanswered') return 'The seller did not answer. Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.');
   if (b.stage === 'refunding') return 'Refund sent. The USDT goes back to ' + short(b.terms.refund_to) + ' in a minute.';
-  if (b.stage === 'received') return 'Received ' + human(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';
-  if (b.stage === 'done') return 'Received ' + human(b.lunc, 6) + ' LUNC.' + (b.sellerPaid === true ? ' The seller got the USDT.' : '');
+  if (b.stage === 'received') return 'Received ' + amt(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';
+  if (b.stage === 'done') return 'Received ' + amt(b.lunc, 6) + ' LUNC.' + (b.sellerPaid === true ? ' The seller got the USDT.' : '');
   if (b.stage === 'refunded') return usdtTxt(backOf(b)) + ' USDT went back to ' + short(b.terms.refund_to) + '.';
   return 'Nothing was locked.';
 }
@@ -862,7 +911,7 @@ function drawBuys(){
     else if (FINAL[b.stage]) btn = '<button class="gx-link tr-close-buy" type="button" data-id="' + esc(id) + '">close</button>';
     return '<div class="gx-item gx-deal" data-buy="' + esc(id) + '">' +
       '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'USDT' }) + iconHTML({ sym: 'LUNC' }) + '</span>' +
-      '<div class="gx-l"><b>' + human(b.lunc, 6) + ' LUNC for ' + usdtTxt(b.usdt) + ' USDT' + (FINAL[b.stage] ? ' · ' + FINAL[b.stage] : '') + '</b>' +
+      '<div class="gx-l"><b>' + amt(b.lunc, 6) + ' LUNC for ' + usdtTxt(b.usdt) + ' USDT' + (FINAL[b.stage] ? ' · ' + FINAL[b.stage] : '') + '</b>' +
         '<span>' + esc(line(b)) + '</span>' + steps +
         (problem ? '<div class="gx-problem">' + esc(problem) + '</div>' : '') + '</div>' + btn +
     '</div>';
@@ -919,7 +968,7 @@ function refundReviewHtml(id, b){
     row('USDT back to', esc(short(b.terms.refund_to)) + ': ' + usdtTxt(backOf(b)) + ' USDT') +
     row('Relayer\u2019s fee', trxTxt(BigInt(b.terms.network_fee || 0)) + ' TRX, paid with the lock and not returned') +
     row('This refund costs', (extra !== null ? 'about ' + trxTxt(extra) + ' TRX of energy and bandwidth (an estimate)' : 'some TRX of energy and bandwidth') + ', paid by the signing wallet') +
-    row('Fee limit', trxTxt(BigInt(REFUND_LIMIT)) + ' TRX: a cap the refund cannot pass, not its cost') +
+    row('Fee limit', 'Refund fees are capped at ' + trxTxt(BigInt(REFUND_LIMIT)) + ' TRX. The actual cost may be lower') +
     '<button class="btn solid gx-answer tr-refund-go" type="button" data-id="' + esc(id) + '"' + (w ? '' : ' disabled') + '>Send the refund</button>' +
     '<button class="gx-link tr-refund-cancel" type="button">Cancel</button>' +
     (w ? '' : '<p class="gx-hint">Connect a Tron wallet above to send it (any Tron wallet: the USDT goes back to ' + esc(short(b.terms.refund_to)) + ').</p>') +
@@ -970,8 +1019,8 @@ async function selfClaim(me, id, btn){
     // only when sending, and refuses a fee above it. It lets a fee through up
     // to 1.25x the one given, so the ceiling / 1.25 is given.
     const fee = Math.floor(CLAIM_FEE_MAX / 1.25);
-    await consent('Claim your LUNC', [['Terra lock', '#' + b.terraLockId], ['You receive', human(b.lunc, 6) + ' LUNC'], ['Paid to', short(me) + ' (this account)'],
-      ['Contract', short(NET.htlc)], ['Network fee', 'at most ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC']],
+    await consent('Claim your LUNC', [['Terra lock', '#' + b.terraLockId], ['You receive', amt(b.lunc, 6) + ' LUNC'], ['Paid to', short(me) + ' (this account)'],
+      ['Contract', short(NET.htlc)], ['Network fee', 'at most ' + amt(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC']],
       JSON.stringify({ claim: { id: b.terraLockId, secret: '(hidden: the secret kept on this device)' } }), async function (m, st) {
         st(0);
         // the review may have stayed open: the lock is read again, and the clock
@@ -990,7 +1039,7 @@ async function selfClaim(me, id, btn){
         try { s2 = await sendSwap(me, [step], m, NET, '', fee); }
         catch (e) {
           if (/shown in the review/.test(String(e && e.message)))
-            throw new Error('the network fee is now above the ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC ceiling shown. Nothing was signed; try again in a minute.');
+            throw new Error('the network fee is now above the ' + amt(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC ceiling shown. Nothing was signed; try again in a minute.');
           throw e;
         }
         st(1);
@@ -998,7 +1047,7 @@ async function selfClaim(me, id, btn){
         if (!res) throw new Error('the claim was sent but is not confirmed yet (tx ' + s2.hash.slice(0, 10) + '…). Refresh in a minute.');
       }, 'A transaction: it claims the LUNC locked for you, revealing the secret on ' + NET.chain + '. With it the relayer then releases the USDT to the seller.', {
         steps: ['Sending the claim', 'Waiting for the block'],
-        done: () => ({ title: 'LUNC claimed', text: human(b.lunc, 6) + ' LUNC is on your address.' })
+        done: () => ({ title: 'LUNC claimed', text: amt(b.lunc, 6) + ' LUNC is on your address.' })
       });
     watchBuys();
   } catch (e) { if (e && !e.shown && e.message !== 'cancelled') say('#tr-status', String(e.message || e), true); }
@@ -1020,10 +1069,14 @@ function start(){
   $('#tr-book').addEventListener('click', e => { const b = e.target.closest('.tr-buy-btn'); if (b) openBuy(b.dataset.id); });
   $('#tr-bb-x').addEventListener('click', () => { if (holdForSigning()) return; $('#tr-buybox').hidden = true; BUYING = null; });
   $('#tr-bb-max').addEventListener('click', () => { if (BUYING && !SIGNING) { $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
-  $('#tr-bb-lunc').addEventListener('input', quote);
+  // any edit is the buyer's own answer to an unclear amount
+  $('#tr-bb-lunc').addEventListener('input', () => { UNCLEAR = ''; quote(); });
   $('#tr-bb-pay').addEventListener('click', pay);
   $('#tr-buys').addEventListener('click', onBuys);
   document.addEventListener('frontier:wallet', () => { showRoom(addrOf()); drawBuys(); watchBuys(); });
+  // the amounts are written in the language's separators: another language draws
+  // the open form and the buys again
+  document.addEventListener('frontier:lang', () => { relangForm(); drawBuys(); });
   TW.restoreWalletConnect(TRON.walletconnect, NET.name).catch(() => {});
   drawBuys();
   setInterval(watchBuys, 10000);

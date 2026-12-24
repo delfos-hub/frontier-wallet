@@ -12,10 +12,12 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
+import { parse, translator } from './minidom.mjs';
 
 const SRC = path.resolve('assets/js');
 const src = fs.readFileSync(path.join(SRC, 'tron-buy.js'), 'utf8');
 const REAL_TX = await import(pathToFileURL(path.join(SRC, 'tron-tx.js')).href);
+const { formatRaw: REAL_FORMAT } = await import(pathToFileURL(path.join(SRC, 'amount.js')).href);
 const REAL_HTLC = await import(pathToFileURL(path.join(SRC, 'tron-htlc.js')).href);
 const A = 'terra1' + 'a'.repeat(38);
 const BUYER_TRON = 'TLJpMBDgaXN7XufujoNFEwB4kjfKQgoM4N', MY_TRON = 'TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWD';
@@ -35,13 +37,13 @@ function load(env){
   const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
   const els = new Map();
   const el = id => {
-    if (!els.has(id)) els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {}, addEventListener(){}, classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, scrollIntoView(){} });
+    if (!els.has(id)) els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {}, addEventListener(n, f){ if (id === 'tr-bb-lunc' && n === 'input') env.input = f; }, classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, scrollIntoView(){} });
     return els.get(id);
   };
   const calls = [], notes = [];
   const TX = Object.assign({}, REAL_TX, {
     // a node-built transaction (TronWeb-encoded raw data); the screen moves its expiration
-    buildCall: async (net, spec) => { calls.push(['build', spec.sig, spec.contract]); return { txID: 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722', raw_data: { expiration: 1796914000000 }, raw_data_hex: '0a021a2b22080123456789abcdef4080e1ae83a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347' }; },
+    buildCall: async (net, spec) => { if (env.built) env.built(spec); calls.push(['build', spec.sig, spec.contract]); return { txID: 'fd657a0cdb3ed40eb6310f099cf74b5d26afa3745623f678d179a470f0fd2722', raw_data: { expiration: 1796914000000 }, raw_data_hex: '0a021a2b22080123456789abcdef4080e1ae83a6345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa121541bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2244a9059cbb0000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000123470a08cab83a634900180a3c347' }; },
     broadcast: env.broadcast || (async (net, s) => { calls.push(['broadcast']); return s.txID; }),
     waitReceipt: env.waitReceipt || (async () => ({ ok: true, result: 'SUCCESS' })),
     receipt: env.receipt || (async () => null),
@@ -55,24 +57,26 @@ function load(env){
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
-    sendSwap: env.sendSwap || (async () => ({})), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => '0'), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
-    currentLang: () => 'en', formatRaw: r => String(r),
+    sendSwap: env.sendSwap || (async () => ({})), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => (env.form ? '10' : '0')), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
+    currentLang: () => env.lang || 'en', formatRaw: env.formatRaw || (r => String(r)),
     // the buyer's own buys from the service (audit C020/C036): none unless the case gives some
     api: async (p, b) => { if (/^\/tron\/takes\?taker=/.test(p)) { if (env.buysList) return env.buysList(p); return { buys: [] }; } if (!env.api) throw new Error('no api in this test'); return env.api(p, b); }, consent: env.consent || (async () => null), say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
     PAUSED_MSG: '', LABS: false, clockProblem: env.clockProblem || (async () => ''), feeFor: async () => null, feeLine: () => [],
     pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, solidLockState: env.solidLockState || env.lockState, tronLockIdOf: env.lockIdOf || REAL_HTLC.lockIdOf, tronTakeRefOf: REAL_HTLC.takeRefOf, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
-    localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: () => 0,
+    localStorage, document: { addEventListener(n, f){ (env.heard = env.heard || {})[n] = f; }, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: f => { (env.later = env.later || []).push(f); return 0; },
     navigator: {}, fetch: env.fetch || (async () => { throw new Error('no fetch in this test'); }), crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   // no Tron wallet connected (audit C025)
   if (env.noWallet) deps.TW = Object.assign({}, deps.TW, { current: () => null });
   if (env.tw) deps.TW = Object.assign({}, deps.TW, { current: env.tw });        // a wallet that changes (#109 review 2)
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { showWallet, handToRelayer, selfClaim, watchBuys, drawBuys, refund, openRefundReview, onBuys, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
+    + '\nreturn { start, showWallet, handToRelayer, selfClaim, watchBuys, drawBuys, refund, openRefundReview, onBuys, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
+  // a form that can be paid: an offer, its quote and a valid amount
+  if (env.form) { M.setBuying({ id: 'o1', price: '1', min_lunc: '1', max_lunc: '50' }); M.setQuote({ offer: 'o1', network_fee: '1', energy_price: 1 }); }
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
   const press = async () => { await M.refund(A, ID, { disabled: false }, BUYER_TRON); await flush(); };   // signed by the wallet its review showed
   return { M, buy, html, press, calls, store, notes, el };
@@ -290,7 +294,7 @@ group('the count of started buys is full: a countdown to the first one that ends
     a3: { intent: true, stage: 'paying', created: t - 60 }, paid: { intent: true, stage: 'announced', lockTx: 'x' } };
   const asked = [];
   let tick = null;
-  const E = load({ buys, setInterval: f => { tick = f; return 1; },
+  const E = load({ form: true, buys, setInterval: f => { tick = f; return 1; },
     api: async p => { asked.push(p); const k = p.split('/').pop(); return { state: 'open', expires: { a1: t + 299, a2: t + 600, a3: t + 1140 }[k] }; },
     lockState: async () => 'none' });
   E.store.set(KEY, JSON.stringify(buys));
@@ -305,7 +309,7 @@ group('the count of started buys is full: a countdown to the first one that ends
   ok('at zero: Pay is back, and the screen says so', E.el('tr-bb-pay').disabled === false && /You can press Pay again now/.test(msg()), msg());
 }
 {
-  const E = load({ buys: {}, api: async () => { throw new Error('404'); }, lockState: async () => 'none' });
+  const E = load({ form: true, buys: {}, api: async () => { throw new Error('404'); }, lockState: async () => 'none' });
   await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
   ok('no unpaid intent found here (another device): no countdown, a plain explanation', /Finish the ones under Your buys/.test(E.el('tr-bb-msg').textContent) && !E.el('tr-bb-pay').disabled);
 }
@@ -360,7 +364,7 @@ group('#101 review 3: the countdown belongs to its wallet');
   const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
   let tick = null;
   const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
-  const E = load({ buys, S, setInterval: f => { tick = f; return 1; },
+  const E = load({ form: true, buys, S, setInterval: f => { tick = f; return 1; },
     api: async p => ({ state: 'open', expires: t + 10 }), lockState: async () => 'none' });
   E.store.set(KEY, JSON.stringify(buys));
   await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
@@ -385,7 +389,7 @@ group('#101 review 3: the countdown belongs to its wallet');
   const t = t0();
   const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
   const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
-  const E = load({ buys, S, setInterval: () => 1, api: async () => ({ state: 'open', expires: t + 60 }), lockState: async () => 'none' });
+  const E = load({ form: true, buys, S, setInterval: () => 1, api: async () => ({ state: 'open', expires: t + 60 }), lockState: async () => 'none' });
   E.store.set(KEY, JSON.stringify(buys));
   await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
   S.ADDR = B; S.SAVED.addr = B; E.M.showRoom(B);
@@ -404,7 +408,7 @@ for (const [name, found] of [['an open reservation', true], ['no open reservatio
   const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
   let answer;
   const held = new Promise(r => { answer = r; });
-  const E = load({ buys, S, setInterval: () => 1, api: () => held, lockState: async () => 'none' });
+  const E = load({ form: true, buys, S, setInterval: () => 1, api: () => held, lockState: async () => 'none' });
   E.store.set(KEY, JSON.stringify(buys));
   E.el('tr-bb-msg').textContent = 'B’s own message';
   const lookup = E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
@@ -419,7 +423,7 @@ for (const [name, found] of [['an open reservation', true], ['no open reservatio
   }
 }
 ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{\s*if \(signing\) unhold\(\);\s*PAYING\.delete\(me\); paintPay\(\); drawBuys\(\);\s*\}/.test(src)
-  && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = PAYING\.has\(a\) \|\| !!roomLeft\(a\) \|\| !!SIGNING; \}/.test(src));
+  && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = !payReady\(\) \|\| PAYING\.has\(a\) \|\| !!roomLeft\(a\) \|\| !!SIGNING; \}/.test(src));
 ok('every wallet change shows that wallet’s countdown, or none', /document\.addEventListener\('frontier:wallet', \(\) => \{ showRoom\(addrOf\(\)\);/.test(src));
 
 group('audit C021: a revised quote names the part that moved, and whether an approve is needed');
@@ -455,7 +459,7 @@ group('audit C021: a revised quote names the part that moved, and whether an app
   {
     const c = world({ atPay: { fee: 10360000, energy: 101 } });
     await c.load(); await c.pay();
-    NEED = BigInt((c.msg().match(/, (\d+) is needed/) || [])[1] || 0);
+    NEED = BigInt((c.msg().match(/This purchase needs (\d+)\./) || [])[1] || 0);
     ok('the review states the USDT needed', NEED > 0n, c.msg());
   }
   // 1. F10-48/49: energy 100 -> 101 sun per unit, enough approved
@@ -463,7 +467,7 @@ group('audit C021: a revised quote names the part that moved, and whether an app
     const c = world({ atPay: { fee: 10360000, energy: 101 } });
     await c.load(); await c.pay();
     ok('energy rose: the review names it', /the Tron energy price rose from 100 to 101 sun per unit/.test(c.msg()), c.msg());
-    ok('and predicts no new approve (one prompt)', new RegExp('No new approve: .* is approved already, ' + NEED + ' is needed \\(one prompt, the lock\\)').test(c.msg()) && !/approved for the swap is no longer enough/.test(c.msg()), c.msg());
+    ok('and predicts no new approve (one prompt)', new RegExp('You have already approved .* USDT\\. This purchase needs ' + NEED + '\\. .* only ask you to confirm the lock').test(c.msg()) && !/approved for the swap is no longer enough/.test(c.msg()), c.msg());
     ok('nothing registered and no wallet prompt before the new agreement', c.intents === 0 && c.builds().length === 0);
     await c.pay();
     ok('agreed again: registered, one prompt, the lock only', c.intents === 1 && c.builds().length === 1 && !/approve/.test(c.builds()[0][1]), JSON.stringify(c.builds().map(b => b[1])));
@@ -473,14 +477,14 @@ group('audit C021: a revised quote names the part that moved, and whether an app
     const c = world({ atPay: { fee: 13960000, energy: 100 } });
     await c.load(); await c.pay();
     ok('the flat fee rose: named in sun, old and new', /the relayer’s network fee is now 13960000 TRX \(it was 10360000\)/.test(c.msg()) && !/energy price/.test(c.msg()), c.msg());
-    ok('and no approve predicted', /No new approve/.test(c.msg()));
+    ok('and no approve predicted', /only ask you to confirm the lock/.test(c.msg()));
     ok('the buyer does not agree: no prompt, nothing registered', c.intents === 0 && c.builds().length === 0);
   }
   // 3. an allowance exactly the need, then one micro-USDT below
   for (const [label, allowance, prompts, approve] of [['exactly the need', NEED, 1, false], ['one micro-USDT below', NEED - 1n, 2, true]]) {
     const c = world({ allowance, atPay: { fee: 10360000, energy: 101 } });
     await c.load(); await c.pay();
-    ok(label + ': ' + (approve ? 'a fresh approve required' : 'no approve'), approve ? new RegExp('An approve comes first, then the lock: ' + (NEED - 1n) + ' USDT is approved, ' + NEED + ' is needed \\(two prompts').test(c.msg()) : new RegExp('No new approve: ' + NEED + ' USDT is approved already').test(c.msg()), c.msg());
+    ok(label + ': ' + (approve ? 'a fresh approve required' : 'no approve'), approve ? new RegExp('The approved amount is ' + (NEED - 1n) + ' USDT\\. This purchase needs ' + NEED + '\\. .* approve spending, then').test(c.msg()) : new RegExp('You have already approved ' + NEED + ' USDT\\. .* only ask you to confirm the lock').test(c.msg()), c.msg());
     await c.pay();
     const b = c.builds();
     ok(label + ': the prompts predicted are the prompts after consent (' + prompts + ')', b.length === prompts && /approve/.test(b[0][1]) === approve, JSON.stringify(b.map(x => x[1])));
@@ -500,7 +504,7 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     ok('the review is on the card, before any prompt', /tr-review/.test(h) && E.calls.length === 0, JSON.stringify(E.calls));
     ok('it names the signer, the contract and who gets the USDT back, with the amount', h.includes(BUYER_TRON.slice(0, 6)) && /Contract/.test(h) && /USDT back to/.test(h) && /1000381 USDT/.test(h), h);
     ok('the relayer’s fee paid with the lock, not returned', /13960000 TRX, paid with the lock and not returned/.test(h));
-    ok('the extra TRX of this refund, an estimate, apart from the cap', /about 4500000 TRX of energy and bandwidth \(an estimate\)/.test(h) && /80000000 TRX: a cap the refund cannot pass, not its cost/.test(h), h);
+    ok('the extra TRX of this refund, an estimate, apart from the cap', /about 4500000 TRX of energy and bandwidth \(an estimate\)/.test(h) && /Refund fees are capped at 80000000 TRX\. The actual cost may be lower/.test(h), h);
     await click(E, '.tr-refund-go'); await flush();
     const builds = E.calls.filter(c => c[0] === 'build');
     ok('confirmed: exactly one prompt, the refund, on the buy’s contract', builds.length === 1 && /^refund/.test(builds[0][1]) && builds[0][2] === HTLC_NEW, JSON.stringify(E.calls));
@@ -563,7 +567,7 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     // the quote not readable: only the cap is shown, never a made-up cost
     const E = load({ buys: expired(), api: async () => { throw new Error('down'); } });
     await click(E, '.tr-refund-buy'); await flush();
-    ok('no energy price: no estimate given, the cap still shown apart', /some TRX of energy and bandwidth/.test(E.html()) && /a cap the refund cannot pass/.test(E.html()));
+    ok('no energy price: no estimate given, the cap still shown apart', /some TRX of energy and bandwidth/.test(E.html()) && /Refund fees are capped at/.test(E.html()));
   }
 }
 
@@ -993,7 +997,9 @@ group('#102 review 6: the amount signed is the one shown, and one prompt across 
     ok('Pay pressed from B: no second registration, told why', intents.length === 1 && /being paid/.test(E.el('tr-status').textContent), E.el('tr-status').textContent);
     hold.release(); await pa; await flush();
     ok('one wallet prompt, for A’s buy', signs === 1);
-    ok('A done: Pay back for B', E.el('tr-bb-pay').disabled === false);
+    ok('A done: its form is closed, with nothing to pay on it', E.el('tr-buybox').hidden === true && E.el('tr-bb-pay').disabled === true);
+    await E.M.openBuy('A'); await flush();
+    ok('and B opens an offer: Pay on', E.el('tr-bb-pay').disabled === false);
   }
   // 3. both started before either registered: B's checks reach the registration after A's has begun
   {
@@ -1025,15 +1031,12 @@ group('#102 review 6: the amount signed is the one shown, and one prompt across 
 
 group('#102, Pablo: the cost line as the buyer reads it, with the real amount formatter');
 {
-  // gram.js's human(), taken from the shipped file, not a stub
-  const gsrc = fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8');
-  const at = gsrc.indexOf('function human(raw, dec){');
-  const human = new Function(gsrc.slice(at, gsrc.indexOf('\n}\n', at) + 3) + '\nreturn human;')();
+  // the shipped formatter of amount.js, not a stub
   const POLICY = { answer_window_sec: 900, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
   const offer = { id: 'o1', price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000', remaining_lunc: '50000000', expires: t0() + 86400 };
   // Nans' example: 100 USDT, the 1 USDT minimum fee, a 10.36 TRX quote, 100 sun energy, TRX at $0.271
   const view = async allowance => {
-    const E = load({ human, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, pin: () => POLICY, lockState: async () => 'none',
+    const E = load({ formatRaw: REAL_FORMAT, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, pin: () => POLICY, lockState: async () => 'none',
       allowance: async () => allowance, toRaw: () => '2631578947',
       api: async p => p.startsWith('/tron/quote') ? { network_fee: '10360000', energy_price: 100, trx_usd: 0.271 } : offer });
     E.el('tr-bb-lunc').value = '2631.578947';
@@ -1413,6 +1416,80 @@ group('#108 review: a recovered buy is closed only on a confirmed end, and only 
     ok('the pages are followed: the owed buy on page two is found', !!E.M.buysOf(A)[RID] && pages.length === 2 && /cursor=1\.100\./.test(pages[1]), JSON.stringify(pages));
   }
 }
+group('#123 review: the whole Tron buy in the five languages, amounts in the language\u2019s separators');
+{
+  const tr = await translator(SRC);
+  const LANGS = ['ru', 'fr', 'it', 'es', 'tr'];
+  const escH = x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // what the page shows for these texts: the one i18n.js writes over the shipped text
+  const shown = (text, lang) => tr(parse('<div>' + escH(text) + '</div>'), lang).texts.map(t => t.nodeValue).join('');
+  // a word of the English originals left on a translated screen
+  const EN = /\b(the|your|you|this|seller|buys?|lock(ed|s)?|nothing|was|sign|now|needs?|enter|press|claims?|relayer accepted|about|received|if it)\b/i;
+  const clean = (texts, lang) => texts.filter(t => EN.test(t.replace(/Frontier|Terra Classic/g, '')));
+  const P = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = { id: 'A', price: '122456000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000000000', remaining_lunc: '50000000000000', expires: t0() + 86400 };
+  const base = lang => ({ lang, formatRaw: REAL_FORMAT, usdtFor: () => 122456000n, tronFeeFor: () => 1000000n, buys: {},
+    S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' }, pin: () => P, lockState: async () => 'none', toRaw: () => '1000000000000',
+    tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO } });
+  const api = over => async p => over && over(p) || (p.startsWith('/tron/offers/') ? offer : p.startsWith('/tron/quote') ? { network_fee: '13960000', energy_price: 100, trx_usd: 0.271 } : {});
+  const words = h => h.match(/.{64}/g).map(w => String(BigInt('0x' + w)));
+  const NUM = { en: ['123.456', '13.96'], ru: ['123,456', '13,96'], fr: ['123,456', '13,96'], it: ['123,456', '13,96'], es: ['123,456', '13,96'], tr: ['123,456', '13,96'] };
+  const signed = {};
+  for (const lang of ['en', ...LANGS]) for (const path2 of ['approve and lock', 'lock only']) {
+    const seen = [], specs = [];
+    let allowance = path2 === 'lock only' ? 10n ** 12n : 0n, E;
+    E = load(Object.assign(base(lang), { api: api(), allowance: async () => allowance, built: s => specs.push(s),
+      sign: async () => { seen.push(E.el('tr-bb-msg').textContent); if (specs[specs.length - 1].sig === REAL_TX.SIG.approve) throw new Error('declined'); } }));
+    // the approve is another transaction in a real wallet: this one stops after its prompt
+    E.el('tr-bb-lunc').value = '1000000';
+    await E.M.openBuy('A'); await flush();
+    const sum = E.el('tr-bb-sum').innerHTML;
+    E.M.pay(); for (let i = 0; i < 100 && !seen.length; i++) await new Promise(r => setTimeout(r, 10)); await flush();
+    const who = lang + ', ' + path2 + ': ', prompt = shown(seen[0] || '', lang);
+    ok(who + 'the prompt shows ' + NUM[lang][0] + ' USDT', prompt.includes(NUM[lang][0]) && (path2 !== 'lock only' || prompt.includes(NUM[lang][1])), prompt);
+    if (lang !== 'en') {
+      ok(who + 'the prompt is translated', prompt !== seen[0] && !clean([prompt]).length, prompt);
+      const page = tr(parse(sum), lang);
+      ok(who + 'and the cost lines under the amount', !clean(page.all()).length, JSON.stringify(clean(page.all())));
+      ok(who + 'with their amounts', page.texts.some(t => t.nodeValue.includes(NUM[lang][0])), sum);
+    }
+    // the transaction holds base units, the same in every language
+    const w = words(specs[0].param), key = path2 === 'lock only' ? [w[1], w[2], w[3], String(specs[0].callValue)].join() : w[1];
+    signed[path2] = signed[path2] || key;
+    ok(who + 'the transaction asks for the same base units', key === signed[path2] && key === (path2 === 'lock only' ? '122456000,1000000,13960000,13960000' : '124000000'), key);
+  }
+  for (const lang of LANGS) {
+    // the second prompt, after an approve
+    const two = 'Sign 2 of 2: lock ' + REAL_FORMAT('123456000', 6, lang) + ' USDT and ' + REAL_FORMAT('13960000', 6, lang) + ' TRX\u2026';
+    ok(lang + ': "Sign 2 of 2" is translated', shown(two, lang) !== two && !clean([shown(two, lang)]).length, shown(two, lang));
+    // every state of a buy, as its card draws it
+    const far = t0() + 90000, mk = (stage, extra = {}, timeout = far) => ({ [ID]: Object.assign(record(stage, timeout)[ID], { hash: 'ab'.repeat(32), usdt: '123456000', lunc: '12345678000' }, extra) });
+    const claiming = (relay, end, extra = {}) => mk('claiming', Object.assign({ relay, terraLockId: 7, terraTimeout: t0() + end }, extra));
+    const CASES = [['paying', mk('paying')], ['sent', mk('sent')], ['announced', mk('announced')], ['handing over', claiming(null, 5000)], ['accepted', claiming('accepted', 5000)],
+      ['retrying', claiming('retrying', 5000)], ['held, claim it yourself', claiming('held', 250, { claimWhy: 'withheld' })], ['held, too late', claiming('held', 100, { claimWhy: 'withheld' })],
+      ['late', claiming('late', 250, { claimWhy: 'late' })], ['late, over', claiming('late', 100, { claimWhy: 'late' })], ['relayer down', claiming(null, 250, { claimWhy: 'down' })], ['relayer down, over', claiming(null, 100, { claimWhy: 'down' })],
+      ['recovered', mk('recovered')], ['recovered, unseen', mk('recovered', { unseen: true })], ['unanswered', mk('unanswered')], ['unanswered, refund', mk('unanswered', { refundable: true }, t0() - 60)],
+      ['refunding', mk('refunding')], ['received', mk('received')], ['done', mk('done', { sellerPaid: true })], ['refunded', mk('refunded')],
+      ['handed over, relayer down', claiming('accepted', 250, { handed: true, unsure: true, claimWhy: 'down' })], ['handed over, down past the end', claiming('accepted', 100, { handed: true, unsure: true, claimWhy: 'down' })],
+      ['refused check', mk('announced', { problem: 'The seller\u2019s lock did not pass the check: it ends too soon to claim safely; the seller\u2019s lock is claimed. The secret stays on this device; your USDT comes back after the timeout.' })]];
+    const left = [];
+    for (const [name, buys] of CASES) {
+      const E = load(Object.assign(base(lang), { buys })), page = tr(parse(E.html()), lang);
+      if (!page.texts.length) left.push(name + ': nothing drawn');
+      for (const t of clean(page.all())) left.push(name + ': ' + t);
+      if (!page.texts.some(t => t.nodeValue.includes(REAL_FORMAT('123456000', 6, lang)))) left.push(name + ': amount');
+    }
+    ok(lang + ': every state of a buy is translated, the held claim and the refund time included', !left.length, left.join('\n'));
+    // the started-buys limit, whole, both endings
+    for (const [name, m, open] of [['with a countdown', 'at most 3 takes per buyer can wait', true], ['without one', 'at most 3 takes per buyer can wait', false], ['no number given', 'takes per buyer can wait', false]]) {
+      const E = load(Object.assign(base(lang), { buys: mk('cancelled', { intent: true }), api: api(p => p.startsWith('/tron/intents/') && (open ? { state: 'open', expires: t0() + 290 } : { state: 'ended' })) }));
+      await E.M.waitForRoom(A, m); await flush();
+      const said = E.el('tr-bb-msg').textContent, t = shown(said, lang);
+      ok(lang + ': too many started buys, ' + name, /started and not finished/.test(said) && t !== said && !clean([t]).length, t);
+    }
+  }
+}
+
 group('#119 review 3: a confirmed handoff outlives an outage of the relayer');
 {
   const real = Date.now, BASE = 1_800_000_000;
@@ -1461,6 +1538,80 @@ group('#119 review 3: a confirmed handoff outlives an outage of the relayer');
       await O.M.handToRelayer(A, ID, O.buy());
       ok(net + ', a record from before: its confirmation is kept too', O.buy().handed === true && O.buy().relay === 'retrying' && O.buy().unsure === true);
     } finally { Date.now = real; }
+  }
+}
+group('#123 review 2: another language on an open offer keeps the amount and what Pay needs');
+{
+  const { parseAmount } = await import(pathToFileURL(path.join(SRC, 'amount.js')).href);
+  const P = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  // 1e12 / 122459000 = 8,166 LUNC per USDT
+  const offer = { id: 'A', price: '122459000', maker_tron: MY_TRON, live: true, min_lunc: '123456000', max_lunc: '50000000000', remaining_lunc: '50000000000', expires: t0() + 86400 };
+  const sp = x => x.replace(/[\u00a0\u202f]/g, ' ');
+  const mk = async over => {
+    const env = Object.assign({ lang: 'en', formatRaw: REAL_FORMAT, usdtFor: l => l * 122459000n / 10n ** 12n + 1n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+      pin: () => P, lockState: async () => 'none', tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, allowance: async () => 10n ** 12n, quoteUp: true,
+      api: async p => p.startsWith('/tron/quote') ? (env.quoteUp ? { network_fee: '10360000', energy_price: 100, trx_usd: 0.271 } : Promise.reject(new Error('502'))) : p.startsWith('/tron/offers/') ? offer : {} }, over);
+    env.toRaw = v => parseAmount(v, 6, env.lang);
+    const E = load(env);
+    // start() wires the page; its handlers are the shipped ones
+    E.M.start(); await E.M.openBuy('A'); await flush();
+    const f = E.el('tr-bb-lunc'), pay = () => !E.el('tr-bb-pay').disabled;
+    return { env, E, f, pay, msg: () => E.el('tr-bb-msg').textContent, type: v => { f.value = v; E.M.quote(); }, to: l => { env.lang = l; env.heard['frontier:lang'](); } };
+  };
+  const LS = ['fr', 'ru', 'it', 'es', 'tr', 'en'];
+  // 1. all in place: the number is the same number, everything in the new separators
+  {
+    const w = await mk({});
+    ok('English: 8,166 LUNC, from 123.456, Pay on', w.E.el('tr-bb-rate').textContent === '1 USDT = 8,166 LUNC' && w.E.el('tr-bb-range').textContent === 'From 123.456 to 50,000 LUNC' && w.f.value === '123.456' && w.pay(), w.E.el('tr-bb-rate').textContent + w.f.value);
+    const sum = w.E.el('tr-bb-sum').innerHTML;
+    for (const l of LS) {
+      w.to(l);
+      const n = (r, d) => REAL_FORMAT(r, d, l);
+      ok(l + ': rate, limits and amount in its separators, the same 123456000 base units, Pay on', w.E.el('tr-bb-rate').textContent === '1 USDT = ' + n('8166', 0) + ' LUNC'
+        && w.E.el('tr-bb-range').textContent === 'From ' + n('123456000', 6) + ' to ' + n('50000000000', 6) + ' LUNC' && parseAmount(w.f.value, 6, l) === '123456000' && w.pay() && !w.msg(), w.f.value + ' ' + w.msg());
+    }
+    ok('French reads 8 166', sp(REAL_FORMAT('8166', 0, 'fr')) === '8 166');
+    ok('back in English: the form as it was', w.f.value === '123.456' && w.E.el('tr-bb-sum').innerHTML === sum);
+    w.type('1000.5'); w.to('it'); ok('an amount typed: 1000,5 in Italian', w.f.value === '1000,5' && w.pay(), w.f.value);
+  }
+  // 2. what stops Pay goes on stopping it
+  for (const [name, over, back] of [['Tron wallet disconnected', { tw: () => null }], ['no quote', { quoteUp: false }], ['no Terra wallet', { S: { ADDR: '', SAVED: null } }]]) {
+    const w = await mk(over);
+    const before = w.msg();
+    ok(name + ': Pay off', !w.pay());
+    const bad = [];
+    for (const l of LS) { w.to(l); if (w.pay() || w.msg() !== before) bad.push(l + ' after the change'); w.E.M.quote(); if (w.pay()) bad.push(l + ' after a new quote'); }
+    ok(name + ': off in every language, before and after a new quote', !bad.length, bad.join());
+  }
+  // 3. an amount that could be two numbers
+  {
+    const w = await mk({});
+    w.type('12,345');
+    ok('12,345 in English: a question, Pay off', !w.pay() && /This could mean 12345 or 12\.345\. Enter 12345/.test(w.msg()), w.msg());
+    for (const l of ['fr', 'ru', 'it']) {
+      w.to(l);
+      ok(l + ': still a question, the text untouched, Pay off', w.f.value === '12,345' && !w.pay() && w.msg() === 'This could mean 12345 or 12,345. Enter 12345 for the whole number or 12,345 for the decimal amount.', w.msg());
+      w.E.M.quote(); ok(l + ': after a new quote too', !w.pay());
+      await w.E.M.pay(); await flush();
+      ok(l + ': nor by calling Pay', !w.E.calls.some(c => c[0] === 'build'));
+    }
+    // an edit is the answer
+    w.f.value = '1234,5'; w.env.input(); ok('edited: Pay on', w.pay(), w.msg());
+    w.f.value = '1234'; w.env.input(); w.f.value = '1234,567'; w.env.input();
+    ok('and an Italian decimal typed there is one', w.pay() && w.E.el('tr-bb-sum').innerHTML.includes('1.234,567 LUNC'), w.msg());
+  }
+  // 4. another wallet's or this one's countdown, and a payment's message, stay
+  {
+    const w = await mk({});
+    w.E.el('tr-bb-msg').textContent = 'Cancelled in the Tron wallet. Nothing was locked.'; w.to('fr');
+    ok('the message of a payment stays', /Cancelled in the Tron wallet/.test(w.msg()) && w.pay());
+    // while the buy is signed the form is what is being signed: drawn in the new language after it
+    let seen = null;
+    const v = await mk({ sign: async () => { v.to('fr'); seen = [v.f.value, v.pay()]; throw new Error('User rejected the request'); } });
+    v.E.M.pay(); for (let i = 0; i < 100 && !seen; i++) await new Promise(r => setTimeout(r, 10)); await flush();
+    ok('the language changed at the prompt: the field is not touched, Pay off', seen && seen[0] === '123.456' && seen[1] === false, JSON.stringify(seen));
+    v.env.later.forEach(f => f());
+    ok('afterwards the form follows: 123,456, Pay on, the reason kept', v.f.value === '123,456' && v.pay() && /Cancelled in the Tron wallet/.test(v.msg()), v.f.value + ' ' + v.msg());
   }
 }
 report();

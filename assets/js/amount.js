@@ -81,7 +81,7 @@ export function parseAmount(text, dec, lang){
       // read as the decimal only where this language writes it that way;
       // anywhere else it is a question, not a guess
       if (couldGroup && sep !== L.dec)
-        throw fail('ambiguous', 'That could be ' + a + b + ' or ' + a + L.dec + b + ': write ' + a + b + ', or ' + a + L.dec + b + ' for the decimals.');
+        throw fail('ambiguous', 'This could mean ' + a + b + ' or ' + a + L.dec + b + '. Enter ' + a + b + ' for the whole number or ' + a + L.dec + b + ' for the decimal amount.');
       whole = a; frac = b;
     }
   }

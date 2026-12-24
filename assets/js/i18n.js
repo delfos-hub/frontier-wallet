@@ -14,6 +14,10 @@
    data-i18n-scope="scope" (the staking review): its words ("Commission",
    "{n}% of rewards") are not translated wherever else they happen to appear,
    such as a wallet named Commission or a memo (#93 review).
+   A key written "part|text" is a value inside another text (a delay, the
+   burn tax), and is used only there: "in 5 h 3 min", never on its own.
+   Several sentences joined in one text are translated one by one, when every
+   one of them is known; otherwise the whole text stays in English.
    A translation can pick a word by number: "{n} {n|день|дня|дней}" (Russian:
    one, few, many; elsewhere: one, other).
 
@@ -66,30 +70,70 @@ function plural(v, forms){
 function fill(tr, m, d){
   return tr.replace(/\{(\w+)(?:\|([^}]*))?\}/g, (x, n, forms) => {
     const v = m.groups[n];
-    return forms ? plural(v, forms.split('|')) : (d[v] || v);
+    // {V}: a name somebody chose (a validator), put in as it is, whatever it says
+    if (/^[A-Z]/.test(n)) return v;
+    return forms ? plural(v, forms.split('|')) : (d[v] || part(v, d) || v);
   });
+}
+// a value that is itself a text: "part|" keys only, and a list joined with
+// "; " when each of its items is one. Names, amounts and addresses are none.
+function part(v, d){
+  const one = x => {
+    if (d['part|' + x]) return d['part|' + x];
+    for (const p of PATS) { if (p[3] !== 'part') continue; const m = p[0].exec(x); if (m) return fill(p[1], m, d); }
+    return null;
+  };
+  const all = String(v).split('; ').map(one);
+  return all.every(Boolean) ? all.join('; ') : null;
 }
 // scope: the data-i18n-scope the text sits in; its own keys come first, and
 // a scoped key is never used outside its scope
 function lookup(key, scope){
+  // sentence by sentence, the longest known run first; all or nothing
+  const s = key.split(/(?<=[.!?])\s+(?=[A-Z\u201c"])/);
+  if (s.length < 2 || s.length > 12) return lookupOne(key, scope);
+  // a pattern for the whole text comes first, unless one of its values would
+  // swallow the next sentence and leave it in English
+  const whole = lookupOne(key, scope, v => !/[.!?]\s+[A-Z\u201c"]/.test(v));
+  if (whole) return whole;
+  const out = [];
+  for (let i = 0; i < s.length;) {
+    let j = s.length, t = null;
+    // short patterns ("{x} out") would match a sentence nobody translated
+    for (; j > i && !t; j--) t = lookupOne(s.slice(i, j).join(' '), scope, v => !/[.!?]\s+[A-Z\u201c"]/.test(v), 12);
+    if (!t) return lookupOne(key, scope, null, 12);
+    out.push(t); i = j + 1;
+  }
+  return out.join(' ');
+}
+// fits: which captured values are accepted; min: the least fixed text a
+// pattern must have
+function lookupOne(key, scope, fits, min){
   const d = DICT[LANG];
   if (scope && d[scope + '|' + key]) return d[scope + '|' + key];
   if (d[key] && !scopeOf(key)) return d[key];
   for (const pass of scope ? [scope, ''] : ['']) {
     for (const p of PATS) {
-      if (p[3] !== pass) continue;
+      if (p[3] !== pass || (min && p[2] < min)) continue;
       const m = p[0].exec(key);
-      if (m) return fill(p[1], m, d);
+      if (m && (!fits || Object.values(m.groups).every(fits))) return fill(p[1], m, d);
     }
   }
   return null;
 }
 
+// the English is remembered per field, and read again when the app has written
+// a new one: the bridge's recipient field asks for another address on another
+// network, and used to go back to the first one here (A-F10)
+const WROTE_PH = new WeakMap();
 function doPh(el){
-  if (!el.hasAttribute('data-en-ph')) el.setAttribute('data-en-ph', el.getAttribute('placeholder'));
+  const now = el.getAttribute('placeholder');
+  if (!el.hasAttribute('data-en-ph') || now !== WROTE_PH.get(el)) el.setAttribute('data-en-ph', now);
   const en = el.getAttribute('data-en-ph');
-  const t = (LANG !== 'en' && lookup(en)) || en;
-  if (el.getAttribute('placeholder') !== t) el.setAttribute('placeholder', t);
+  const sc = el.closest('[data-i18n-scope]');
+  const t = (LANG !== 'en' && lookup(en, sc ? sc.getAttribute('data-i18n-scope') : '')) || en;
+  WROTE_PH.set(el, t);
+  if (now !== t) el.setAttribute('placeholder', t);
 }
 
 function doText(n){
@@ -137,6 +181,7 @@ function walk(root){
 const mo = new MutationObserver(list => {
   for (const m of list) {
     if (m.type === 'characterData') doText(m.target);
+    else if (m.type === 'attributes') { if (m.target.hasAttribute('placeholder')) doPh(m.target); }
     else m.addedNodes.forEach(walk);
   }
 });
@@ -179,7 +224,7 @@ function apply(code){
   buildPats();
   mo.disconnect();
   walk(document.body);
-  if (LANG !== 'en') mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+  if (LANG !== 'en') mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['placeholder'] });
   paintRow();
   paintGrid();
   document.dispatchEvent(new CustomEvent('frontier:lang', { detail: LANG }));
@@ -190,7 +235,7 @@ function t(s){ return (LANG !== 'en' && lookup(s)) || s; }
 
 // native confirm() and prompt() texts (shell.js ask): the dictionary's own
 // entry only, its placeholders left for the caller to fill
-ask.in = s => (LANG !== 'en' && DICT[LANG][s]) || s;
+ask.in = (s, scope) => (LANG !== 'en' && ((scope && DICT[LANG][scope + '|' + s]) || DICT[LANG][s])) || s;
 
 const sheet = $('#lang-sheet');
 const close = () => { if (sheet) sheet.hidden = true; };

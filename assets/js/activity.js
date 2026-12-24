@@ -743,7 +743,7 @@ function gramSwapRow(t, m, intent, ins, me){
     const locks = swapStore('locks', net, me);
     const ton = Object.keys(locks).filter(k => locks[k] && locks[k].tx === t.txhash)[0];
     const sold = ton && swapStore('final', net, me)[ton] === 'claimed';
-    out.title = sold ? 'Sold LUNC' : 'Locked for a GRAM sale'; out.kind = 'out';
+    out.title = sold ? 'Sold LUNC' : 'LUNC locked for sale in exchange for GRAM'; out.kind = 'out';
     if (ton && locks[ton].gram) out.below = (sold ? '+' : 'for ') + gramText(locks[ton].gram) + ' GRAM';
   } else if (intent === 'refund') { out.title = 'LUNC returned'; out.kind = 'in'; }
   else return null;

@@ -1069,7 +1069,7 @@ $('#gx-post').addEventListener('click', async function(){
       // left that this device cannot answer (audit D7)
       const oid = await sha256hex(new TextEncoder().encode(payload));
       keepSigned(oid, payload);
-      if (signedAll()[oid] !== payload) throw new Error('this browser did not keep the signed offer, so it was not published. Allow this site to store data (not a private window) and try again.');
+      if (signedAll()[oid] !== payload) throw new Error('Frontier could not save the signed offer on this device. The offer was not published. Try again. A private browser window does not keep data.');
       step(1);
       const r = await api('/offers', signed);
       if (r && r.id && r.id !== oid) keepSigned(r.id, payload);
@@ -1999,7 +1999,7 @@ $('#gx-bb-pay').addEventListener('click', async function(){
     // full or blocked) would otherwise lose the secret when the page closes
     const kept = buysOf(me)[id];
     if (!kept || kept.secret !== toHex(secret) || kept.address !== lock.address) {
-      say('#gx-bb-msg', 'This browser did not keep the swap\u2019s data, so nothing was paid. Allow this site to store data (not a private window) and try again.', true);
+      say('#gx-bb-msg', 'Frontier could not save the swap details on this device. No payment was made. Try again. A private browser window does not keep data.', true);
       return;
     }
     // R4-B1: register the take before paying, so the Worker announces it when

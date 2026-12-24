@@ -123,7 +123,7 @@ $('#wl-list').addEventListener('click', async function (e) {
     const w = wallets().filter(x => x.id === rm.dataset.remove)[0];
     if (!w) return;
     const msg = w.watch ? ask('Stop watching {a}?', { a: w.name })
-      : ask('Remove {a} from this device? Only its recovery phrase can bring it back.', { a: w.name });
+      : ask('Remove {a} from this device? You will need its recovery phrase to restore it.', { a: w.name });
     if (!confirm(msg)) return;
     const was = activeId() === w.id;
     // its server copy can be deleted only while its key is at hand

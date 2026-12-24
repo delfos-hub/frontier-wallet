@@ -230,7 +230,7 @@ setInterval(() => {
 }, 30 * 1000);
 
 $('#btn-reset').addEventListener('click', async () => {
-  if (!confirm(ask('Delete every wallet from this device? Only their recovery phrases can bring them back.'))) return;
+  if (!confirm(ask('Remove all wallets from this device? You will need the recovery phrase for each wallet to restore it.'))) return;
   for (const w of wallets()) await dropWallet(w.addr);
   await clearBook();
   S.MNEMONIC = null; S.PASS = null;
@@ -240,7 +240,7 @@ $('#btn-reset').addEventListener('click', async () => {
 
 // the wallet on the unlock screen only; the others stay
 $('#btn-forget').addEventListener('click', async () => {
-  if (!confirm(ask('Forget this wallet? Only its recovery phrase can bring it back.'))) return;
+  if (!confirm(ask('Remove this wallet from this device? You will need its recovery phrase to restore it.'))) return;
   const id = activeId(), w = wallets().find(x => x.id === id);
   if (w && !wallets().some(x => x.id !== id && x.addr === w.addr)) await dropWallet(w.addr);
   await removeWallet(id);
@@ -285,7 +285,7 @@ async function checkImport(){
   const passOk = new RegExp('^\\d{' + PIN_LEN + '}$').test(pin) && !weakPin(pin);
   if (!n) { t.textContent = ''; $('#btn-import').disabled = true; return; }
   if (n !== 12 && n !== 24) {
-    t.textContent = n + ' words, needs 12 or 24';
+    t.textContent = 'Words entered \u00b7 ' + n + '. Enter 12 or 24 words.';
     t.style.color = 'var(--muted)';
     $('#btn-import').disabled = true; return;
   }

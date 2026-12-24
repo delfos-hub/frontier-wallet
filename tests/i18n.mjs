@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
+import { parse, translator } from './minidom.mjs';
 
 const SRC = path.resolve(process.argv[2] || 'assets/js');
 const ROOT = path.resolve(SRC, '..', '..');
@@ -68,11 +69,11 @@ group('#121 review: the native questions follow the language');
   const sh = read('shell.js');
   const at = sh.indexOf('const ask = ');
   const ask = new Function(sh.slice(at, sh.indexOf(';\n', at) + 1) + '\nreturn ask;')();
-  const Q = ['Delete every wallet from this device? Only their recovery phrases can bring them back.',
-    'Forget this wallet? Only its recovery phrase can bring it back.', 'Name for this wallet', 'Stop watching {a}?',
-    'Remove {a} from this device? Only its recovery phrase can bring it back.', 'Relayer address (https://...)'];
+  const Q = ['Remove all wallets from this device? You will need the recovery phrase for each wallet to restore it.',
+    'Remove this wallet from this device? You will need its recovery phrase to restore it.', 'Name for this wallet', 'Stop watching {a}?',
+    'Remove {a} from this device? You will need its recovery phrase to restore it.', 'Relayer address (https://...)'];
   ok('before i18n.js loads: English', ask(Q[0]) === Q[0] && ask(Q[3], { a: 'Send' }) === 'Stop watching Send?');
-  ok('i18n.js gives it the dictionary', /ask\.in = s => \(LANG !== 'en' && DICT\[LANG\]\[s\]\) \|\| s;/.test(read('i18n.js')));
+  ok('i18n.js gives it the dictionary', /ask\.in = \(s, scope\) => \(LANG !== 'en' && \(\(scope && DICT\[LANG\]\[scope \+ '\|' \+ s\]\) \|\| DICT\[LANG\]\[s\]\)\) \|\| s;/.test(read('i18n.js')));
   for (const l of LANGS.slice(1)) {
     ask.in = s => DICT[l.code][s] || s;
     ok(l.code + ': all six are translated', Q.every(q => DICT[l.code][q] && ask(q) !== q), Q.filter(q => !DICT[l.code][q]).join());
@@ -95,7 +96,7 @@ group('#121 review: the native questions follow the language');
     const watched = { id: 'w1', name: 'Mon compte', watch: true }, keyed = { id: 'w2', name: 'Send', watch: false };
     const a = await asked('fr', watched), b = await asked('fr', keyed);
     ok('French, a watched address: the dialog is in French, the name as entered', a.got === 'Arrêter de suivre Mon compte ?' && a.stopped, a.got);
-    ok('French, a wallet with a key named "Send": in French, still "Send"', b.got === 'Retirer Send de cet appareil ? Seule sa phrase de récupération peut le ramener.' && b.stopped, b.got);
+    ok('French, a wallet with a key named "Send": in French, still "Send"', b.got === 'Retirer Send de cet appareil ? Vous aurez besoin de sa phrase de récupération pour le restaurer.' && b.stopped, b.got);
     for (const l of LANGS.slice(1)) {
       const x = await asked(l.code, { id: 'x', name: 'Close', watch: true }), y = await asked(l.code, { id: 'y', name: 'Close', watch: false });
       ok(l.code + ': both dialogs translated, a wallet named "Close" kept', x.got.includes('Close') && y.got.includes('Close') && !/Stop watching|recovery phrase/.test(x.got + y.got), x.got + ' | ' + y.got);
@@ -112,6 +113,100 @@ group('Core assets');
 const core = fs.readFileSync(path.join(SRC, 'core.js'), 'utf8');
 ok('a cell is rewritten only when what this module would write changes (no repaint loop)',
    /const LAST = new WeakMap\(\)/.test(core) && /LAST\.get\(el\) !== html/.test(core) && !/el\.innerHTML !== html/.test(core));
+
+group('22 Dec review, P1: values inside a text, and sentences joined in one');
+{
+  const src = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
+  const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const T = l => new Function('DICT', 'LANG', 'let PATS = [];\n' + cut('const scopeOf = k =>', 'function doPh(') + '\nbuildPats();\nreturn lookup;')(DICT, l);
+  const fr = T('fr'), ru = T('ru'), es = T('es');
+  const is = (name, got, want) => ok(name, got === want, String(got));
+  is('a delay inside a refund line', fr('The seller did not answer. Your GRAM can come back in 5 h 3 min.'), 'Le vendeur n’a pas répondu. Vous pouvez récupérer vos GRAM dans 5 h 3 min.');
+  is('"now" there too', ru('The seller did not answer. Your USDT can come back now.'), 'Продавец не ответил. Вы можете вернуть USDT сейчас.');
+  is('the burn tax inside a refund line', fr('If a buyer never claims, your LUNC comes back less the 1.5% burn tax the network takes on the way out.'),
+    'Si l’acheteur ne récupère pas les LUNC, ils vous reviennent après déduction de la taxe de destruction de 1.5\u00a0% prélevée par le réseau à la sortie.');
+  is('a sentence nobody translated is not caught by a short pattern', fr('Nothing was paid. The seller pulled 5 out'), null);
+  for (const v of ['now', 'in 5 min', 'in 5 h 3 min', 'less the 1.5% burn tax the network takes on the way out'])
+    ok('on its own "' + v + '" does not use its inner key', fr(v) !== DICT.fr['part|' + v] && !/^(dans|après)/.test(fr(v) || ''), fr(v));
+  is('one day and several (Russian)', [1, 3, 30].map(n => ru('in ' + n + (n === 1 ? ' day' : ' days'))).join('|'), 'через 1 день|через 3 дня|через 30 дней');
+  const both = fr('If it is not claimed, your USDT comes back after the Tron lock’s timeout (12:30). Nothing was paid.');
+  ok('two known sentences are translated one by one', both && !/claimed|paid/.test(both) && both.endsWith('Aucun paiement effectué.'), both);
+  is('one unknown sentence leaves the whole text in English', fr('Nothing has been sent yet. Zorblax quux.'), null);
+  const two = es('This buy changed since you saw it: the relayer’s network fee is now 13 TRX (it was 10); the Tron energy price rose from 100 to 101 sun per unit. Check the new total above and press Pay again. Nothing was paid.');
+  ok('several changes in one review line', two && two.includes('(antes 10); el precio de la energía en Tron subió de 100 a 101 sun') && !/network fee|energy price|Check/.test(two), two);
+  // the recovery sentences of #119, joined the way gram.js and tron-buy.js join them
+  const D = '12/24/2026, 1:30:00 PM', gram = ' your GRAM comes back after the TON lock ends (' + D + ')', usdt = ' your USDT comes back after the Tron lock ends (' + D + ')';
+  const watch = 'This wallet is watch-only here and cannot sign the claim. To claim the LUNC, import its recovery phrase on this device before ' + D + '.';
+  const soon = 'The seller’s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here.';
+  const said = [watch + ' Otherwise' + gram + '.', watch + ' Otherwise' + usdt + '.',
+    soon + ' Your' + gram.slice(5) + ': Frontier then shows “Get my GRAM back”.', soon + ' Your' + usdt.slice(5) + ': Frontier then shows “Get my USDT back”.',
+    'The relayer is not reachable at https://relayer.example.net. Frontier keeps trying. It is too late to claim the LUNC yourself safely. If it is not claimed,' + gram + '.',
+    'The relayer is not reachable; Frontier keeps trying. If it stays down, claim the LUNC yourself when the button appears.',
+    'The relayer is not reachable; Frontier keeps trying. ' + watch + ' If it is not claimed,' + usdt + '.',
+    'The relayer kept the secret back: a lock is too close to its end to claim safely. Claim the LUNC yourself now.',
+    'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.'];
+  // the list above against the code: every fixed sentence of the late-claim texts, from both files
+  const texts = ['gram', 'tron-buy'].flatMap(f => { const c = fs.readFileSync(path.join(SRC, f + '.js'), 'utf8').replace(/\\u2019/g, '’').replace(/\\u201c/g, '“').replace(/\\u201d/g, '”');
+    const from = c.indexOf('const watchClaimText'), at = c.indexOf('function problemOf(');
+    return [...c.slice(from, at).matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map(m => m[1].trim()).filter(x => /^[A-Z].{25,}/.test(x)); });
+  ok('the late-claim texts are found in both files', texts.length >= 10 && texts.some(x => x.startsWith('The relayer kept the secret back')), String(texts.length));
+  const listed = said.join(' | ') + ' | The seller’s lock could not be read just now, so this still needs confirmation. Frontier reads it again in a few seconds.';
+  const missing = texts.filter(x => !x.split(/(?<=[.!?]) /).every(q => listed.includes(q.replace(/[.:(]*$/, ''))));
+  ok('and each of them is in this test', !missing.length, missing.join('\n'));
+  for (const l of LANGS.slice(1)) {
+    const f = T(l.code), left = said.filter(x => { const t = f(x); return !t || /\b(claim|lock|seller|back|yourself|shows|keeps)\b/.test(t) || (x.includes(D) && !t.includes(D)); });
+    ok(l.code + ': the late, watch-only and relayer-down sentences are translated whole', left.length === 0, left.map(x => x + ' => ' + f(x)).join('\n'));
+  }
+  is('a word slot of the recovery check', ru('Word 7', 'seed'), 'Слово №7');
+  is('"Word 7" anywhere else is left alone', ru('Word 7'), null);
+  ok('the recovery words given by the seed screen', LANGS.slice(1).every(l => T(l.code)('These 24 words give access to your wallet. Write them down in order. Anyone who knows them can transfer your funds.')));
+  // every English source text reworded by the review is still the one in the code
+  const code = ['boot', 'tron-buy', 'tx', 'activity', 'swap', 'wallets', 'onboarding', 'gov'].map(f => fs.readFileSync(path.join(SRC, f + '.js'), 'utf8')).join('\n');
+  for (const k of ['Remove all wallets from this device? You will need the recovery phrase for each wallet to restore it.', 'Approval and lock',
+    'Above about {a}, the estimated price impact in this pool exceeds 1%.', 'LUNC locked for sale in exchange for GRAM', 'The node did not respond. It may already have accepted the transfer.'])
+    ok('in the code and in the dictionary: ' + k.slice(0, 40), code.includes(k) && EXTRA[k]);
+  const page = html.replace(/&rsquo;/g, '’');
+  for (const k of Object.keys(EXTRA).filter(k => /^(If the swap is refunded, you get|If more spending|Once the buyer locks|If the seller does not respond|Anyone who knows these|These words give)/.test(k)))
+    ok('on the page and in the dictionary: ' + k.slice(0, 40), page.includes(k));
+}
+
+group('22 Dec review, Android P1: a field hint follows what the app writes (A-F10)');
+{
+  const src = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
+  const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const env = new Function('DICT', `let LANG = 'en', PATS = [];
+    ${cut('const scopeOf = k =>', 'function doPh(')}
+    ${cut('function doPh(', 'function doText(n){')}
+    return { set: l => { LANG = l; buildPats(); }, doPh };`)(DICT);
+  const HINT = { evm: s => '0x… address on ' + s, sol: 'Solana address' };
+  const nets = { ETH: HINT.evm('ETH'), BSC: HINT.evm('BSC'), Solana: HINT.sol };
+  const want = (l, n) => l === 'en' ? nets[n] : n === 'Solana' ? DICT[l]['bridge|Solana address'] : DICT[l]['bridge|0x… address on {a}'].replace('{a}', n);
+  const wrong = [];
+  let tried = 0;
+  for (const a of LANGS.map(l => l.code)) for (const b of LANGS.map(l => l.code)) for (const n of ['BSC', 'Solana', 'ETH']) {
+    if (a === b) continue;
+    tried++;
+    const at = {};
+    const el = { hasAttribute: k => k in at, getAttribute: k => at[k], setAttribute: (k, v) => { at[k] = v; }, closest: () => ({ getAttribute: () => 'bridge' }) };
+    // drawn for Ethereum before the language is applied, then the network is
+    // picked, then the language changes in Settings
+    at.placeholder = nets.ETH; env.set(a); env.doPh(el);
+    at.placeholder = nets[n]; env.doPh(el);
+    if (at.placeholder !== want(a, n)) wrong.push(a + ' ' + n + ': ' + at.placeholder);
+    env.set(b); env.doPh(el);
+    if (at.placeholder !== want(b, n)) wrong.push(a + '>' + b + ' ' + n + ': ' + at.placeholder);
+  }
+  ok('all ' + tried + ' changes of language, on three networks', tried === 90 && wrong.length === 0, wrong.slice(0, 5).join('\n'));
+  ok('a hint written while the page is open is seen', /attributes: true, attributeFilter: \['placeholder'\]/.test(src));
+  ok('the bridge texts are used in the bridge only', /id="st-bridge" data-i18n-scope="bridge"/.test(html) && !DICT.fr['Token'] && !DICT.fr['Bridge']);
+  const sh = fs.readFileSync(path.join(SRC, 'shell.js'), 'utf8'), at = sh.indexOf('const ask = ');
+  const ask = new Function(sh.slice(at, sh.indexOf(';\n', at) + 1) + '\nreturn ask;')();
+  ask.in = (s, scope) => (scope && DICT.fr[scope + '|' + s]) || DICT.fr[s] || s;
+  ok('the send button and what the recipient gets, a symbol left as it is',
+    ask('Send {a} {b}', { a: '5', b: 'Send' }, 'send') === 'Envoyer 5 Send' && /^4,975\sLUNC \(taxe de destruction de 0,5\s%\)$/.test(ask('{a} {b} ({c}% burn tax)', { a: '4,975', b: 'LUNC', c: '0,5' })),
+    ask('{a} {b} ({c}% burn tax)', { a: '4,975', b: 'LUNC', c: '0,5' }));
+  ok('a sentence starting with "Send" is not taken for the button', !DICT.fr['Send {a} {b}']);
+}
 
 group('patterns: the most specific wins (staking review in French)');
 {
@@ -157,6 +252,43 @@ group('#93 review: the page marks what is typed by people');
     /toggleAttribute\('data-no-i18n', !!w\.name\)/.test(wl) && (wl.match(/<span data-no-i18n>' \+ esc\(w\.name\)/g) || []).length === 2 && /n\.setAttribute\('data-no-i18n', ''\); n\.textContent = w\.name/.test(st));
   ok('marked text is skipped by the walker', /\[data-no-i18n\]/.test(i18n));
 }
+group('#123 review: a validator keeps its name on every staking screen, in every language');
+{
+  const src = fs.readFileSync(path.join(SRC, 'stake.js'), 'utf8').replace(/^import [\s\S]*?;\s*$/mg, '').replace(/^export \{[^}]*\};\s*$/mg, '');
+  // names that are also words of the interface, none of them on these screens
+  const NAMES = ['Send', 'Swap', 'Settings'];
+  const vals = NAMES.map((name, i) => ({ addr: 'terravaloper1' + String(i).repeat(38), name, rate: 0.05, tokens: BigInt(9 - i) * 10n ** 12n, jailed: false, bonded: true, ident: '' }));
+  const els = {};
+  const el = id => els[id] = els[id] || { id, innerHTML: '', textContent: '', value: '', hidden: false, dataset: {}, style: {}, addEventListener(){}, focus(){}, blur(){},
+    classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, querySelectorAll: () => [], querySelector: () => null, getAttribute: () => null };
+  const doc = { documentElement: { lang: 'en', classList: { contains: () => false } }, querySelectorAll: () => [], querySelector: () => null, getElementById: () => null, addEventListener(){}, body: el('body') };
+  const { formatRaw } = await import(pathToFileURL(path.join(SRC, 'amount.js')).href);
+  const deps = { LCD: '', amt: (r, d) => Number(r) / 10 ** d, fmt: n => String(n), getJSON: async () => ({}), prices: async () => ({}), $: s => el(s.slice(1)), buzz(){}, S: { ADDR: 'terra1me' },
+    luncRaw: () => 5e9, refreshBalances(){}, dryRunStake: async () => ({}), sendStake: async () => ({}), toRaw: x => x, currentLang: () => 'en', formatRaw, document: doc,
+    IntersectionObserver: class { observe(){} disconnect(){} }, MutationObserver: class { observe(){} disconnect(){} }, setTimeout: () => 0, fetch: async () => { throw new Error('no fetch'); }, localStorage: { getItem: () => null, setItem(){} }, navigator: {}, window: { addEventListener(){} } };
+  const M = new Function(...Object.keys(deps), src + '\nreturn { draw, startPick, startAmount, set: d => { DATA = d; } };')(...Object.values(deps));
+  const byAddr = Object.fromEntries(vals.map(v => [v.addr, v]));
+  const mine = { dels: vals.map(v => ({ val: v.addr, amount: 5000000n, reward: 2000000n })), unbonding: vals.map(v => ({ val: v.addr, amount: 1000000n, at: new Date(Date.now() + 18 * 86400000) })), vals, byAddr, bondedTotal: 10n ** 14n, restakeOk: true };
+  const tr = await translator(SRC);
+  const screens = {};
+  M.set(mine); M.draw(); screens['your validators and what is unstaking'] = [el('stk-body').innerHTML, 6];
+  M.set(Object.assign({}, mine, { dels: [], unbonding: [] })); M.draw(); screens['popular validators'] = [el('stk-body').innerHTML, 3];
+  M.set(mine); M.startPick('delegate'); await new Promise(r => setImmediate(r)); screens['the validator list'] = [el('stk-vals').innerHTML, 3];
+  M.startAmount({ kind: 'redelegate', from: vals[0].addr, to: vals[1].addr });
+  const sheet = Object.values(els).find(e => /p2p-line/.test(e.innerHTML)); screens['the amount step'] = [sheet ? sheet.innerHTML : '', 1];
+  for (const [name, [html, n]] of Object.entries(screens)) {
+    // the same page through every language, then back to English
+    const page = parse(html), en = page.all(), at = en.map((t, i) => i).filter(i => NAMES.some(x => en[i].includes(x)));
+    for (const lang of ['ru', 'fr', 'it', 'es', 'tr']) {
+      const got = tr(page, lang).all(), lost = at.filter(i => !NAMES.every(x => !en[i].includes(x) || got[i].includes(x))).map(i => en[i] + ' => ' + got[i]);
+      ok(lang + ', ' + name + ': the names stay', at.length === n && !lost.length, at.length + ' ' + JSON.stringify(lost));
+    }
+    ok('the language changed five times, then English: ' + name + ' as written', JSON.stringify(tr(page, 'en').all()) === JSON.stringify(en));
+  }
+  const line = parse('<small>from Send \u00b7 3 of 21 days</small>');
+  ok('the unstaking line: its words are translated, the name is not', tr(line, 'fr').all()[0] === 'de Send \u00b7 3 sur 21 jours', line.all()[0]);
+}
+
 group('#93 review: switching languages on the page');
 {
   const src = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
