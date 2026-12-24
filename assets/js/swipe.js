@@ -9,7 +9,7 @@
    screen follows it and the light in the tab bar leans toward the next tab;
    let go far enough and the screen carries on out from where it is while the
    next one comes in, otherwise it eases back. */
-const TABS = ['home', 'stake', 'gov', 'activity', 'settings'];
+const TABS = ['home', 'stake', 'bridge', 'gov', 'activity', 'settings'];
 const EDGE = 24, MIN_DX = 64, RATIO = 1.6, MAX_MS = 700;
 const STILL = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 

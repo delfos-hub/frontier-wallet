@@ -5,12 +5,13 @@
 // проскальзывания и комиссии. Считать это самому - значит показать одно
 // число, а получить другое.
 import { amt, dbg, DEBUG, esc, fmt, iconHTML, paintIcons, THIN_LUNC, usd } from './chain.js';
-import { $, go, tap } from './shell.js';
+import { $, ask, go, tap } from './shell.js';
 import { assetOf, checkPool, confirmDec, DEC, directPeers, gdInfo, graph, graphPeers, graphReady, knownAsset, learnAsset, mapPrice, midsBetween, poolDex, poolHolds, poolsBetween, reserves, simulateSwap } from './market.js';
 import { fiatOf, heldTokens, refreshBalances, remember, sortHeld } from './tokens.js';
 import { dryRunSwap, sendSwap, toRaw } from './tx.js';
 import { S } from './state.js';
 import { currentLang, formatRaw, parseAmount, rawFromNumber } from './amount.js';
+import { notify } from './notify.js';
 
 const LUNC = { sym: 'LUNC', denom: 'uluna', dec: 6, native: true };
 let FROM = LUNC, TO = null, TIMER = null, SEQ = 0;
@@ -57,6 +58,46 @@ function armGo(text, on){
 // How an asset is named everywhere below: the same key the market map uses, so
 // a row from the wallet and an asset from the map are the same thing.
 const keyOf = t => !t ? '' : (t.contract ? 'cw20:' + t.contract : 'native:' + t.denom);
+/* What the receipt shows this address received of one asset, in raw units:
+   a coin from the coin_received events (transfer when a node has none), a
+   CW20 from its contract's transfer / send to this address. null when the
+   receipt shows nothing, so a card never states an amount it cannot back
+   (#96 review: the quote said 100 USTC, the swap filled 99.5). */
+function receivedIn(res, me, t){
+  if (!res || !me || !t) return null;
+  // One representation only: a node gives the flat events list (with msg_index
+  // on each event) and the per-message logs, and a transfer appears in both.
+  // The flat list when there is one, else the logs; within it, every event
+  // counts, so two real transfers of the same amount are both counted (#96).
+  const evs = res.events && res.events.length ? res.events : [].concat(...((res.logs || []).map(l => l.events || [])));
+  const attrs = e => { const o = {}; (e.attributes || []).forEach(a => { (o[a.key] = o[a.key] || []).push(String(a.value)); }); return o; };
+  let total = 0n, seen = false;
+  if (t.contract) {
+    for (const e of evs) {
+      if (e.type !== 'wasm') continue;
+      const a = attrs(e), n = (a._contract_address || []).length;
+      for (let i = 0; i < n; i++) {
+        if (a._contract_address[i] !== t.contract || !/^(transfer|send)$/.test((a.action || [])[i] || '')) continue;
+        if (((a.to || a.recipient || [])[i]) !== me || !/^\d+$/.test((a.amount || [])[i] || '')) continue;
+        total += BigInt(a.amount[i]); seen = true;
+      }
+    }
+  } else {
+    const kind = evs.some(e => e.type === 'coin_received') ? 'coin_received' : 'transfer';
+    for (const e of evs) {
+      if (e.type !== kind) continue;
+      const a = attrs(e), to = a.receiver || a.recipient || [], amt = a.amount || [];
+      to.forEach((r, i) => {
+        if (r !== me) return;
+        for (const part of String(amt[i] || '').split(',')) {
+          const m = /^(\d+)(.+)$/.exec(part.trim());
+          if (m && m[2] === t.denom) { total += BigInt(m[1]); seen = true; }
+        }
+      });
+    }
+  }
+  return seen && total > 0n ? String(total) : null;
+}
 
 // A wallet row if there is one - it carries the balance and the icon the list
 // already resolved - otherwise a row built from the map, holding nothing. The
@@ -381,9 +422,10 @@ function paintZones(){
     'linear-gradient(90deg,#00FFB0 0 ' + s + '%,#E8C840 ' + s + '% ' + m + '%,' +
     '#FF6B8A ' + m + '% 100%)');
   hint.innerHTML = c >= bal
-    ? 'Asked directly: this pool takes anything you hold for under 1%.'
-    : 'Around <b>' + fmt(c) + ' ' + FROM.sym + '</b> is where this pool starts ' +
-      'costing you more than 1%.';
+    ? 'Estimated price impact for swapping your entire balance of this asset in this pool is at most 1%.'
+    // one sentence for the translation, the amount put in bold afterwards
+    : ask('Above about {a}, the estimated price impact in this pool exceeds 1%.', { a: '\u0001' })
+      .replace('\u0001', () => '<b>' + fmt(c) + ' ' + FROM.sym + '</b>');
 }
 
 /* Built here rather than in the markup, like the search field: it belongs to
@@ -905,7 +947,7 @@ async function quote(){
     paintUsd();
     // an expensive trade should not be one tap away from an ordinary one
     armGo(!S.MNEMONIC ? 'Watch only, nothing can be signed'
-          : pct >= 5 ? 'This costs ' + pct.toFixed(1) + '%, check it'
+          : pct >= 5 ? 'Price impact ' + pct.toFixed(1) + '% \u00b7 Review swap'
           : 'Check what this would cost', !!S.MNEMONIC);
     DETAIL = { pair: pair, sym: FROM.sym, size: v, lines: lines };
     detail(lines);
@@ -1139,11 +1181,20 @@ function envelope(from, q){
    So the check stays on the screen and the signature moves into a panel that
    has to be opened, read and answered - with what is being paid, what comes
    back at worst, and a way out that is the same size as the way in. */
+// The floor the message signs (envelope: the last leg's quote less the
+// tolerance, rounded down in base units), the one figure both the review and
+// the check before sending use (audit C005).
+const floorOf = q => scaleRaw(q.returnRaw, 1 - SLIP);
 function confirmLines(est){
-  const min = QUOTE.got * (1 - SLIP);
-  // every dialect now carries the floor in the message itself
+  // audit C005: the guaranteed figure is the signed floor, every digit of it
+  // (99.5 at 1% is 98.505, not 98.51), never the expectation rounded for the
+  // screen. Garuda (min_receive) and CL8Y (min_return) enforce it as is.
+  // TerraSwap enforces a spread on the price it is told: the figure is what
+  // that spread works out to, give or take a unit, so it is not promised.
+  const spreadOnly = QUOTE.dialect !== 'gd' && QUOTE.dialect !== 'cl';
+  const min = formatRaw(floorOf(QUOTE), QUOTE.dTo, currentLang());
   const lines = [
-    { k: 'You receive at least', v: fmt(min) + ' ' + TO.sym, big: true },
+    { k: 'You receive at least', v: (spreadOnly ? 'about ' : '') + min + ' ' + TO.sym, big: true },
     { k: 'Expected, if the pool holds',
       v: fmt(QUOTE.got) + ' ' + TO.sym + ' \u00b7 ' + slipText(SLIP) + ' tolerance' }
   ];
@@ -1184,7 +1235,7 @@ function openConfirm(est){
   $('#cf-lines').innerHTML = lineHTML(confirmLines(est));
   // the danger is in the amount, so it is the button that carries it
   $('#cf-go').textContent = QUOTE.pct >= 5
-    ? 'Swap anyway, losing ' + QUOTE.pct.toFixed(1) + '%'
+    ? 'Swap anyway \u00b7 ' + QUOTE.pct.toFixed(1) + '% price impact'
     : 'Swap ' + FROM.sym + ' for ' + TO.sym;
   $('#cf-go').classList.toggle('risky', QUOTE.pct >= 5);
   $('#sw-confirm').hidden = false;
@@ -1236,6 +1287,9 @@ $('#cf-go').addEventListener('click', async () => {
   BUSY = true;
   const b = $('#cf-go');
   const bought = TO, want = QUOTE.got, left = QUOTE.residue, mid = QUOTE.mid;
+  // the wallet that signs and what it gives, taken before anything is awaited:
+  // another wallet may be open by the time the chain answers (#96 review)
+  const me = addrOf(), from = FROM;
   try {
     b.disabled = true;
     b.textContent = 'Signing';
@@ -1249,22 +1303,41 @@ $('#cf-go').addEventListener('click', async () => {
     // anyway, this only saves a fee on a swap that would fail
     for (const leg of QUOTE.legs) {
       const now = await simulateSwap(leg.pair, leg.offerKey, leg.offerRaw, leg.dialect, leg.askKey);
-      if (Number(now.return_amount) < Math.floor(Number(leg.returnRaw) * (1 - SLIP))) {
+      if (BigInt(String(now.return_amount || '0')) < BigInt(floorOf(leg))) {
         throw new Error('the price moved past your tolerance; check the swap again');
       }
     }
-    const res = await sendSwap(addrOf(), PLAN.steps, S.MNEMONIC, undefined, '', PLAN.est.gasFee);
+    const res = await sendSwap(me, PLAN.steps, S.MNEMONIC, undefined, '', PLAN.est.gasFee);
     closeConfirm();
 
     // Waiting is a state, not an absence of one.
     result('sent', 'Sent to the chain', 'Waiting for it to be included in a block.', res.hash);
     armGo('Sent', false);
 
-    const done = await res.wait();
+    let done = null, failed = null;
+    try { done = await res.wait(); } catch (e) { failed = e; }
+    // Activity gets it at once (by its hash), and a card says how it ended,
+    // as for a send or a DeFi action: neither happened for a swap
+    document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: res.hash, tx: done || undefined, addr: me } }));
+    const details = [{ label: 'Details', run: () => document.dispatchEvent(new CustomEvent('frontier:show-tx', { detail: { hash: res.hash } })) }];
+    const label = 'Swap \u00b7 ' + from.sym + ' \u2192 ' + bought.sym;
+    if (failed) {
+      notify({ key: 'swap:' + res.hash, wallet: me, kind: 'warn', label: label, title: 'Swap not done',
+        text: String(failed.message || failed).replace(/^failed on chain \(code \d+\):\s*/, '').slice(0, 160), actions: details });
+      throw failed;
+    }
+    // the amount the receipt shows, not the quote; none when it shows none
+    const got = done ? receivedIn(done, me, bought) : null;
+    const gotTxt = got !== null ? fmt(amt(got, decOf(bought))) + ' ' + bought.sym : null;
+    notify(done
+      ? { key: 'swap:' + res.hash, wallet: me, kind: 'success', label: label, title: 'Swapped',
+          text: (gotTxt ? 'You received ' + gotTxt : 'You received ' + bought.sym) + ' \u00b7 block ' + done.height, actions: details }
+      : { key: 'swap:' + res.hash, wallet: me, kind: 'info', label: label, title: 'Still on its way',
+          text: 'Accepted by the network, not in a block yet. Activity will show it once it lands.', actions: details });
 
     // What was just bought is not in the registry, so nothing would ask for its
     // balance until the daily sweep came round.
-    remember(addrOf(), [bought.contract, mid && mid.contract]);
+    remember(me, [bought.contract, mid && mid.contract]);
     // the node can answer with state from a block earlier than the one that
     // included this, so ask twice rather than show a stale number
     refreshBalances(true);
@@ -1274,7 +1347,7 @@ $('#cf-go').addEventListener('click', async () => {
     result(done ? 'done' : 'sent',
            done ? 'Swapped' : 'Sent, not seen yet',
            done
-             ? 'You received ' + fmt(want) + ' ' + bought.sym +
+             ? 'You received ' + (gotTxt || bought.sym) +
                (left ? ', and ' + fmt(left) + ' ' + mid.sym + ' stayed behind as expected.' : '.')
              : 'The chain has not shown it yet. Activity will have it once it lands.',
            res.hash);

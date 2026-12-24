@@ -1,0 +1,719 @@
+/* The seller's screen of the USDT on Tron swap (assets/js/tron-swap.js), run
+   as shipped with its imports replaced: the Tron payout address follows the
+   wallet it was entered for, and a Terra lock sent from this device can always
+   be looked up and, once expired on chain, refunded.
+
+       node tests/tronseller.mjs
+*/
+import fs from 'fs';
+import path from 'path';
+import { pathToFileURL } from 'url';
+import { ok, group, report } from './harness.mjs';
+import { luncBoundsFor } from '../assets/js/tron-htlc.js';
+
+const src = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
+const { formatRaw: REAL_FORMAT } = await import(pathToFileURL(path.resolve('assets/js/amount.js')).href);
+const A = 'terra1' + 'a'.repeat(38), B = 'terra1' + 'b'.repeat(38);
+const TA = 'T' + 'A'.repeat(33), TB = 'T' + 'B'.repeat(33);
+const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
+
+function screen(){
+  const els = new Map(), docH = {};
+  const el = id => {
+    if (!els.has(id)) {
+      const cls = new Set();
+      els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {},
+        classList: { add: x => cls.add(x), remove: x => cls.delete(x), toggle: (x, on) => (on === undefined ? !cls.has(x) : on) ? cls.add(x) : cls.delete(x), contains: x => cls.has(x) },
+        addEventListener(){}, focus(){}, querySelector: () => null, closest: () => null, remove(){}, scrollIntoView(){} });
+    }
+    return els.get(id);
+  };
+  const document = { getElementById: el, querySelectorAll: () => [], querySelector: () => null, hidden: false,
+    addEventListener: (n, f) => { (docH[n] = docH[n] || []).push(f); },
+    dispatchEvent: e => { (docH[e.type] || []).forEach(f => f(e)); } };
+  return { el, document, fire: (n, detail) => (docH[n] || []).forEach(f => f({ type: n, detail })) };
+}
+
+function load(env){
+  const store = env.store || new Map();
+  const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
+  const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
+  const P = screen();
+  const consented = [];
+  const deps = {
+    getJSON: env.getJSON || (async () => ({})), iconHTML: () => '', paintIcons: () => {},
+    GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000', htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j', htlc_before: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
+    $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
+    S, sendSwap: env.sendSwap || (async () => ({})), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
+    notify: env.notify || (() => {}), dismiss: () => {},
+    currentLang: () => 'en', formatRaw: REAL_FORMAT, rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
+    api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
+    consent: env.consent || (async (title, lines, payload, run) => { consented.push(payload); (env.lines || []).push(lines); return run('m', () => {}); }),
+    say: env.say ? (sel, text) => { P.el(sel.replace('#', '')).textContent = text; } : () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: env.feeFor || (async () => null), feeLine: () => ['Fee', '-'],
+    lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
+    relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
+    checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
+    pinTronPolicy: env.pinTronPolicy || (() => ({ answer_window_sec: 900, min_deal: null, max_deal: null })), lockState: env.lockState || (async () => 'open'), solidLockState: env.solidLockState || env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
+    usdtFor: (l, p) => BigInt(l) * BigInt(p) / 1000000000000n, luncBoundsFor,
+    localStorage, document: P.document, setInterval: () => 0, setTimeout: (f) => 0, CSS: { escape: x => x },
+    fetch: env.fetch || (async () => ({ ok: false, status: 404 })), crypto: globalThis.crypto, TextEncoder, location: { search: '' }
+  };
+  const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
+    .replace(/\bconst addrOf = /, 'const addrOf = ')
+    + `\nreturn { tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
+         setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
+  const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
+  const M = new Function(...names, body)(...Object.values(deps));
+  return { M, P, S, store, consented, deps };
+}
+
+group('audit C026: the offer form at the USDT deal bounds, as the Worker admits them');
+{
+  // 100 and 500 USDT; at 1,000,000 LUNC for 100 USDT the price is 100 micro-USDT per LUNC
+  const E = load({ pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: '100000000', max_deal: '500000000' }) });
+  await E.M.loadPolicy();
+  const form = (sell, get, min) => { E.P.el('tr-sell').value = sell; E.P.el('tr-get').value = get; E.P.el('tr-min').value = min || ''; return E.M.readForm(); };
+  const dealErr = f => f.errs.find(e => /worth at (least|most)/.test(e));
+  let f = form('1000000', '100');
+  ok('an offer worth exactly the minimum deal is accepted (F10-51: was refused, its floor 1,000,000.000001 LUNC)', !dealErr(f), JSON.stringify(f.errs));
+  ok('its smallest part is the least LUNC worth 100 USDT, not one uluna above the whole offer', f.min === 999999990001n, String(f.min));
+  f = form('999999.99', '99.999999');
+  ok('one micro-USDT under the minimum deal: refused', /at least 100 USDT/.test(dealErr(f) || ''), JSON.stringify(f.errs));
+  f = form('1000000', '100', '999999.990001');
+  ok('a smallest part at the least LUNC worth 100 USDT: accepted', !dealErr(f), JSON.stringify(f.errs));
+  f = form('1000000', '100', '999999.99');
+  ok('a smallest part one uluna less (99.999999 USDT): refused', /smallest part must be worth at least/.test(dealErr(f) || ''), JSON.stringify(f.errs));
+  f = form('6000000', '600');
+  ok('the largest take is held to the most LUNC within 500 USDT', f.max === 5000000000000n, String(f.max));
+  // the same cases as the Worker's test/tron-intents.test.mjs "audit C026 (as Frontier)" and
+  // "(Nans, 21 Dec)": at 99.999999 micro-USDT per LUNC, 100 USDT needs 1,000,000.000001 LUNC
+  f = form('1000000', '99.999999');
+  ok('Nans, 21 Dec: 1,000,000 LUNC for 99.999999 USDT cannot make one 100 USDT deal: refused, as the Worker refuses it', f.price === 99999999n && /An offer must be worth at least 100 USDT/.test(dealErr(f) || ''), f.price + ' ' + JSON.stringify(f.errs));
+  f = form('1000000.000001', '100');
+  ok('one uluna more, 1,000,000.000001 LUNC for 100 USDT: an offer', !dealErr(f), JSON.stringify(f.errs));
+}
+
+group('the Tron payout address follows the wallet');
+{
+  const store = new Map([['fw:tron:addr:testnet:' + A, TA], ['fw:tron:addr:testnet:' + B, TB]]);
+  const E = load({ store, getJSON: async u => (/\/balances\//.test(u) ? { balance: { amount: '9000000000' } } : {}) });
+  E.S.ADDR = A; E.S.SAVED.addr = A;
+  E.P.fire('frontier:wallet', { addr: A }); await flush();
+  ok('A open: A’s address in the form', E.P.el('tr-addr').value === TA, E.P.el('tr-addr').value);
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  ok('switched to B: B’s address in the form', E.P.el('tr-addr').value === TB, E.P.el('tr-addr').value);
+  ok('and A’s address was not written under B', E.store.get('fw:tron:addr:testnet:' + B) === TB && E.store.get('fw:tron:addr:testnet:' + A) === TA);
+  // B publishes an offer, against B's balance read (#104 review)
+  await E.M.load(); await flush();
+  await E.M.loadPolicy();
+  E.P.el('tr-sell').value = '1000'; E.P.el('tr-get').value = '1';
+  await E.M.post().catch(() => {});
+  const p = E.consented.map(x => { try { return JSON.parse(x); } catch (e) { return null; } }).find(x => x && x.type === 'htlc-offer-tron');
+  ok('B’s offer is paid to B’s Tron address', p && p.maker === B && p.maker_tron === TB, JSON.stringify(p));
+}
+{
+  // a wallet with no saved address: the form is emptied, not left with A's
+  const store = new Map([['fw:tron:addr:testnet:' + A, TA]]);
+  const E = load({ store });
+  E.P.fire('frontier:wallet', { addr: A }); await flush();
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  ok('B has none saved: the form is empty, nothing saved for B', E.P.el('tr-addr').value === '' && !E.store.has('fw:tron:addr:testnet:' + B));
+}
+
+group('a Terra lock sent from this device stays reachable');
+{
+  const E = load({});
+  E.M.remember('L1', { tx: 'AB'.repeat(32), at: 1, lunc: '1000000', usdt: '1000000' });
+  E.M.setTakes([{ lock_id: 'L1', status: 'unanswered', lunc: '1000000', usdt: '1000000', created: 1 }]);
+  E.M.drawTakes();
+  const h = E.P.el('tr-takes').innerHTML;
+  ok('after a restart with only the tx hash: the unanswered take is listed', /data-lock="L1"/.test(h));
+  ok('with Check, which looks the lock up from its tx', /tr-answer[^>]*data-lock="L1">Check</.test(h));
+}
+{
+  const t0 = Math.floor(Date.now() / 1000);
+  const E = load({ getJSON: async () => ({ data: { status: 'open', timeout: t0 - 60 } }) });
+  E.M.remember('L2', { id: '7', lunc: '1000000', usdt: '1000000' });
+  E.M.setTakes([{ lock_id: 'L2', status: 'unanswered', lunc: '1000000', usdt: '1000000', created: 1 }]);
+  E.M.drawTakes();
+  ok('the id saved, the report never sent: Report while the chain is not read', /tr-answer[^>]*>Report</.test(E.P.el('tr-takes').innerHTML));
+  await E.M.followDeals(); await flush(); E.M.drawTakes();
+  const h = E.P.el('tr-takes').innerHTML;
+  ok('the chain says the lock is open and expired: Refund for lock #7', /tr-refund[^>]*data-id="7"[^>]*data-lock="L2">Refund</.test(h) && !/>Report</.test(h), h.slice(0, 300));
+}
+{
+  const t0 = Math.floor(Date.now() / 1000);
+  const E = load({ getJSON: async () => ({ data: { status: 'open', timeout: t0 + 600 } }) });
+  E.M.remember('L3', { id: '8', lunc: '1000000', usdt: '1000000' });
+  E.M.setTakes([{ lock_id: 'L3', status: 'pending', lunc: '1000000', usdt: '1000000', created: t0 }]);
+  await E.M.followDeals(); await flush(); E.M.drawTakes();
+  ok('open and not expired yet: still Report, no Refund', /tr-answer[^>]*>Report</.test(E.P.el('tr-takes').innerHTML) && !/tr-refund/.test(E.P.el('tr-takes').innerHTML));
+}
+
+group('#95 review 2: the seller and the payout address stay together through signing');
+{
+  const store = new Map([['fw:tron:addr:testnet:' + A, TA], ['fw:tron:addr:testnet:' + B, TB]]);
+  let release; const held = new Promise(r => { release = r; });
+  // the Terra policy read is held; B is opened meanwhile
+  const E2 = load({ store, terraPolicy: () => held });
+  E2.P.fire('frontier:wallet', { addr: A }); await flush();
+  await E2.M.loadPolicy();
+  E2.P.el('tr-sell').value = '1000'; E2.P.el('tr-get').value = '1';
+  const posting = E2.M.post().catch(() => {});
+  await flush();
+  E2.S.ADDR = B; E2.S.SAVED.addr = B;
+  E2.P.fire('frontier:wallet', { addr: B }); await flush();
+  release({ paused: false, tax_bps: '0', intent_ttl_sec: 600 });
+  await posting; await flush();
+  const offers = E2.consented.map(x => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(x => x && x.type === 'htlc-offer-tron');
+  ok('A starts publishing, B opens during the policy read: no offer reaches signing', offers.length === 0, JSON.stringify(offers));
+  ok('and no mixed offer (B as maker with A’s Tron address) ever does', !offers.some(o => o.maker === B && o.maker_tron === TA));
+}
+
+group('#95 review 2: a locally sent lock the Worker omits can still be looked up');
+{
+  const TX = 'CD'.repeat(32);
+  const E = load({ lockIdOf: r => r && r.txhash === TX ? '42' : null,
+    fetch: async url => url.endsWith(TX) ? { ok: true, status: 200, json: async () => ({ tx_response: { txhash: TX, code: 0 } }) } : { ok: false, status: 404 } });
+  E.M.remember('L9', { tx: TX, at: 1, lunc: '2000000', usdt: '2000000' });
+  E.M.setTakes([]);                       // the Worker's list is empty
+  E.M.drawTakes();
+  const h = E.P.el('tr-takes').innerHTML;
+  ok('an empty Worker list: the deal is still listed from the local record, with Check', /data-lock="L9"/.test(h) && /tr-answer[^>]*data-lock="L9">Check</.test(h) && !/No active deals/.test(h), h.slice(0, 200));
+  await E.M.onTakes({ target: { closest: sel => sel === '.tr-answer' ? { dataset: { lock: 'L9' }, disabled: false } : null } });
+  await flush();
+  ok('Check looks the lock id up from the tx', String(E.M.mineAll().L9.id) === '42', JSON.stringify(E.M.mineAll().L9));
+  ok('and no answer is offered for signing for a take the Worker does not list', E.consented.length === 0);
+}
+
+group('#95 review 3: records stay with the wallet that started the work');
+{
+  const store = new Map([['fw:tron:addr:testnet:' + A, TA], ['fw:tron:addr:testnet:' + B, TB]]);
+  let release; const held = new Promise(r => { release = r; });
+  const E = load({ store, signArbitrary: () => held, getJSON: async u => (/\/balances\//.test(u) ? { balance: { amount: '9000000000' } } : {}),
+    api: async (p, body) => p === '/tron/offers' && body ? { id: null } : p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] } });
+  E.P.fire('frontier:wallet', { addr: A }); await flush();
+  await E.M.load(); await flush();
+  await E.M.loadPolicy();
+  E.P.el('tr-sell').value = '1000'; E.P.el('tr-get').value = '1';
+  const posting = E.M.post().catch(() => {});
+  await flush();                                       // A's signature is pending
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  release('signed'); await posting; await flush();
+  const under = w => Object.keys(JSON.parse(E.store.get('fw:tron:signed:testnet:' + w) || '{}')).length;
+  ok('A signs, B opens before the signature returns: the signed offer is kept under A', under(A) === 1 && under(B) === 0, under(A) + '/' + under(B));
+}
+{
+  const TX = 'EF'.repeat(32);
+  let release; const held = new Promise(r => { release = r; });
+  const E = load({ lockIdOf: r => r && r.txhash === TX ? '77' : null, fetch: () => held });
+  E.M.remember('L7', { tx: TX, at: 1, lunc: '1000000', usdt: '1000000' });   // under A
+  E.M.setTakes([]);
+  E.M.drawTakes();
+  const checking = E.M.onTakes({ target: { closest: sel => sel === '.tr-answer' ? { dataset: { lock: 'L7' }, disabled: false } : null } });
+  await flush();                                       // Terra is being asked
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  release({ ok: true, status: 200, json: async () => ({ tx_response: { txhash: TX, code: 0 } }) });
+  await checking; await flush();
+  const locks = w => JSON.parse(E.store.get('fw:tron:locks:testnet:' + w) || '{}');
+  ok('A presses Check, B opens during the Terra lookup: lock #77 is saved under A', String((locks(A).L7 || {}).id) === '77', JSON.stringify(locks(A)));
+  ok('and nothing under B', !locks(B).L7);
+}
+
+group('#95 review 3: the offers service down');
+{
+  const TX = '12'.repeat(32);
+  const E = load({ lockIdOf: r => r && r.txhash === TX ? '55' : null,
+    fetch: async url => url.endsWith(TX) ? { ok: true, status: 200, json: async () => ({ tx_response: { txhash: TX, code: 0 } }) } : { ok: false, status: 404 },
+    api: async p => { if (p.startsWith('/tron/takes')) throw Object.assign(new Error('503'), { status: 503 }); return p === '/tron/policy' ? {} : { offers: [] }; } });
+  E.M.remember('L5', { tx: TX, at: 1, lunc: '1000000', usdt: '1000000' });
+  await E.M.load(); await flush();
+  const h = E.P.el('tr-takes').innerHTML;
+  ok('a 503 from /tron/takes: the locally sent lock is still listed with Check', /tr-answer[^>]*data-lock="L5">Check</.test(h), h.slice(0, 160));
+  await E.M.onTakes({ target: { closest: sel => sel === '.tr-answer' ? { dataset: { lock: 'L5' }, disabled: false } : null } });
+  await flush();
+  ok('and its lock id is recovered from Terra while the Worker is down', String(E.M.mineAll().L5.id) === '55');
+}
+
+group('#95 review 4: the completed sale stays with the seller');
+{
+  let release; const held = new Promise(r => { release = r; });
+  const cards = [];
+  const E = load({ getJSON: async () => ({ data: { status: 'claimed', timeout: 1 } }), lockState: () => held, notify: n => cards.push(n) });
+  E.M.remember('L4', { id: '4', lunc: '1600000', usdt: '1400000' });     // A's deal
+  const following = E.M.followDeals(); await flush();                     // the Tron confirmation is pending
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  release('claimed'); await following; await flush();
+  const fin = w => JSON.parse(E.store.get('fw:tron:final:testnet:' + w) || '{}');
+  ok('A sold, B opened before the Tron confirmation: the sale is recorded under A', fin(A).L4 === 'claimed', JSON.stringify(fin(A)));
+  ok('and nothing under B', !fin(B).L4);
+  ok('the card belongs to A, not B', cards.length === 1 && cards[0].wallet === A && /1\.4 USDT/.test(cards[0].text), JSON.stringify(cards.map(c => c.wallet)));
+}
+
+group('#95 review 4: one 404 does not lose the lock transaction');
+{
+  const TX = '34'.repeat(32), store = new Map();
+  const tx404 = async () => ({ ok: false, status: 404 });
+  const api503 = async p => { if (p.startsWith('/tron/takes')) throw new Error('503'); return p === '/tron/policy' ? {} : { offers: [] }; };
+  const press = E => E.M.onTakes({ target: { closest: sel => sel === '.tr-answer' ? { dataset: { lock: 'L6' }, disabled: false } : null } });
+  const E = load({ store, fetch: tx404, api: api503 });
+  E.M.remember('L6', { tx: TX, at: 1, lunc: '1000000', usdt: '1000000' });   // sent long ago
+  await E.M.load(); await flush();
+  await press(E); await flush();
+  ok('the first lookup answers 404: the hash is kept', E.M.mineAll().L6.tx === TX);
+  const F = load({ store, api: api503, lockIdOf: r => r && r.txhash === TX ? '66' : null,
+    fetch: async url => url.endsWith(TX) ? { ok: true, status: 200, json: async () => ({ tx_response: { txhash: TX, code: 0 } }) } : { ok: false, status: 404 } });
+  await F.M.load(); await flush();
+  ok('reopened: Check is still there', /tr-answer[^>]*data-lock="L6">Check</.test(F.P.el('tr-takes').innerHTML));
+  await press(F); await flush();
+  ok('and the second lookup finds lock #66', String(F.M.mineAll().L6.id) === '66');
+}
+
+group('#95 review 5: a manual LUNC refund stays with the seller who started it');
+{
+  let release; const held = new Promise(r => { release = r; });
+  const signers = [], lines = [];
+  const E = load({ feeFor: () => held, lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, refund_to: A } }),
+    sendSwap: async (who) => { signers.push(who); return { hash: 'AA'.repeat(32), wait: async () => ({ height: '1' }) }; } });
+  const btn = { dataset: { id: '9', lock: 'L9' }, disabled: false };
+  const going = E.M.refund(btn); await flush();          // the fee estimate is pending
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  release(null); await going; await flush();
+  ok('B opened during the fee estimate: nobody is asked to sign, nothing is sent', lines.length === 0 && signers.length === 0, JSON.stringify(signers));
+}
+{
+  let land; const landing = new Promise(r => { land = r; });
+  const signers = [], lines = [];
+  const E = load({ lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, refund_to: A } }),
+    sendSwap: async (who) => { signers.push(who); return { hash: 'BB'.repeat(32), wait: () => landing }; } });
+  const btn = { dataset: { id: '9', lock: 'L9' }, disabled: false };
+  const going = E.M.refund(btn); await flush();          // broadcast, waiting for the block
+  const shown = Object.fromEntries((lines[0] || []).map(l => [l[0], l[1]]));
+  ok('the confirmation names who the lock pays back and who signs: A and A', shown['Goes back to'] === A && shown['Signed by'] === A, JSON.stringify(shown));
+  ok('A is asked to sign', signers.join() === A);
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  land({ height: '2' }); await going; await flush();
+  const fin = w => JSON.parse(E.store.get('fw:tron:final:testnet:' + w) || '{}');
+  ok('B opened after the broadcast: the refund is recorded under A', fin(A).L9 === 'refunded' && !fin(B).L9, JSON.stringify({ a: fin(A), b: fin(B) }));
+}
+
+group('#95 review 6: the refund confirmation shows the lock’s refund_to');
+{
+  const C = 'terra1' + 'c'.repeat(38);
+  const signers = [], lines = [], dones = [];
+  const E = load({ lines, getJSON: async () => ({ data: { status: 'open', timeout: 1, refund_to: C, sender: A } }),
+    sendSwap: async (who) => { signers.push(who); return { hash: 'CC'.repeat(32), wait: async () => ({ height: '3' }) }; } });
+  await E.M.refund({ dataset: { id: '11', lock: 'L11' }, disabled: false }); await flush();
+  const shown = Object.fromEntries((lines[0] || []).map(l => [l[0], l[1]]));
+  ok('A signs a lock whose refund_to is C: Goes back to C, Signed by A', shown['Goes back to'] === C && shown['Signed by'] === A, JSON.stringify(shown));
+  ok('A signs', signers.join() === A);
+}
+{
+  const lines = [], signers = [];
+  const E = load({ lines, getJSON: async () => { throw new Error('timeout'); }, sendSwap: async w => { signers.push(w); return {}; } });
+  await E.M.refund({ dataset: { id: '12', lock: 'L12' }, disabled: false }); await flush();
+  ok('the lock cannot be read: no confirmation, nothing sent', lines.length === 0 && signers.length === 0);
+}
+{
+  const lines = [];
+  const E = load({ lines, getJSON: async () => ({ data: { status: 'open', timeout: 1 } }) });
+  await E.M.refund({ dataset: { id: '13', lock: 'L13' }, disabled: false }); await flush();
+  ok('a lock without refund_to: no confirmation either', lines.length === 0);
+}
+{
+  const src2 = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
+  ok('the completion message names refund_to too', /'The LUNC from lock #' \+ id \+ ' went back to ' \+ back/.test(src2));
+}
+
+group('#101 review: an old Nile sale is read on the contract it was made in');
+{
+  const OLD = 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1', NEW = 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j';
+  const reads = [], cards = [];
+  // paid on the first deploy; the browser never recorded it. A new sale, open on the new contract.
+  const chain = { [OLD + ':OLDSALE']: 'claimed', [NEW + ':NEWSALE']: 'open' };
+  const E = load({ getJSON: async () => ({ data: { status: 'claimed', timeout: 1 } }), notify: n => cards.push(n),
+    lockState: async (net, id) => { reads.push(net.htlc + ':' + id); return chain[net.htlc + ':' + id] || 'none'; } });
+  E.M.remember('OLDSALE', { id: '40', lunc: '1600000', usdt: '1400000' });                  // saved before sales kept their contract
+  E.M.remember('NEWSALE', { id: '41', lunc: '1000000', usdt: '1000000', htlc: NEW });
+  await E.M.followDeals(); await flush();
+  const fin = JSON.parse(E.store.get('fw:tron:final:testnet:' + A) || '{}');
+  ok('reopened: the old sale is found settled on the first deploy', fin.OLDSALE === 'claimed', JSON.stringify(fin) + ' ' + reads.join(' '));
+  ok('and its completion card comes up', cards.some(c => c.key === 'tron:done:OLDSALE' && /1\.4 USDT/.test(c.text)));
+  ok('the contract is kept with the sale', E.M.mineAll().OLDSALE.htlc === OLD);
+  ok('the new sale is read on the new contract only, and is still in progress', reads.includes(NEW + ':NEWSALE') && !reads.includes(OLD + ':NEWSALE') && !fin.NEWSALE);
+  reads.length = 0;
+  E.M.remember('OLDSALE2', { id: '42', lunc: '1', usdt: '1', htlc: OLD });
+  await E.M.followDeals(); await flush();
+  ok('a sale that kept its contract is read there directly', reads.includes(OLD + ':OLDSALE2') && !reads.includes(NEW + ':OLDSALE2'), reads.join(' '));
+}
+ok('a sale answered from here keeps the contract', /offer_id: t\.offer_id, htlc: TRON\.htlc \}, who\)/.test(src));
+
+group('#86 item 2: the seller’s answer reads the solidified state');
+for (const [solid, head, want] of [['open', 'open', 'open'], ['none', 'open', 'unconfirmed'], ['none', 'none', 'none'], ['claimed', 'claimed', 'claimed']]) {
+  const reads = [];
+  const E = load({ solidLockState: async () => { reads.push('solid'); return solid; }, lockState: async () => { reads.push('head'); return head; } });
+  ok('solidified ' + solid + ', latest ' + head + ': ' + want, (await E.M.tronStateForAnswer('ab'.repeat(32))) === want && reads[0] === 'solid', reads.join(','));
+}
+ok('the answer check uses it', /state: tronStateForAnswer, clockProblem/.test(src));
+
+group('home card: my own offers apart from the market, for the wallet open now');
+const EXP = () => Math.floor(Date.now() / 1000) + 3600;
+const off = (maker, price, left, exp) => ({ id: maker + price, maker, price: String(price), live: true, min_lunc: '10000000', max_lunc: String(left), remaining_lunc: String(left), expires: exp === undefined ? EXP() : exp });
+const homeOf = E => ({ mine: !E.P.el('xc-tron-deal').hidden, line: E.P.el('xc-tron-deal-t').textContent, n: E.P.el('xc-tron-live-n').textContent, price: E.P.el('xc-tron-price').textContent });
+const takesNone = { takes: [], stats: {} };
+{
+  const book = { offers: [off(A, 38000000, 160000000), off(A, 39000000, 20000000), off(B, 40000000, 50000000)] };
+  let down = false;
+  const E = load({ api: async p => { if (p === '/tron/offers') { if (down) throw Object.assign(new Error('503'), { status: 503 }); return book; } return p === '/tron/policy' ? {} : takesNone; } });
+  await E.M.homeMarket(true); await flush();
+  let c = homeOf(E);
+  ok('A: its two offers get their own line', c.mine && /Your 2 offers are live/.test(c.line));
+  ok('the line sums what is left of them', /^180 LUNC/.test(E.P.el('xc-tron-deal-s').textContent), E.P.el('xc-tron-deal-s').textContent);
+  ok('A: the market counts only B’s offer, at B’s price', c.n === '1' && c.price.startsWith('25,000'), JSON.stringify(c));
+  E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); await flush();
+  c = homeOf(E);
+  ok('switch to B, at once: B’s own offer gets the line, not A’s two', c.mine && /Your offer is live/.test(c.line), JSON.stringify(c));
+  ok('B: A’s two offers are the market, at A’s best price', c.n === '2' && c.price.startsWith('26,316'), JSON.stringify(c));
+  down = true;
+  await E.M.homeMarket(true); await flush();
+  c = homeOf(E);
+  ok('a refresh answered 503 leaves B’s figures in place', c.n === '2' && c.price.startsWith('26,316') && /Your offer is live/.test(c.line), JSON.stringify(c));
+  E.S.ADDR = A; E.P.fire('frontier:wallet', { addr: A }); await flush();
+  c = homeOf(E);
+  ok('back to A: its line and B’s offer as the market again', /Your 2 offers are live/.test(c.line) && c.n === '1');
+}
+{
+  const E2 = load({ api: async p => p === '/tron/offers' ? { offers: [off(A, 38000000, 20000000)] } : p === '/tron/policy' ? {} : takesNone });
+  await E2.M.homeMarket(true); await flush();
+  ok('only my offer on the market: my line, and no offers live for me to buy', !E2.P.el('xc-tron-deal').hidden && E2.P.el('xc-tron-live-n').textContent === '0' && E2.P.el('xc-tron-price').textContent === '—');
+}
+
+group('#100 review 2, case 1: a buyer waiting for A is never shown for B');
+{
+  const pending = { lock_id: 'ab'.repeat(32), status: 'pending', created: Math.floor(Date.now() / 1000), lunc: '10000000', usdt: '381', terms: { amount: '381' } };
+  let downT = false;
+  const E = load({ api: async p => {
+    if (p === '/tron/offers') return { offers: [off(B, 40000000, 50000000)] };
+    if (p.startsWith('/tron/takes?maker=')) { if (downT) throw new Error('503'); return p.includes(encodeURIComponent(A)) ? { takes: [pending], stats: {} } : takesNone; }
+    return {};
+  } });
+  await E.M.homeMarket(true); await E.M.watchTakes(); await flush();
+  let c = homeOf(E);
+  ok('A: its buyer’s Answer prompt and badge', /A buyer is waiting for your answer/.test(c.line) && E.P.el('xc-tron-n').textContent === '1' && !E.P.el('xc-tron-n').hidden, JSON.stringify(c));
+  E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); await flush();
+  c = homeOf(E);
+  ok('switch to B, at once: no prompt and no badge of A’s; B’s own offer shows', !/waiting for your answer/.test(c.line) && E.P.el('xc-tron-n').hidden && /Your offer is live/.test(c.line), JSON.stringify(c));
+  downT = true;
+  await E.M.watchTakes(); await flush();
+  ok('B’s takes read answered 503: still nothing of A’s', !/waiting for your answer/.test(homeOf(E).line) && E.P.el('xc-tron-n').hidden);
+  E.S.ADDR = A; E.P.fire('frontier:wallet', { addr: A }); await flush();
+  ok('back to A: its prompt and badge come back with it', /A buyer is waiting for your answer/.test(homeOf(E).line) && !E.P.el('xc-tron-n').hidden);
+}
+
+group('#100 review 2, case 3: an older book never replaces a newer one');
+{
+  let release;
+  const old = new Promise(r => { release = r; });
+  let first = true;
+  const newer = { offers: [off(A, 38000000, 20000000), off(A, 39000000, 20000000), off(B, 40000000, 50000000)] };
+  const store = new Map();
+  const E = load({ store, getJSON: async () => ({ balance: { amount: '1000000000' } }),
+    api: async p => {
+      if (p === '/tron/offers') { if (first) { first = false; return old; } return newer; }
+      return p === '/tron/policy' ? {} : takesNone;
+    } });
+  const home = E.M.homeMarket(true);          // Home's read, answered late
+  await flush();
+  await E.M.load(); await flush();            // the Sell screen's read, answered first
+  let c = homeOf(E);
+  ok('the Sell read shows on Home at once: my two offers and one to buy', /Your 2 offers are live/.test(c.line) && c.n === '1', JSON.stringify(c));
+  release({ offers: [] }); await home; await flush();
+  c = homeOf(E);
+  ok('the older, empty answer arriving after it changes nothing on Home', /Your 2 offers are live/.test(c.line) && c.n === '1', JSON.stringify(c));
+  const kept = JSON.parse(store.get('fw:tron:home:testnet') || '{}');
+  ok('nor in the kept copy', Array.isArray(kept.offers) && kept.offers.length === 3, JSON.stringify(kept).slice(0, 120));
+}
+
+group('#100 review 2, case 4: a kept offer past its expiry is not shown as live');
+{
+  const store = new Map();
+  const soon = Math.floor(Date.now() / 1000) + 60;
+  const E = load({ store, api: async p => p === '/tron/offers' ? { offers: [off(A, 38000000, 20000000, soon), off(B, 40000000, 50000000, soon)] } : p === '/tron/policy' ? {} : takesNone });
+  await E.M.homeMarket(true); await flush();
+  ok('while it lasts: my line', /Your offer is live/.test(homeOf(E).line));
+  // a day later (less a minute, so the copy is still read), the service down
+  const real = Date.now;
+  Date.now = () => real() + 86340e3;
+  try {
+    const E2 = load({ store, api: async p => { if (p === '/tron/offers') throw new Error('503'); return p === '/tron/policy' ? {} : takesNone; } });
+    await E2.M.homeMarket(true); await flush();
+    const c = homeOf(E2);
+    ok('reopened after expiry, service down: no "Your offer is live"', c.mine === false || !/offers? (is|are) live/.test(c.line), JSON.stringify(c));
+    ok('and the expired offer of the other seller is not counted either', c.n === '0', JSON.stringify(c));
+  } finally { Date.now = real; }
+  // a copy written by the previous version: figures and offers without expiries
+  const store2 = new Map([['fw:tron:home:testnet:' + A, JSON.stringify({ n: 1, best: '40000000', mine: [{ price: '38000000', remaining_lunc: '20000000' }] })],
+    ['fw:tron:home:testnet', JSON.stringify({ at: Math.floor(Date.now() / 1000), offers: [{ maker: A, price: '38000000', remaining_lunc: '20000000' }] })]]);
+  const E3 = load({ store: store2, api: async p => { if (p === '/tron/offers') throw new Error('503'); return p === '/tron/policy' ? {} : takesNone; } });
+  await E3.M.homeMarket(true); await flush();
+  ok('an older copy without expiries: nothing shown as live', !/offers? (is|are) live/.test(homeOf(E3).line));
+  // the copy main keeps today: figures, no offers array (Pablo, #100)
+  const store3 = new Map([['fw:tron:home:testnet', JSON.stringify({ at: Math.floor(Date.now() / 1000), n: 2, best: '40000000', min: '100000000', max: '500000000' })]]);
+  const E4 = load({ store: store3, api: async p => { if (p === '/tron/offers') throw new Error('503'); return p === '/tron/policy' ? {} : takesNone; } });
+  await E4.M.homeMarket(true); await flush();
+  ok('the copy from before #100 counts as no copy: dashes, not 0 offers', homeOf(E4).n === '\u2014', JSON.stringify(homeOf(E4)));
+}
+
+group('#100 review 3: expiries and answer windows while the app stays open, reads failing');
+{
+  // Home open: my offer and one to buy, both ending in a minute; two minutes on, the read fails
+  const t0 = Math.floor(Date.now() / 1000);
+  let down = false, reads = 0;
+  const E = load({ api: async p => {
+    if (p === '/tron/offers') { reads++; if (down) throw Object.assign(new Error('503'), { status: 503 }); return { offers: [off(A, 38000000, 20000000, t0 + 60), off(B, 40000000, 50000000, t0 + 60)] }; }
+    return p === '/tron/policy' ? {} : takesNone;
+  } });
+  await E.M.homeMarket(true); await flush();
+  const before = reads;
+  ok('while they last: my line and one offer to buy', homeOf(E).mine && /Your offer is live/.test(homeOf(E).line) && homeOf(E).n === '1', JSON.stringify(homeOf(E)));
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 130e3; down = true;
+    await E.M.homeMarket(false); await flush();
+    ok('the read was made, and it failed', reads === before + 1, String(reads - before));
+    ok('past the expiry, read failed: no "Your offer is live"', !(homeOf(E).mine && /offers? (is|are) live/.test(homeOf(E).line)), JSON.stringify(homeOf(E)));
+    ok('and nothing to buy is counted', homeOf(E).n === '0', JSON.stringify(homeOf(E)));
+    Date.now = () => real() + 86400e3;
+    await E.M.homeMarket(false); await flush();
+    ok('the next day, still down: the same', !(homeOf(E).mine && /offers? (is|are) live/.test(homeOf(E).line)) && homeOf(E).n === '0');
+  } finally { Date.now = real; }
+}
+{
+  // a tick with no read due (30 s tick, last read under 2 min ago): the repaint alone drops them
+  const t0 = Math.floor(Date.now() / 1000);
+  let reads = 0;
+  const E = load({ api: async p => { if (p === '/tron/offers') { reads++; return { offers: [off(A, 38000000, 20000000, t0 + 60), off(B, 40000000, 50000000, t0 + 60)] }; } return p === '/tron/policy' ? {} : takesNone; } });
+  await E.M.homeMarket(true); await flush();
+  const before = reads;
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 90e3;
+    await E.M.homeMarket(false); await flush();
+    ok('no read due: expired offers leave the card anyway', reads === before && !(homeOf(E).mine && /offers? (is|are) live/.test(homeOf(E).line)) && homeOf(E).n === '0', JSON.stringify(homeOf(E)));
+  } finally { Date.now = real; }
+}
+{
+  // A has a buyer waiting; switch away, the answer window closes, back to A with the takes read failing
+  const pending = { lock_id: 'cd'.repeat(32), status: 'pending', created: Math.floor(Date.now() / 1000), lunc: '10000000', usdt: '381', terms: { amount: '381' } };
+  let downT = false;
+  const E = load({ api: async p => {
+    if (p === '/tron/offers') return { offers: [] };
+    if (p.startsWith('/tron/takes?maker=')) { if (downT) throw new Error('503'); return p.includes(encodeURIComponent(A)) ? { takes: [pending], stats: {} } : takesNone; }
+    return {};
+  } });
+  await E.M.homeMarket(true); await E.M.watchTakes(); await flush();
+  ok('A: Answer prompt and badge 1', homeOf(E).mine && /A buyer is waiting for your answer/.test(homeOf(E).line) && E.P.el('xc-tron-n').textContent === '1' && !E.P.el('xc-tron-n').hidden);
+  E.S.ADDR = B; E.P.fire('frontier:wallet', { addr: B }); await flush();
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 901e3; downT = true;      // the 900 s answer window has closed
+    E.S.ADDR = A; E.P.fire('frontier:wallet', { addr: A }); await flush();
+    await E.M.watchTakes(); await flush();
+    ok('back to A after the window, takes read 503: no badge', E.P.el('xc-tron-n').hidden, E.P.el('xc-tron-n').textContent);
+    ok('and no Answer prompt', !(homeOf(E).mine && /waiting for your answer/.test(homeOf(E).line)), JSON.stringify(homeOf(E)));
+  } finally { Date.now = real; }
+}
+{
+  // the window closes while A stays open and reads fail: the 30 s repaint clears it
+  const pending = { lock_id: 'ef'.repeat(32), status: 'pending', created: Math.floor(Date.now() / 1000), lunc: '10000000', usdt: '381', terms: { amount: '381' } };
+  let downT = false;
+  const E = load({ api: async p => {
+    if (p === '/tron/offers') { if (downT) throw new Error('503'); return { offers: [] }; }
+    if (p.startsWith('/tron/takes?maker=')) { if (downT) throw new Error('503'); return { takes: [pending], stats: {} }; }
+    return {};
+  } });
+  await E.M.homeMarket(true); await E.M.watchTakes(); await flush();
+  ok('A open: badge 1', E.P.el('xc-tron-n').textContent === '1');
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 901e3; downT = true;
+    await E.M.watchTakes(); await E.M.homeMarket(false); await flush();
+    ok('A still open, window closed, reads failing: badge and prompt gone', E.P.el('xc-tron-n').hidden && !(homeOf(E).mine && /waiting for your answer/.test(homeOf(E).line)));
+  } finally { Date.now = real; }
+}
+
+group('the Terra node down (17 Dec 2026) does not take the Tron screen with it');
+{
+  let down = true;
+  const offer = { id: 'of1', maker: A, maker_tron: 'TQ' + 'a'.repeat(32), price: '1000000', remaining_lunc: '5000000000', total_lunc: '5000000000',
+    min_lunc: '1000000', max_lunc: '5000000000', expires: Math.floor(Date.now() / 1000) + 3600, live: true };
+  const E = load({ say: true,
+    getJSON: async url => { if (/\/balances\//.test(url) && down) throw new TypeError('Failed to fetch'); return /\/balances\//.test(url) ? { balance: { amount: '9000000000' } } : {}; },
+    api: async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [offer] } });
+  await E.M.load(); await flush();
+  ok('the balance read fails: the screen still loads, no "Could not load"', !/Could not load/.test(E.P.el('tr-status').textContent), E.P.el('tr-status').textContent);
+  ok('the seller is told the balance is not read, and how to retry', /balance could not be read from rebel-2/.test(E.P.el('tr-status').textContent) && /refresh/.test(E.P.el('tr-status').textContent));
+  ok('the balance line says so, not 0', E.P.el('tr-bal').textContent === 'not available right now', E.P.el('tr-bal').textContent);
+  ok('the seller’s own live offer still shows', /data-offer="of1"/.test(E.P.el('tr-offers').innerHTML));
+  E.P.el('tr-sell').value = '1000'; E.P.el('tr-get').value = '1';
+  const f = E.M.readForm();
+  ok('a new offer is refused while the balance is not known', f.errs.some(e => /could not be read, so no offer can be made/.test(e)), JSON.stringify(f.errs));
+  await E.M.post().catch(() => {});
+  ok('nothing signed for it', !E.consented.some(x => /htlc-offer-tron/.test(x)));
+  down = false;
+  await E.M.load(); await flush();
+  ok('the node back: the balance shows and the notice goes', E.P.el('tr-bal').textContent === '9,000 LUNC' && E.P.el('tr-status').textContent === '', E.P.el('tr-bal').textContent + ' | ' + E.P.el('tr-status').textContent);
+  ok('and the form no longer refuses for it', !E.M.readForm().errs.some(e => /could not be read/.test(e)));
+}
+
+group('#104 review: the balance is read again right before signing');
+{
+  let hold = false, release = null, sheet = null;
+  const sigs = [], subs = [];
+  const E = load({ say: true, store: new Map([['fw:tron:addr:testnet:' + A, TA]]),
+    getJSON: async u => {
+      if (!/\/balances\//.test(u)) return {};
+      if (hold && !sigs.length) { await new Promise(r => { release = r; }); throw new TypeError('Failed to fetch'); }
+      return { balance: { amount: '9000000000' } };
+    },
+    signArbitrary: async () => { sigs.push(1); return 'signed'; },
+    api: async (p, body) => {
+      if (p === '/tron/offers' && body) { subs.push(body); return { id: 'x' }; }
+      return p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] };
+    },
+    consent: async (t, lines, payload, run) => { await new Promise(r => { sheet = r; }); return run('m', () => {}); } });
+  E.P.fire('frontier:wallet', { addr: A }); await flush();
+  await E.M.load(); await flush();
+  const fill = () => { E.P.el('tr-sell').value = '1000'; E.P.el('tr-get').value = '1'; };
+  // 1. the sheet opened on a good balance; a refresh then fails; confirmed after
+  fill();
+  let posting = E.M.post().catch(() => {}); await flush();
+  ok('the confirmation is open on a balance that was read', typeof sheet === 'function', E.P.el('tr-msg').textContent);
+  hold = true; const refresh = E.M.load(); await flush();
+  if (release) release(); await refresh; await flush();
+  ok('the refresh failed: "not available right now"', E.P.el('tr-bal').textContent === 'not available right now');
+  if (sheet) sheet(); await posting; await flush();
+  ok('confirmed after the failed read: zero signatures, zero submissions', sigs.length === 0 && subs.length === 0, sigs.length + '/' + subs.length);
+  // 2. the sheet opened on a good balance; confirmed while a refresh is still reading
+  hold = false; await E.M.load(); await flush(); sheet = null;
+  fill();
+  posting = E.M.post().catch(() => {}); await flush();
+  hold = true; const refresh2 = E.M.load(); await flush();
+  if (sheet) sheet(); await posting; await flush();
+  ok('confirmed while the balance is being read: zero signatures, zero submissions', sigs.length === 0 && subs.length === 0, sigs.length + '/' + subs.length);
+  // 3. a new confirmation asked for while the read is still pending
+  sheet = null;
+  fill();
+  await E.M.post().catch(() => {}); await flush();
+  ok('publishing during the refresh opens no confirmation', sheet === null && sigs.length === 0, String(sheet));
+  if (release) release(); await refresh2; await flush();
+  // 4. the node back: refresh, then the retry publishes once
+  hold = false; await E.M.load(); await flush();
+  fill();
+  posting = E.M.post().catch(() => {}); await flush();
+  if (sheet) sheet(); await posting; await flush();
+  ok('after a good refresh the retry signs once and submits once', sigs.length === 1 && subs.length === 1, sigs.length + '/' + subs.length);
+}
+
+group('#104 review: another wallet opened while the policy loads');
+{
+  let holdPolicy = false, releaseP = null;
+  const reads = [];
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const mk = (id, maker) => ({ id, maker, maker_tron: 'TQ' + 'a'.repeat(32), price: '1000000', remaining_lunc: '5000000000', total_lunc: '5000000000', min_lunc: '1000000', max_lunc: '5000000000', expires: exp, live: true });
+  const E = load({ say: true,
+    getJSON: async u => {
+      if (!/\/balances\//.test(u)) return {};
+      reads.push(u.includes(A) ? 'A' : 'B');
+      if (u.includes(A)) throw new TypeError('Failed to fetch');
+      return { balance: { amount: '7000000000' } };
+    },
+    api: async p => {
+      if (p === '/tron/policy') { if (holdPolicy) { holdPolicy = false; await new Promise(r => { releaseP = r; }); } return {}; }
+      return p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [mk('ofA', A), mk('ofB', B)] };
+    } });
+  E.P.el('st-tron').classList.add('on');
+  holdPolicy = true;
+  const first = E.M.load(); await flush();                 // A's balance failed, the policy is pending
+  E.S.ADDR = B; E.S.SAVED.addr = B;
+  E.P.fire('frontier:wallet', { addr: B }); await flush();
+  releaseP(); await first; await flush(); await flush();
+  ok('B gets its own balance read', reads.join(',') === 'A,B', reads.join(','));
+  ok('B\u2019s address replaces A\u2019s', E.P.el('tr-me').textContent === B.slice(0, 8) + '\u2026' + B.slice(-6), E.P.el('tr-me').textContent);
+  ok('B\u2019s offers replace A\u2019s', /data-offer="ofB"/.test(E.P.el('tr-offers').innerHTML) && !/data-offer="ofA"/.test(E.P.el('tr-offers').innerHTML), E.P.el('tr-offers').innerHTML.slice(0, 80));
+  ok('B\u2019s balance shows', E.P.el('tr-bal').textContent === '7,000 LUNC', E.P.el('tr-bal').textContent);
+}
+
+group('#104: an incomplete refresh cannot leave a previous balance available for signing');
+{
+  let amount = '9000000000', fail = '', hold = null, confirm = null;
+  const reads = [], sheets = [], sigs = [], posts = [];
+  const store = new Map([['fw:tron:addr:testnet:' + A, TA], ['fw:tron:addr:testnet:' + B, TB]]);
+  const E = load({ store, say: true,
+    getJSON: async u => {
+      if (!u.includes('/balances/')) return {};
+      reads.push(u.includes(A) ? 'A' : 'B');
+      if (hold) await hold;
+      return { balance: { amount } };
+    },
+    api: async (p, body) => {
+      if (p === '/tron/offers' && body) { posts.push(body); return { id: 'posted' }; }
+      if (fail && p.startsWith(fail)) throw new Error('503');
+      if (p === '/tron/offers') return { offers: [off(A, 38000000, 20000000), off(B, 39000000, 20000000)] };
+      return p === '/tron/policy' ? {} : takesNone;
+    },
+    consent: async (t, lines, payload, run) => {
+      sheets.push(payload);
+      if (confirm) await confirm;
+      return run('m', () => {});
+    },
+    signArbitrary: async (m, who) => { sigs.push(who); return 'signed'; } });
+  const el = E.P.el;
+  const fill = () => { el('tr-sell').value = '1000'; el('tr-get').value = '1'; };
+  el('st-tron').classList.add('on');
+  await E.M.load(); await flush(); fill();
+  let release;
+  confirm = new Promise(r => { release = r; });
+  const posting = E.M.post(); await flush();
+  ok('the review opened with 9,000 LUNC and A’s offer', sheets.length === 1 && el('tr-bal').textContent === '9,000 LUNC' && el('tr-offers').innerHTML.includes(A));
+  // The balance read succeeds with 1 LUNC. Only the takes endpoint is down.
+  amount = '1000000'; fail = '/tron/takes';
+  await E.M.load(); await flush();
+  const blocked = () => el('tr-post').disabled && el('tr-max-btn').disabled;
+  ok('the incomplete read clears the old balance and disables Max and Publish', el('tr-bal').textContent !== '9,000 LUNC' && blocked());
+  release(); await posting; confirm = null;
+  ok('the open review cannot sign or submit against the old balance', !sigs.length && !posts.length);
+  const attempts = () => [sheets.length, sigs.length, posts.length].join('/');
+  const beforeRetry = attempts();
+  fill(); await E.M.post();
+  ok('a new offer cannot reach review either', attempts() === beforeRetry);
+  fail = ''; await E.M.load(); await flush();
+  ok('the recovered read shows 1 LUNC and still refuses 1000', el('tr-bal').textContent === '1 LUNC' && el('tr-post').disabled);
+
+  // A refresh is still pending when B opens. B’s own read fails.
+  amount = '9000000000'; await E.M.load(); await flush();
+  hold = new Promise(r => { release = r; });
+  const pending = E.M.load(); await flush();
+  E.S.ADDR = B; E.S.SAVED.addr = B; E.P.fire('frontier:wallet', { addr: B }); await flush();
+  const noA = () => el('tr-bal').textContent !== '9,000 LUNC' && !el('tr-offers').innerHTML.includes(A) && !el('tr-book').innerHTML && blocked();
+  ok('B sees nothing of A while A’s balance is still pending', noA());
+  fail = '/tron/offers'; hold = null; release(); await pending; await flush();
+  ok('B’s failed read cannot bring back A’s offer or balance', reads.slice(-2).join(',') === 'A,B' && noA());
+  const beforeB = attempts();
+  fill(); await E.M.post();
+  ok('B cannot sign against A’s balance', attempts() === beforeB);
+  fail = ''; amount = '7000000000'; await E.M.load(); await flush();
+  ok('a full refresh gives B its own balance and offers', el('tr-bal').textContent === '7,000 LUNC' && el('tr-offers').innerHTML.includes(B) && !el('tr-post').disabled && !el('tr-max-btn').disabled);
+  const nSigned = sigs.length, nPosted = posts.length;
+  await E.M.post();
+  ok('B can now sign and submit once', sigs.length === nSigned + 1 && sigs[nSigned] === B && posts.length === nPosted + 1);
+}
+
+report();

@@ -16,7 +16,7 @@
 import { tg } from './shell.js';
 
 const STILL = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const TABS = ['home', 'stake', 'gov', 'activity', 'dev', 'settings'];
+const TABS = ['home', 'stake', 'bridge', 'gov', 'activity', 'dev', 'settings'];
 // the light of each room: [main, second]
 const ROOM = {
   welcome: ['#7B5CFF', '#00D4FF'], unlock: ['#7B5CFF', '#00D4FF'], setup: ['#7B5CFF', '#00D4FF'],

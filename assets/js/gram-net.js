@@ -10,7 +10,8 @@ const NETS = {
     name: 'testnet',
     chain: 'rebel-2',
     claim_gas_max: 400000,          // the buyer's own claim of the LUNC: gas ceiling
-    lcd: 'https://lcd.luncblaze.com',
+    // Hexxagon's rebel-2 node: lcd.luncblaze.com answered 502 from 17 Dec 2026
+    lcd: 'https://lcd.terra-classic.hexxagon.dev',
     // offers Worker (delfos-hub/widgets offers-worker), Delfos Hub account
     worker: 'https://htlc-offers-testnet.delfoshub-team.workers.dev',
     // contracts/htlc-swap on rebel-2, instantiated with no admin
@@ -51,7 +52,29 @@ const NETS = {
       max_open_takes_per_taker: 3     // buys one address may have waiting for an answer
     },
     tonExplorer: 'https://testnet.tonviewer.com/',
-    terraExplorer: 'https://finder.terraclassic.community/rebel-2/tx/'
+    terraExplorer: 'https://finder.terraclassic.community/rebel-2/tx/',
+    // USDT on Tron for LUNC (tron-swap.js), Tron's Nile testnet. The same
+    // offers Worker (/tron/...) and the same Terra HTLC; the relayer claims
+    // both sides. Pinned as the TON rules are (audit round 3, B3): the
+    // Worker's /tron/policy must name exactly these, or nothing is answered.
+    // A network without a `tron` entry shows the Tron card as coming soon.
+    tron: {
+      api: 'https://nile.trongrid.io',
+      htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j',        // contracts/htlc-tron HtlcTron, deployed on Nile 10 Dec 2026 (fee never blocks the seller, widgets#87)
+      // the first deploy (23 Nov 2026): purchases saved before each one kept its
+      // contract were made there, and are followed and refunded there
+      htlc_before: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1',
+      usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf',        // the test USDT-TRC20 the e2e runs use
+      fee_to: 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp',      // the testnet treasury
+      relayer: 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp',     // the testnet relayer's Tron address
+      fee_bps: 30,                                        // the Delfos fee: 0.3%
+      min_fee: '1000000',                                 // at least 1 USDT
+      explorer: 'https://nile.tronscan.org/#/transaction/',
+      // WalletConnect (Reown project "Frontier Wallet", team Delfos): how a
+      // buyer pays from a Tron wallet that is not injected in the page.
+      // Public by design; the project only accepts Frontier's own domains.
+      walletconnect: '4a449b5a97773098e9d23113386add22'
+    }
   }
 };
 

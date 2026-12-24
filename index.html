@@ -227,7 +227,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
     <div class="dots"><i class="dot on"></i><i class="dot on"></i><i class="dot"></i></div>
   </div>
   <h1>Your recovery phrase</h1>
-  <p class="lede" id="seed-lede">These words ARE your wallet. Write them down in order. Anyone who reads them owns your funds.</p>
+  <p class="lede" id="seed-lede">These words give access to your wallet. Write them down in order. Anyone who knows them can transfer your funds.</p>
 
   <div class="seedwrap">
     <div class="seed" id="seedgrid"></div>
@@ -249,7 +249,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 
   <div class="warn">
     <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg>
-    <p>Telegram cannot block screenshots in a Mini App, and the clipboard is readable by other apps. <b>Paper is safer than both.</b></p>
+    <p>Avoid screenshots of your recovery phrase. Other apps may be able to read the clipboard. <b>It is safer to write the phrase on paper.</b></p>
   </div>
 
   <div class="check" id="chk">
@@ -270,9 +270,9 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
   <h1>Check your copy</h1>
   <p class="lede">Drag the two matching words from below into their places. Two of the ten belong to your phrase.</p>
 
-  <div class="slots" id="slots"></div>
+  <div class="slots" id="slots" data-i18n-scope="seed"></div>
   <div class="tray" id="tray"></div>
-  <p class="hint">Drag a word, or tap it and then tap a slot. Tap a filled slot to send the word back.</p>
+  <p class="hint">Drag a word, or tap a word and a slot in either order. Tap a filled slot to send the word back.</p>
 
   <div class="grow"></div>
   <button class="btn solid" id="btn-verify" disabled>Create wallet</button>
@@ -396,7 +396,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
     <button class="act" id="act-send"><i><b aria-hidden="true"></b><svg class="ai" viewBox="0 0 24 24"><g class="ai-tray"><path d="M3 15h5l1.5 2.5h5L16 15h5v4.2a1.8 1.8 0 0 1-1.8 1.8H4.8A1.8 1.8 0 0 1 3 19.2z" fill="url(#fw-dv)"/><path d="M3 15h5l1.5 2.5h5L16 15h5v1h-4.4l-1.5 2.5H8.9L7.4 16H3z" fill="url(#fw-lv)" opacity=".9"/></g><path class="ai-out" d="M10.4 15.2h3.2V8.6h3.6L12 3 6.8 8.6h3.6z" fill="url(#fw-cy)"/></svg></i>Send</button>
     <button class="act" id="act-swap"><i><b aria-hidden="true"></b><svg class="ai" viewBox="0 0 24 24"><path class="ai-go" d="M3.5 6.4h11V3.4l6.5 4.6-6.5 4.6v-3h-11z" fill="url(#fw-lv)"/><path class="ai-back" d="M20.5 14.4h-11v-3L3 16l6.5 4.6v-3h11z" fill="url(#fw-cy)"/></svg></i>Swap</button>
     <span class="acts-sep" aria-hidden="true"></span>
-<button class="act act-p2p" id="act-p2p"><i><svg class="ai" viewBox="0 0 24 24"><circle cx="7.5" cy="7.6" r="3.1" fill="#FFFFFF"/><path d="M2 19.5c0-3.3 2.5-5.6 5.5-5.6s5.5 2.3 5.5 5.6z" fill="#E2DBFF"/><circle cx="16.5" cy="7.6" r="3.1" fill="#CFF6FF"/><path d="M11 19.5c0-3.3 2.5-5.6 5.5-5.6s5.5 2.3 5.5 5.6z" fill="#9BE9FF"/><circle class="ai-c1" cx="12" cy="13.2" r="1.5" fill="#FFE08A"/><circle class="ai-c2" cx="12" cy="16.4" r="1.5" fill="#8AF0FF"/></svg></i><span class="p2p-t"><b>P2P<span class="p2p-w"> market</span></b><small>Trade with people · escrow by contract</small></span><span class="p2p-live" id="p2p-live" hidden><i></i><b id="p2p-n">0</b>offers open</span></button>
+<button class="act act-p2p" id="act-p2p"><i><svg class="ai" viewBox="0 0 24 24"><circle cx="7.5" cy="7.6" r="3.1" fill="#FFFFFF"/><path d="M2 19.5c0-3.3 2.5-5.6 5.5-5.6s5.5 2.3 5.5 5.6z" fill="#E2DBFF"/><circle cx="16.5" cy="7.6" r="3.1" fill="#CFF6FF"/><path d="M11 19.5c0-3.3 2.5-5.6 5.5-5.6s5.5 2.3 5.5 5.6z" fill="#9BE9FF"/><circle class="ai-c1" cx="12" cy="13.2" r="1.5" fill="#FFE08A"/><circle class="ai-c2" cx="12" cy="16.4" r="1.5" fill="#8AF0FF"/></svg></i><span class="p2p-t"><b><span class="p2p-s">P2P</span><span class="p2p-w">P2P market</span></b><small>Trade with people · escrow by contract</small></span><span class="p2p-live" id="p2p-live" hidden><i></i><b id="p2p-n">0</b>offers open</span></button>
   </div>
 
   <!-- transfers on their way (tx.js): one line each until the block lands -->
@@ -432,12 +432,41 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
         <button class="xg-open" type="button" id="xc-gram-deal-go">Open deal</button></div>
       <div class="xg-steps" id="xc-gram-steps"><i></i><i></i><i></i><i></i></div>
     </div>
+    <!-- this wallet's own live offers, apart from the market figures (as on the Tron card) -->
+    <div class="xg-deal xt-mine" id="xc-gram-mine" hidden>
+      <div class="xg-deal-top"><span class="xt-dot" aria-hidden="true"></span><div class="xg-deal-t"><b id="xc-gram-mine-t"></b><span id="xc-gram-mine-s"></span></div>
+        <button class="xg-open" type="button" id="xc-gram-mine-go" data-tab="sell">Open</button></div>
+    </div>
     <div class="xg-acts" id="xc-gram-acts">
       <button class="xg-buy" type="button" data-tab="buy"><b>Buy LUNC</b><small>pay with GRAM</small></button>
       <button class="xg-sell" type="button" data-tab="sell"><b>Sell LUNC</b><small>get GRAM</small></button>
     </div>
-    <!-- USDT on Tron: a preview until the swap opens (docs/HTLC-TRON.md in delfos-hub/widgets) -->
+    <!-- USDT on Tron (docs/HTLC-TRON.md in delfos-hub/widgets): live where gram-net.js
+         has a `tron` entry (tron-swap.js), a preview elsewhere -->
     <div class="xg-tron" id="xc-tron">
+      <div class="xt-live" id="xc-tron-live" hidden>
+        <button class="xg-head" type="button" id="xc-tron-open">
+          <span class="xc-ico xg-ico" id="xc-tron-live-ico"></span>
+          <span class="xc-txt"><b>USDT &#8644; LUNC</b><span>Atomic swap between Tron and Terra Classic &middot; no bridge, no custodian</span></span>
+          <span class="xc-n" id="xc-tron-n" hidden></span>
+          <span class="xc-badge gx-testnet">Testnet</span>
+        </button>
+        <!-- this wallet's own side of the market: a buyer to answer, a deal running, an offer live -->
+        <div class="xg-deal xt-mine" id="xc-tron-deal" hidden>
+          <div class="xg-deal-top"><span class="xt-dot" aria-hidden="true"></span><div class="xg-deal-t"><b id="xc-tron-deal-t"></b><span id="xc-tron-deal-s"></span></div>
+            <button class="xg-open" type="button" id="xc-tron-deal-go">Open</button></div>
+        </div>
+        <div class="xg-stats">
+          <div><span>Best price</span><b id="xc-tron-price">&mdash;</b></div>
+          <div><span>Deal size</span><b id="xc-tron-size">&mdash;</b></div>
+          <div><span>Offers live</span><b id="xc-tron-live-n">&mdash;</b></div>
+        </div>
+        <div class="xg-acts">
+          <button class="xg-buy" type="button" data-ttab="buy"><b>Buy LUNC</b><small>pay with USDT</small></button>
+          <button class="xg-sell" type="button" data-ttab="sell"><b>Sell LUNC</b><small>get USDT</small></button>
+        </div>
+      </div>
+      <div class="xt-preview" id="xc-tron-soon">
       <div class="xg-head xt-head">
         <span class="xc-ico xg-ico" id="xc-tron-ico"></span>
         <span class="xc-txt"><b>USDT &#8644; LUNC</b><span>Atomic swap between Tron and Terra Classic &middot; no bridge, no custodian</span></span>
@@ -454,14 +483,20 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
         <div class="xt-step"><i></i><span>Wallet screen</span></div>
         <div class="xt-step"><i></i><span>Launch</span></div>
       </div>
+      </div>
     </div>
   </div>
 
 <div class="warn sunset" id="usdc-sunset" hidden>
   <button class="sunset-x" id="usdc-sunset-x" type="button" aria-label="Close">&times;</button>
-  <b>Noble USDC is being retired</b>
-  <span>You hold <span id="usdc-sunset-amt"></span>. Move it to Injective USDC (USDC.inj) before November 30, 2026.</span>
-  <a id="usdc-sunset-more" href="https://discourse.luncgoblins.com/t/prop-12226-update-rehearsal-roundtrip-completed-successfully-usdc-n-injective-usdc/549">How the community moved theirs</a>
+  <!-- neutral status, no deadline and no date (audit C077, #106 review):
+       Circle's CCTP v1 deprecation exempts Noble from the 1 Dec 2026
+       depositForBurn shutdown, and 12 Jan 2027 is the end of burn
+       replacement, not a pause of Noble redemptions, so no date is stated
+       here without a Noble-specific primary source -->
+  <b>You hold Noble USDC (USDC.n)</b>
+  <span>You hold <span id="usdc-sunset-amt"></span>. Community liquidity on Terra Classic moved to Injective USDC (USDC.inj) under Prop 12226. USDC.inj is a different token, not the same asset: whether to move, and how, depends on the routes, costs and limits open to you at the time.</span>
+  <a id="usdc-sunset-more" href="https://discourse.luncgoblins.com/t/prop-12226-update-rehearsal-roundtrip-completed-successfully-usdc-n-injective-usdc/549">Community discussion of the move (Prop 12226)</a>
 </div>
 <div class="head"><h2><svg class="sh-fx" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 9l-9 13L3 9z" fill="url(#fw-dv)"/><path d="M12 2 16 9H8z" fill="url(#fw-lv)"/><path d="M8 9h8l-4 13z" fill="url(#fw-cy)"/></svg><span>Core assets</span></h2></div>
 <div class="core" id="core"></div>
@@ -893,6 +928,109 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
   <p class="gx-terms-line">Swaps follow the <a href="terms.html" id="gx-terms-link">Terms of Use</a>, version <span id="gx-terms-ver"></span>.</p>
 </section>
 
+<!-- ================= USDT <-> LUNC (tron-swap.js) =================
+     The seller's side: offers for USDT on Tron, answered with a LUNC lock on
+     Terra after the buyer's Tron lock is checked on Tron. The buyer pays from
+     a Tron wallet (TronLink, WalletConnect): next update. -->
+<section class="step wpad" id="st-tron">
+  <div class="p2p-top">
+    <div class="back" data-go="home"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></div>
+    <h2>USDT &#8644; LUNC</h2><span class="xc-badge gx-testnet">Testnet</span>
+  </div>
+  <p class="gx-intro">Swap USDT on Tron and LUNC in an atomic swap: no bridge, no custodian. The buyer locks USDT on Tron first; the seller locks LUNC only after checking that lock on Tron, and either both sides are paid or both get their coins back.<span class="gx-testnet"> Testnet: rebel-2 and Tron Nile, test coins only.</span></p>
+  <div class="gx-bar"><span>Your LUNC on <span id="tr-chain"></span> <b id="tr-bal">&ndash;</b><i id="tr-me"></i></span><button class="dust" id="tr-refresh" type="button">refresh</button></div>
+  <div class="gx-msg" id="tr-status"></div>
+
+  <div class="gx-tabs"><button class="gx-tab tr-tab on" type="button" data-ttab="buy">Buy LUNC <small>(pay USDT)</small></button><button class="gx-tab tr-tab" type="button" data-ttab="sell">Sell LUNC <small>(get USDT)</small></button></div>
+
+  <div id="tr-pane-buy">
+    <!-- the buyer (tron-buy.js): a Tron wallet pays the USDT, this wallet receives the LUNC -->
+    <div class="gx-item gx-tc" id="tr-tw">
+      <span class="xc-ico gx-deal-ico" id="tr-next-ico"></span>
+      <div class="gx-l"><b id="tr-tw-name">Tron wallet</b><span id="tr-tw-addr">Pays the USDT. Not connected.</span></div>
+      <div class="tr-tw-btns" id="tr-tw-btns">
+        <button class="btn solid gx-answer" id="tr-tw-tl" type="button">TronLink</button>
+        <button class="btn gx-answer" id="tr-tw-wc" type="button">WalletConnect</button>
+      </div>
+      <button class="gx-link" id="tr-tw-off" type="button" hidden>disconnect</button>
+    </div>
+    <div class="tr-wc" id="tr-wc" hidden>
+      <p>Open your Tron wallet app (TronLink, Trust Wallet, Bitget, OKX) and scan this code with the scanner inside the app, not the phone camera: the camera may open another wallet. Or copy the WalletConnect link and paste it in the wallet.</p>
+      <div class="tr-wc-qr" id="tr-wc-qr"></div>
+      <div class="tr-wc-acts"><button class="btn" id="tr-wc-copy" type="button">Copy WalletConnect link</button><button class="gx-link" id="tr-wc-x" type="button">cancel</button></div>
+    </div>
+
+    <div class="gx-buybox" id="tr-buybox" hidden>
+      <div class="gx-bb-top"><b id="tr-bb-rate"></b><button class="gx-link" id="tr-bb-x" type="button">close</button></div>
+      <div class="gx-amt">
+        <div class="gx-amt-top"><span>You buy</span><button class="gx-chip" id="tr-bb-max" type="button">Max</button></div>
+        <div class="gx-amt-in"><input type="text" id="tr-bb-lunc" inputmode="decimal" autocomplete="off" placeholder="0"><span class="gx-tok">LUNC</span></div>
+        <div class="gx-mkt" id="tr-bb-range" style="margin-top:6px"></div>
+      </div>
+      <div class="gx-sum" id="tr-bb-sum"></div>
+      <p class="gx-hint tr-refund-note">If the swap is refunded, you get back your USDT and the Delfos fee. The network fee in TRX pays for the refund and is not returned.</p>
+      <button class="btn solid" id="tr-bb-pay" type="button">Pay with Tron wallet</button>
+      <p class="gx-hint">If more spending approval is needed, your Tron wallet will ask you to authorize the swap contract to spend USDT. You then confirm the lock. Frontier checks the seller&rsquo;s LUNC lock and sends this swap&rsquo;s secret to the Delfos relayer. It collects your LUNC and pays the seller. Keep Frontier open until the purchase is complete.</p>
+      <div class="gx-msg" id="tr-bb-msg"></div>
+    </div>
+
+    <div class="head gx-head" id="tr-buys-head" hidden><h2>Your buys</h2></div>
+    <div class="gx-list" id="tr-buys"></div>
+    <div class="head gx-head"><h2>Offers</h2><span class="gx-rec" id="tr-book-n"></span></div>
+    <div class="gx-list" id="tr-book"></div>
+  </div>
+
+  <div id="tr-pane-sell" hidden>
+  <div class="head"><h2>My offers</h2></div>
+  <div class="gx-list" id="tr-offers"></div>
+  <div class="head gx-head"><h2>Active deals</h2><span class="gx-rec" id="tr-record"></span></div>
+  <div class="gx-list" id="tr-takes"></div>
+
+  <div class="head"><h2>New offer</h2></div>
+  <div class="gx-form">
+    <div class="gx-rates" id="tr-rates"><span>Loading market prices</span></div>
+    <div class="gx-amt">
+      <div class="gx-amt-top"><span>You sell</span><button class="gx-chip" id="tr-max-btn" type="button">Max</button></div>
+      <div class="gx-amt-in"><input type="text" id="tr-sell" inputmode="decimal" autocomplete="off" placeholder="0">
+        <span class="gx-tok" id="tr-tok-lunc">LUNC</span></div>
+    </div>
+    <div class="gx-swap-ico"><svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></div>
+    <div class="gx-amt">
+      <div class="gx-amt-top"><span>You receive</span><span class="gx-mkt" id="tr-mkt"></span></div>
+      <div class="gx-amt-in"><input type="text" id="tr-get" inputmode="decimal" autocomplete="off" placeholder="0">
+        <span class="gx-tok" id="tr-tok-usdt">USDT</span></div>
+      <div class="gx-chips">
+        <button class="gx-chip on" type="button" data-tpct="0">Market</button>
+        <button class="gx-chip" type="button" data-tpct="2">+2%</button>
+        <button class="gx-chip" type="button" data-tpct="5">+5%</button>
+      </div>
+    </div>
+
+    <div class="gx-ton" id="tr-addr-line" hidden><span>USDT goes to</span><b id="tr-addr-short"></b>
+      <button class="gx-link" id="tr-addr-change" type="button">change</button></div>
+    <div class="field gx-ton-edit" id="tr-addr-edit"><label>Your Tron address (receives the USDT)</label>
+      <input type="text" id="tr-addr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="T..."></div>
+
+    <details class="gx-more"><summary>More options</summary>
+      <div class="field" style="margin-top:12px"><label>Smallest part a buyer can take, LUNC</label>
+        <input type="text" id="tr-min" inputmode="decimal" autocomplete="off" placeholder="5% of the total"></div>
+      <label>Offer stays live for</label>
+      <div class="gx-chips" style="margin-top:0">
+        <button class="gx-chip" type="button" data-th="1">1 h</button>
+        <button class="gx-chip" type="button" data-th="6">6 h</button>
+        <button class="gx-chip on" type="button" data-th="24">24 h</button>
+      </div>
+    </details>
+
+    <div class="gx-sum" id="tr-sum" hidden></div>
+    <button class="btn solid" id="tr-post" type="button" disabled>Sign and publish</button>
+    <p class="gx-duty">Once the buyer locks USDT, lock the LUNC you are selling within the response period. If you miss the deadline, the request counts as unanswered against your offers. When the buyer claims the LUNC, the Delfos relayer releases the USDT to your Tron address.</p>
+    <div class="gx-msg" id="tr-msg"></div>
+  </div>
+  </div>
+  <p class="gx-terms-line">Swaps follow the <a href="terms.html">Terms of Use</a>.</p>
+</section>
+
 <!-- A buyer is waiting: shown over any screen. -->
 <!-- Top level, like the other sheets: inside a .step the tab bar covers it. -->
 <div class="sw-sheet" id="gx-sheet" hidden>
@@ -925,14 +1063,14 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 <!-- Terms of Use: accepted once per version, before the first offer or buy. -->
 <div class="sw-sheet" id="gx-terms" hidden>
   <div class="sw-sheet-in gx-sheet-in" role="dialog" aria-modal="true" aria-labelledby="gx-terms-title">
-    <div class="sw-sheet-top"><span id="gx-terms-title">Terms of Use</span>
+    <div class="sw-sheet-top"><span id="gx-terms-title" data-i18n-scope="title">Terms of Use</span>
       <button class="sw-x" id="gx-terms-x" type="button">Cancel</button></div>
     <div class="gx-sheet-body">
       <p class="gx-sheet-note">Before your first swap, please read the Terms of Use. The main points:</p>
       <ul class="gx-terms-pts">
         <li><b>A swap cannot be undone.</b> Each side's coins stay in a smart contract until the swap completes or its time limit passes.</li>
-        <li><b>A buyer's GRAM or USDT can stay locked for about 30 hours</b> if the seller does not answer, and only then comes back: USDT automatically, GRAM when you ask for it in Frontier.</li>
-        <li><b>Paying in USDT, the TRX network fee is not returned</b> if the swap is refunded: it pays for the relayer's refund, which it sends on its own. If you send the refund yourself from your Tron wallet, that wallet also pays its energy in TRX.</li>
+        <li><b>If the seller does not respond, the buyer’s GRAM may be locked for about 30 hours and the buyer’s USDT for about 31 hours.</b> After that, the buyer recovers GRAM manually in Frontier, while USDT is refunded automatically.</li>
+        <li><b>When you pay in USDT, the TRX network fee is not returned if the swap is refunded.</b> It pays for the relayer’s refund. If you send the refund yourself, your Tron wallet also pays its energy in TRX.</li>
         <li><b>Delfos Hub never holds your coins</b> and cannot move them. Every amount and fee is shown before you sign.</li>
       </ul>
       <p class="gx-sheet-note"><a href="terms.html" id="gx-terms-full">Read the full Terms of Use</a>, version <b id="gx-terms-v"></b>.</p>
@@ -944,6 +1082,9 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 </div>
 
 <!-- ================= GOVERNANCE ================= -->
+<!-- Bridge: tokens to BSC, Ethereum and Solana over Hyperlane; bridge.js draws it -->
+<section class="step wpad" id="st-bridge" data-i18n-scope="bridge"></section>
+
 <section class="step wpad" id="st-gov">
   <div class="head" style="margin-top:6px"><h2>Governance</h2><span>Terra Classic</span></div>
   <div id="gov-body"><div class="empty">Loading</div></div>
@@ -990,7 +1131,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
     <div class="dv-set-prof"><label class="dv-fl"><span>Network profile</span><select id="dv-prof" data-no-i18n></select></label><button class="dv-hx" id="dv-prof-new" type="button">New</button><button class="dv-hx" id="dv-prof-del" type="button">Delete</button></div>
     <div class="dv-set-grid">
       <label class="dv-fl"><span>Name</span><input id="dv-s-name" placeholder="rebel-2 (public)" spellcheck="false" autocomplete="off"></label>
-      <label class="dv-fl"><span>LCD</span><input id="dv-s-lcd" placeholder="https://lcd.luncblaze.com" spellcheck="false" autocomplete="off"></label>
+      <label class="dv-fl"><span>LCD</span><input id="dv-s-lcd" placeholder="https://lcd.terra-classic.hexxagon.dev" spellcheck="false" autocomplete="off"></label>
       <label class="dv-fl"><span>Gas price · uluna</span><input id="dv-s-gp" placeholder="28.325" spellcheck="false" autocomplete="off" inputmode="decimal"></label>
       <label class="dv-fl"><span>Gas adjustment · 1 to 3</span><input id="dv-s-ga" placeholder="1.3" spellcheck="false" autocomplete="off" inputmode="decimal"></label>
       <label class="dv-fl"><span>Explorer · {chain} {hash}</span><input id="dv-s-exp" placeholder="https://finder.terraclassic.community/{chain}/tx/{hash}" spellcheck="false" autocomplete="off"></label>
@@ -1199,7 +1340,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
       <div class="sw-sheet-top"><span>Recovery phrase</span><button class="sw-x" id="rp-x" type="button">Close</button></div>
       <div id="rp-step-pin">
         <div class="warn"><svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
-          <p><b>Anyone with these words owns this wallet.</b> Make sure nobody can see your screen. Frontier never asks for them, and neither does anyone you should trust.</p></div>
+          <p><b>Anyone who knows these words can access your wallet and transfer your funds.</b> Make sure nobody can see your screen. Frontier never asks for them, and neither does anyone you should trust.</p></div>
         <div class="field"><label>Enter your PIN</label>
           <input class="sd-pin" id="rp-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></div>
         <div class="meter-txt" id="rp-msg"></div>
@@ -1229,6 +1370,8 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 <nav class="tabs" id="tabs">
   <button class="tab sel" data-tab="home"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21v-8h6v8"/></svg><svg class="tab-fx" viewBox="0 0 24 24" aria-hidden="true"><path class="fx-roof" d="M12 2.8 2.4 11h19.2z" fill="url(#fw-lv)"/><path d="M5 11h14v8.4a1.6 1.6 0 0 1-1.6 1.6H6.6A1.6 1.6 0 0 1 5 19.4z" fill="url(#fw-dv)"/><path class="fx-door" d="M10 21v-5.6a.9.9 0 0 1 .9-.9h2.2a.9.9 0 0 1 .9.9V21z" fill="url(#fw-cy)"/></svg><span data-i18n="tab.home">Home</span></button>
   <button class="tab" data-tab="stake"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 16 9 5 9-5"/></svg><svg class="tab-fx" viewBox="0 0 24 24" aria-hidden="true"><path class="fx-l3" d="M3 15.6 12 20.6l9-5v2l-9 5-9-5z" fill="url(#fw-dv)"/><path class="fx-l2" d="M3 11.6l9 5 9-5v2l-9 5-9-5z" fill="url(#fw-lv)"/><path class="fx-l1" d="M12 2.6 21 7.6l-9 5-9-5z" fill="url(#fw-cy)"/></svg><span data-i18n="tab.stake">Stake</span></button>
+  <!-- Bridge (bridge.js): a framed row of its own on a wide screen, a plain tab on a phone -->
+  <button class="tab tab-bridge" data-tab="bridge"><svg viewBox="0 0 24 24"><circle cx="5" cy="15" r="2.4"/><circle cx="19" cy="15" r="2.4"/><path d="M6.6 13.2C8.6 6.6 15.4 6.6 17.4 13.2"/></svg><svg class="tab-fx br-tabfx" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="brt-a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ecfeff"/><stop offset="1" stop-color="#67e8f9"/></linearGradient><linearGradient id="brt-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#0e7490"/></linearGradient><linearGradient id="brt-c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0891b2"/><stop offset="1" stop-color="#083344"/></linearGradient><linearGradient id="brt-d" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdf4ff"/><stop offset="1" stop-color="#f0abfc"/></linearGradient><linearGradient id="brt-e" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d946ef"/><stop offset="1" stop-color="#86198f"/></linearGradient><linearGradient id="brt-f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a21caf"/><stop offset="1" stop-color="#4a044e"/></linearGradient><linearGradient id="brt-g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22d3ee"/><stop offset=".5" stop-color="#8b5cf6"/><stop offset="1" stop-color="#e879f9"/></linearGradient><radialGradient id="brt-h"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#ddd6fe"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/></radialGradient></defs><path d="M12 17C15 3.5 33 3.5 36 17" stroke="url(#brt-g)" stroke-width="1.8" stroke-linecap="round" fill="none"/><path d="M12 17C15 3.5 33 3.5 36 17" stroke="#fff" stroke-width="1" stroke-linecap="round" stroke-dasharray="0.01 3.2" fill="none" opacity=".9"/><path d="M4 23.6L12 28.2V37.4L4 32.8z" fill="url(#brt-b)"/><path d="M20 23.6L12 28.2V37.4L20 32.8z" fill="url(#brt-c)"/><path d="M12 19L20 23.6L12 28.2L4 23.6z" fill="url(#brt-a)"/><path d="M28 23.6L36 28.2V37.4L28 32.8z" fill="url(#brt-e)"/><path d="M44 23.6L36 28.2V37.4L44 32.8z" fill="url(#brt-f)"/><path d="M36 19L44 23.6L36 28.2L28 23.6z" fill="url(#brt-d)"/><circle cx="12" cy="17" r="1.7" fill="#ecfeff"/><circle cx="36" cy="17" r="1.7" fill="#fdf4ff"/><circle r="4.5" fill="url(#brt-h)"><animateMotion dur="3s" repeatCount="indefinite" path="M12 17C15 3.5 33 3.5 36 17"/></circle></svg><span class="br-tx"><span class="br-t">Bridge</span><span class="br-s">Cross-chain · Hyperlane</span></span></button>
   <button class="tab" data-tab="gov"><svg viewBox="0 0 24 24"><path d="m9 12 2 2 4-4"/><path d="M5 7h14v13H5z"/><path d="M8 3h8v4H8z"/></svg><svg class="tab-fx" viewBox="0 0 24 24" aria-hidden="true"><path class="fx-paper" d="M8 2.8h8v9H8z" fill="url(#fw-cy)"/><path class="fx-paper" d="m10 7.2 1.5 1.5 2.6-2.8" stroke="#0b1a3a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M3 11h18v2.6H3z" fill="url(#fw-lv)"/><path d="M4 13.6h16v6.4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" fill="url(#fw-dv)"/><path d="M9.5 11.9h5" stroke="#0b0e27" stroke-width="1.2" stroke-linecap="round"/></svg><span class="tab-badge" id="gov-badge" hidden></span><span data-i18n="tab.vote">Vote</span></button>
   <button class="tab" data-tab="activity"><svg viewBox="0 0 24 24"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg><svg class="tab-fx" viewBox="0 0 24 24" aria-hidden="true"><path class="fx-b1" d="M3.5 13h4.2v8H3.5z" fill="url(#fw-dv)"/><path class="fx-b2" d="M9.9 6h4.2v15H9.9z" fill="url(#fw-cy)"/><path class="fx-b3" d="M16.3 9.5h4.2V21h-4.2z" fill="url(#fw-lv)"/></svg><span data-i18n="tab.activity">Activity</span></button>
   <button class="tab" data-tab="dev" hidden><svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/><path d="m14 4-4 16"/></svg><svg class="tab-fx" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 5.2 2.4 12l6.2 6.8 1.9-1.8L5.9 12l4.6-5z" fill="url(#fw-lv)"/><path d="M15.4 5.2 21.6 12l-6.2 6.8-1.9-1.8 4.6-5-4.6-5z" fill="url(#fw-dv)"/><path d="M13.6 3.2h2.2L10.4 20.8H8.2z" fill="url(#fw-cy)"/></svg><span class="tab-t" data-no-i18n>TEST</span><span>Dev</span></button>
@@ -1275,10 +1418,13 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 <script type="module" src="assets/js/p2p.js"></script>
 <script type="module" src="assets/js/p2p-watch.js"></script>
 <script type="module" src="assets/js/gram.js"></script>
+<script type="module" src="assets/js/tron-swap.js"></script>
+<script type="module" src="assets/js/tron-buy.js"></script>
 <script type="module" src="assets/js/incoming.js"></script>
 <script type="module" src="assets/js/token.js"></script>
 <script type="module" src="assets/js/defi.js"></script>
 <script type="module" src="assets/js/gov.js"></script>
+<script type="module" src="assets/js/bridge.js"></script>
 <script type="module" src="assets/js/stake.js"></script>
 <script type="module" src="assets/js/fav.js"></script>
 <script type="module" src="assets/js/desktop.js"></script>

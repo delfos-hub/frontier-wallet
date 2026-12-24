@@ -179,7 +179,7 @@ async function poll(){
       }
     }
     refreshBalances(true);
-    document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: fresh[0].t.txhash } }));
+    document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: fresh[0].t.txhash, addr: addr } }));
   } catch (e) {
     /* a missed poll is retried in half a minute; it is never worth a banner */
   } finally {

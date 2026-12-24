@@ -1,5 +1,5 @@
 import { amt, fmt, getJSON, iconHTML, LCD, paintIcons } from './chain.js';
-import { $, buzz, go, sha, tap } from './shell.js';
+import { $, ask, buzz, go, sha, tap } from './shell.js';
 import { S } from './state.js';
 import { heldTokens, refreshBalances, sortHeld } from './tokens.js';
 import { notify } from './notify.js';
@@ -257,13 +257,13 @@ async function broadcast(raw, net = MAINNET){
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tx_bytes: b64(raw), mode: 'BROADCAST_MODE_SYNC' })
     });
-  } catch (e) { throw unsure('The node did not answer, so it may have taken this transfer.'); }
+  } catch (e) { throw unsure('The node did not respond. It may already have accepted the transfer.'); }
   // 408 is a timeout, not a refusal: whoever timed out may have passed it on
   const timedOut = st => st >= 500 || st === 408;
   try { d = await r.json(); }
   catch (e) {
     if (r.status >= 400 && r.status < 500 && !timedOut(r.status)) throw new Error('broadcast -> ' + r.status);
-    throw unsure('The node\'s answer was lost, so it may have taken this transfer.');
+    throw unsure('The node\u2019s response was lost. It may already have accepted the transfer.');
   }
   const res = (d && d.tx_response) || {};
   // sdk code 19: this very transaction is already in the node's mempool (an
@@ -514,8 +514,8 @@ async function review(){
       gas = est.gas; gasFee = est.gasFee;
       const lunc = luncBalance();
       if (gasFee / 1e6 > lunc) {
-        extra = '<div class="sbad">The fee needs ' + fmt(gasFee / 1e6) +
-                ' LUNC and this address has ' + fmt(lunc) + '.</div>';
+        extra = '<div class="sbad">The fee is ' + fmt(gasFee / 1e6) +
+                ' LUNC. This address has ' + fmt(lunc) + ' LUNC.</div>';
       }
       out.innerHTML =
         line('To', '<code class="saddr">' + esc(to) + '</code>') + toContract +
@@ -524,12 +524,12 @@ async function review(){
         line('Leaves your wallet', full(rawAmt) + ' ' + t.sym + ' and ' +
              fmt(gasFee / 1e6) + ' LUNC', true) +
         line('Recipient gets', full(rawAmt) + ' ' + t.sym, true) +
-        (sending > have ? '<div class="sbad">More than this address holds - ' +
-           fmt(have) + ' ' + t.sym + ' available.</div>' : extra) +
+        (sending > have ? '<div class="sbad">Insufficient balance. Available amount \u00b7 ' +
+           fmt(have) + ' ' + t.sym + '.</div>' : extra) +
         '<div class="tiny" style="margin-top:12px">Nothing has been sent yet.</div>' +
         (sending > have || extra ? '' :
-          '<button class="btn solid" id="send-go" style="margin-top:14px">Send ' +
-          full(rawAmt) + ' ' + t.sym + '</button>');
+          '<button class="btn solid" id="send-go" style="margin-top:14px">' +
+          esc(ask('Send {a} {b}', { a: full(rawAmt), b: t.sym }, 'send')) + '</button>');
       LAST_GAS = gas;
     } else {
       const d = await dryRunNative(from, to, t.denom, human, memo, S.MNEMONIC);
@@ -552,14 +552,16 @@ async function review(){
              true) +
         line('Recipient gets', d.received === null
               ? full(d.amount) + ' ' + t.sym + ', before the burn tax'
-              : full(d.received) + ' ' + t.sym +
-                (Number(d.tax) > 0 ? ' (' + Number((d.rate * 100).toFixed(4)) + '% burn tax)' : ''), true) +
-        (over ? '<div class="sbad">More than this address holds - ' +
-                fmt(amt(avail, 6)) + ' ' + t.sym + ' available.</div>' : '') +
+              : Number(d.tax) > 0
+                ? esc(ask('{a} {b} ({c}% burn tax)', { a: full(d.received), b: t.sym,
+                    c: Number((d.rate * 100).toFixed(4)).toLocaleString(currentLang() || 'en') }))
+                : full(d.received) + ' ' + t.sym, true) +
+        (over ? '<div class="sbad">Insufficient balance. Available amount \u00b7 ' +
+                fmt(amt(avail, 6)) + ' ' + t.sym + '.</div>' : '') +
         '<div class="tiny" style="margin-top:12px">Signed at ' + d.bytes +
         ' bytes, sequence ' + d.seq + '. Nothing has been sent yet.</div>' +
-        (over ? '' : '<button class="btn solid" id="send-go" style="margin-top:14px">Send ' +
-          full(d.amount) + ' ' + t.sym + '</button>');
+        (over ? '' : '<button class="btn solid" id="send-go" style="margin-top:14px">' +
+          esc(ask('Send {a} {b}', { a: full(d.amount), b: t.sym }, 'send')) + '</button>');
       LAST_GAS = d.gas;
     }
 
@@ -742,8 +744,8 @@ async function track(j, before){
     notify({ key: 'send:' + j.hash, kind: 'info', icon: j.tok, label: 'Send \u00b7 ' + j.sym,
       title: j.uncertain ? 'Not confirmed yet' : 'Still on its way',
       text: j.uncertain
-        ? 'The node did not confirm it took ' + j.amount + ' ' + j.sym + ', and it is not in a block yet. ' +
-          'Check Details before sending it again: if it lands, Activity will show it.'
+        ? 'The node did not confirm receipt of ' + j.amount + ' ' + j.sym + '. The transfer is not in a block yet. ' +
+          'Check Details before resending. If included, it will appear in Activity.'
         : j.amount + ' ' + j.sym + ' was accepted by the network but is not in a block yet. ' +
           'Activity will show it once it lands.',
       actions: [{ label: 'Details', run: () => showTx(j.hash) }] });
@@ -758,7 +760,8 @@ async function track(j, before){
     setTimeout(() => dropJob(j), 10000);
   }
   // the Activity list read before this existed; let it read again
-  document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: j.hash } }));
+  // with the wallet that sent it: Activity lays it under that wallet only
+  document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: j.hash, addr: j.from } }));
   if (!err) await settle(j.tok, before);
   else refreshBalances(true);
 }
@@ -789,15 +792,16 @@ function reviewBtn(show){
 
 // Editing after the review drops the review. The send button carried the
 // reviewed amount in a closure, so a changed field would have been ignored.
-['#send-to', '#send-amt', '#send-memo'].forEach(function (s) {
-  on(s, 'input', function () {
-    REV++;                                   // a review still on its way is for the old form
-    if (!$('#send-out').innerHTML) return;
-    $('#send-out').innerHTML = '';
-    ARMED = null;
-    reviewBtn(true);
-  });
-});
+function dropReview(){
+  REV++;                                   // a review still on its way is for the old form
+  if (!$('#send-out').innerHTML) return;
+  $('#send-out').innerHTML = '';
+  ARMED = null;
+  reviewBtn(true);
+}
+['#send-to', '#send-amt', '#send-memo'].forEach(s => on(s, 'input', dropReview));
+// the amount is read, and the review written, in the interface language
+document.addEventListener('frontier:lang', () => { if ($('#send-out')) dropReview(); });
 
 function fillMax(){
   const t = SEND_TOK, dec = decOf(t);

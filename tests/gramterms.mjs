@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
+import { parse, translator } from './minidom.mjs';
 
 const SRC = path.resolve(process.argv[2] || 'assets/js');
 const ROOT = path.resolve(SRC, '..', '..');
@@ -61,17 +62,32 @@ ok('the USDT service fee: 0.3%, at least 1 USDT', /Service fee, USDT pair[\s\S]{
 ok('the agreed sentence: the TRX network fee does not come back', /the USDT and the service fee come back; the TRX network fee\s+does not, as it pays for the refund/.test(page));
 ok('the issuer freeze risk is stated', /USDT issuer controls/.test(page) && /freeze/.test(page));
 ok('Get my USDT back is described', /"Get my USDT back"/.test(page));
-ok('launch range 100 to 500 USDT', /each USDT swap must be between 100 and 500 USDT/.test(page));
+ok('launch range 250 to 500 USDT (DEC04); GRAM unchanged', /each USDT swap must be between 250 and 500 USDT/.test(page) && /each GRAM swap must be between 5 and 500 GRAM/.test(page) && !/100 and 500 USDT/.test(page));
 ok('1.1 stays available and the page links to it', fs.existsSync(path.join(ROOT, 'terms-1.1.html')) && page.includes('href="terms-1.1.html"'));
-ok('the sheet mentions the TRX network fee', html2().includes('TRX network fee is not returned'));
-ok('the sheet says USDT comes back on its own', /USDT automatically, GRAM when you ask for it in Frontier/.test(html2()) && /which it sends on its own/.test(html2()));
-ok('a refund sent by the buyer costs TRX energy on top: in the sheet and in section 5',
-  /If you send the refund yourself from your Tron wallet, that wallet also pays its energy in TRX/.test(html2()) &&
+// the acceptance summary, sentence by sentence, in the six languages (#98 review)
+{
+  const sheet = parse(html2().slice(html2().indexOf('<ul class="gx-terms-pts">'), html2().indexOf('</ul>', html2().indexOf('<ul class="gx-terms-pts">')) + 5));
+  const en = sheet.all(), all = en.join(' ');
+  ok('the sheet: 30 hours for GRAM, 31 for USDT', /GRAM may be locked for about 30 hours and the buyer.s USDT for about 31 hours\./.test(all), all);
+  ok('GRAM is recovered by hand after that, USDT comes back on its own', /After that, the buyer recovers GRAM manually in Frontier, while USDT is refunded automatically\./.test(all));
+  ok('the TRX network fee is not returned: it pays for the refund', /the TRX network fee is not returned if the swap is refunded\. It pays for the relayer.s refund\./.test(all));
+  ok('a refund sent by the buyer costs energy on top', /If you send the refund yourself, your Tron wallet also pays its energy in TRX\./.test(all));
+  const tr = await translator(SRC);
+  for (const l of ['ru', 'fr', 'it', 'es', 'tr']) {
+    const got = tr(sheet, l).all(), g = got.join(' ');
+    ok(l + ': every line of the summary is translated, with its figures', got.length === en.length && got.every((t, i) => t !== en[i]) && !/\b(the|refund|buyer|seller|pays|hours)\b/i.test(g)
+      && /30/.test(g) && /31/.test(g) && ['GRAM', 'USDT', 'TRX', 'Frontier', 'Tron'].every(x => g.includes(x)), g);
+  }
+  ok('back in English as written', JSON.stringify(tr(sheet, 'en').all()) === JSON.stringify(en));
+}
+ok('a refund sent by the buyer costs TRX energy on top: in section 5 too',
   /that wallet also pays the\s+refund transaction’s energy in TRX, in addition to the network fee\s+already paid/.test(page));
 // what the USDT pair does since widgets #90-#95 and frontier #101
 ok('the relayer refunds every expired USDT lock, answered or not', /the relayer\s+refunds every expired USDT lock recorded by the offers service, including\s+when the seller never answered/.test(page) && /on the USDT pair, for every USDT lock recorded by the offers\s+service, whether the seller answered or not/.test(page));
 ok('a USDT buy is registered before any Tron signature, and not paid otherwise', /registers each buy with the offers service/.test(page) && /stops before anything is paid/.test(page));
-ok('unpaid registrations count toward the 3 waiting acceptances', /a registered buy that has not been\s+paid counts toward that limit/.test(page));
+ok('unpaid registrations count toward the 3 waiting acceptances, on either pair', /3 waiting acceptances per buyer address, counted across both pairs/.test(page) && /On either pair, a\s+registered buy that has not been paid counts toward the 3 waiting\s+acceptances/.test(page));
+ok('5 live offers across both pairs; misses per pair; the 7-day hold on both', /at most 5 live offers at a time, counted across both pairs/.test(page) && /Misses are counted separately for each pair/.test(page)
+  && /Misses on one pair do not hide offers on the other/.test(page) && /cannot accept offers on either pair for 7 days/.test(page));
 ok('the seller and the relayer act on a confirmed Tron block', /confirmed \(solidified\) Tron\s+block/.test(page));
 ok('the USDT pair can be paused; open swaps go on', /Pause of the USDT pair/.test(page) && /buys already registered or locked continue to payment or refund/.test(page));
 ok('a frozen recipient still receives; a frozen contract or a USDT pause blocks claims and refunds', /still receives its payout/.test(page) && /freezes the swap contract\s+or pauses USDT, no claim or refund can be made/.test(page) && !/A claim to a frozen address fails/.test(page));

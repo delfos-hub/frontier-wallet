@@ -226,11 +226,13 @@ offer’s available balance.</p>
 unanswered buys</h3>
 <p><strong>Seller balance.</strong> An offer is accepted only if the
 seller’s balance covers that offer together with the seller’s other
-offers and pending acceptances on both pairs. The seller must also maintain sufficient additional LUNC for the burn tax and network gas. A seller may have at most 5 live offers at a time.</p>
+offers and pending acceptances on both pairs. The seller must also maintain sufficient additional LUNC for the burn tax and network gas. A seller may
+have at most 5 live offers at a time, counted across both pairs.</p>
 <p><strong>Abuse prevention.</strong> The offers service permits no more
-than 3 waiting acceptances per address and 20 announcements per minute
-per IP address. For the USDT pair, a registered buy that has not been
-paid counts toward that limit until its registration ends. Each acceptance requires an actual GRAM or USDT lock
+than 3 waiting acceptances per buyer address, counted across both pairs,
+and 20 announcements per minute per IP address. On either pair, a
+registered buy that has not been paid counts toward the 3 waiting
+acceptances until its registration ends. Each acceptance requires an actual GRAM or USDT lock
 lasting approximately 30 hours or more. Buyers must check their pending transactions
 before authorising any further payment.</p>
 <p><strong>Unclaimed answers.</strong> If the seller locks LUNC in
@@ -248,8 +250,11 @@ hold through the support channels in section 11, giving the address and
 the transaction of the GRAM or USDT lock. A lifted hold does not reverse
 the refund.</p>
 <p><strong>Unanswered acceptances.</strong> An unanswered acceptance
-counts as a miss. A seller’s offers are hidden when, over the preceding
-30 days, the seller has at least 3 misses and those misses are more than one fifth of all acceptances received in that period, answered or not. Offers become visible
+counts as a miss. Misses are counted separately for each pair. A seller’s
+offers on a pair are hidden when, over the preceding 30 days, the seller
+has at least 3 misses on that pair and those misses are more than one
+fifth of all acceptances received on it in that period, answered or not.
+Misses on one pair do not hide offers on the other. Offers become visible
 again automatically when these conditions cease to apply, whether
 through additional responses or expiry of older misses from the 30 day
 period. Sellers may enable Telegram alerts in the wallet to help them
@@ -617,7 +622,7 @@ advice.</p>
 amendments and closure</h2>
 <p><strong>Transaction limits.</strong> Applicable transaction limits
 are those activated and displayed in the service before a transaction is
-initiated. During the launch period, each GRAM swap must be between 5 and 500 GRAM, and each USDT swap must be between 100 and 500 USDT; the offers service and Frontier both enforce these ranges.</p>
+initiated. During the launch period, each GRAM swap must be between 5 and 500 GRAM, and each USDT swap must be between 250 and 500 USDT; the offers service and Frontier both enforce these ranges.</p>
 <p><strong>Changes to service parameters.</strong> Delfos Hub may change
 transaction limits, time limits and service fees for new offers and
 swaps. A swap already initiated remains subject to the immutable

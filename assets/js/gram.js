@@ -15,7 +15,7 @@
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
-import { $, buzz, go, libs, report as report_ } from './shell.js';
+import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
 import { S } from './state.js';
 import { decryptSeed } from './storage.js';
 import { dryRunSwap, sendSwap, signArbitrary, toRaw } from './tx.js';
@@ -316,6 +316,7 @@ function homeDeal(){
   }
   HOME_TAB = d ? d.tab : '';
   box.hidden = !d;
+  homeMine(!d);
   $('#xc-gram-stats').hidden = !!d;
   $('#xc-gram-acts').hidden = !!d;
   card.classList.toggle('busy', !!d);
@@ -326,45 +327,113 @@ function homeDeal(){
   $('#xc-gram-deal-go').textContent = d.go || 'Open deal';
   $('#xc-gram-steps').querySelectorAll('i').forEach((el, i) => { el.className = i < d.step ? 'done' : i === d.step ? 'now' : ''; });
 }
-function onHome(){ const st = card && card.closest('.step'); return !!(st && st.classList.contains('on')); }
-// The last figures read are kept per network, so the card shows them at once
-// on the next visit instead of dashes while /offers is read again.
-const HOME_KEY = 'fw:gram:home:' + NET.name;
-function paintMarket(m){
-  if (!m) return;
-  const live = $('#xc-gram-live');
-  live.textContent = m.n ? m.n + (m.n > 1 ? ' offers live' : ' offer live') : 'No offers yet';
-  live.classList.toggle('none', !m.n);
-  live.hidden = false;
-  $('#xc-gram-price').textContent = m.price || '\u2014';
-  $('#xc-gram-size').textContent = m.size || '\u2014';
-  $('#xc-gram-time').textContent = m.time || '\u2014';
+/* This wallet's own live offers: a line of their own, as on the Tron card. The
+   market figures (offers live, best price) stay for other sellers' offers, the
+   ones this wallet can buy. Shown only with no deal of this wallet running,
+   and only for the wallet the book was read for. */
+let MINE_GRAM = { addr: '', list: [] };
+const mineNow = () => (MINE_GRAM.addr && MINE_GRAM.addr === addrOf() ? MINE_GRAM.list : []);
+function homeMine(free){
+  const box = $('#xc-gram-mine');
+  if (!box) return;
+  const list = mineNow();
+  box.hidden = !(free && list.length);
+  if (box.hidden) return;
+  const left = list.reduce((a, o) => a + BigInt(o.remaining_lunc || o.total_lunc || 0), 0n);
+  const best = list.reduce((a, o) => (a === null || BigInt(o.price) < BigInt(a.price) ? o : a), null);
+  $('#xc-gram-mine-t').textContent = list.length > 1 ? 'Your ' + list.length + ' offers are live' : 'Your offer is live';
+  $('#xc-gram-mine-s').textContent = human(left, 6) + ' LUNC at 1 GRAM = ' + Math.round(1e15 / Number(best.price)).toLocaleString('en-US') + ' LUNC \u00b7 waiting for a buyer';
 }
-function keptMarket(){
+function onHome(){ const st = card && card.closest('.step'); return !!(st && st.classList.contains('on')); }
+// The last order book read, by Home or by the Sell screen, and a compact copy
+// of it per network in localStorage for the next visit. It is classified for
+// the wallet open now each time it is painted: that wallet's own offers to its
+// line, the others to the market figures, so a wallet change repaints it at
+// once and a failed read leaves it in place. An offer past its expiry is
+// dropped whenever the book is painted, a kept copy included, and a read
+// answered after a newer one was taken is dropped (#100 review).
+const HOME_KEY = 'fw:gram:home:' + NET.name;
+let BOOK_HOME = null, BOOK_ASKED = 0, BOOK_TAKEN = 0;
+const askBook = () => ++BOOK_ASKED;
+const compact = b => ({
+  at: Number(b.at) || 0,
+  offers: (Array.isArray(b.offers) ? b.offers : []).filter(o => o && typeof o === 'object' && o.live !== false).slice(0, 200)
+    .map(o => ({ maker: String(o.maker || ''), price: String(o.price || '0'), remaining_lunc: String(o.remaining_lunc || o.total_lunc || '0'), expires: Number(o.expires) || 0 })),
+  policy: { min_deal: String((b.policy && b.policy.min_deal) || ''), max_deal: String((b.policy && b.policy.max_deal) || ''),
+    answer_window_sec: Number(b.policy && b.policy.answer_window_sec) || 0 }
+});
+// a book read: taken unless a newer read was taken already
+function takeBook(seq, book){
+  if (seq < BOOK_TAKEN || !book) return false;
+  BOOK_TAKEN = seq;
+  BOOK_HOME = compact(Object.assign({}, book, { at: now() }));
+  try { localStorage.setItem(HOME_KEY, JSON.stringify(BOOK_HOME)); } catch (e) {}
+  if (card && !card.hidden) paintBook();
+  return true;
+}
+function keptBook(){
   try {
     const m = JSON.parse(localStorage.getItem(HOME_KEY) || 'null');
     // a day old at most, and text only (it is painted with textContent)
-    if (!m || typeof m !== 'object' || !(now() - Number(m.at) < 86400)) return null;
-    return { n: Math.max(0, Math.floor(Number(m.n) || 0)), price: String(m.price || ''), size: String(m.size || ''), time: String(m.time || '') };
+    // the copy main kept before #100 ({at, n, price, ...}) has no offers
+    // array: it counts as no copy, so the card shows dashes, not "No offers yet"
+    if (!m || typeof m !== 'object' || !Array.isArray(m.offers) || !(now() - Number(m.at) < 86400)) return null;
+    return compact(m);
   } catch (e) { return null; }
+}
+function paintMarket(m){
+  const live = $('#xc-gram-live');
+  if (!m) {
+    // nothing read yet: no figures rather than stale ones
+    live.hidden = true;
+    ['#xc-gram-price', '#xc-gram-size', '#xc-gram-time'].forEach(id => { $(id).textContent = '—'; });
+    return;
+  }
+  live.textContent = m.n ? m.n + (m.n > 1 ? ' offers live' : ' offer live') : (mineNow().length ? 'No other offers' : 'No offers yet');
+  live.classList.toggle('none', !m.n);
+  live.hidden = false;
+  $('#xc-gram-price').textContent = m.price || '—';
+  $('#xc-gram-size').textContent = m.size || '—';
+  $('#xc-gram-time').textContent = m.time || '—';
+}
+// the last book (or the kept one), for the wallet open now, without the
+// offers that have expired since
+function marketNow(){
+  const me = addrOf();
+  const book = BOOK_HOME || keptBook();
+  MINE_GRAM = { addr: me, list: [] };
+  if (!book) return null;
+  const t = now();
+  const all = book.offers.filter(o => Number(o.expires) > t), offers = all.filter(o => o.maker !== me);
+  MINE_GRAM = { addr: me, list: all.filter(o => o.maker === me) };
+  const best = offers.reduce((a, o) => (a === null || BigInt(o.price) < BigInt(a.price) ? o : a), null);
+  const p = book.policy || {}, aw = Number(p.answer_window_sec);
+  return {
+    n: offers.length,
+    price: best ? '1 GRAM = ' + Math.round(1e15 / Number(best.price)).toLocaleString('en-US') + ' LUNC' : '',
+    size: p.min_deal && p.max_deal ? human(p.min_deal, 9) + ' – ' + human(p.max_deal, 9) + ' GRAM' : '',
+    time: aw > 0 ? 'up to ' + Math.round(aw / 60) + ' min' : ''
+  };
+}
+// paint the market and my own line for the wallet open now
+function paintBook(){
+  let m = null;
+  try { m = marketNow(); } catch (e) { MINE_GRAM = { addr: addrOf(), list: [] }; }
+  paintMarket(m);
+  homeMine($('#xc-gram-deal').hidden);
 }
 async function homeMarket(force){
   if (!card || card.hidden || document.hidden || !onHome()) return;
+  // the book on screen is painted again on every refresh (every 30 s), read or
+  // not, so an offer past its expiry leaves both my line and the market
+  // figures while the app stays open, a failed read included (#100 review 3)
+  paintBook();
   if (!force && now() - HOME_AT < 120) return;
   HOME_AT = now();
+  const seq = askBook();
   let book;
-  try { book = await api('/offers'); } catch (e) { HOME_AT = 0; return; }
-  const me = addrOf(), offers = (book.offers || []).filter(o => o.maker !== me && o.live !== false);
-  const best = offers.reduce((a, o) => (a === null || BigInt(o.price) < BigInt(a.price) ? o : a), null);
-  const p = book.policy || {}, aw = Number(p.answer_window_sec);
-  const m = {
-    n: offers.length,
-    price: best ? '1 GRAM = ' + Math.round(1e15 / Number(best.price)).toLocaleString('en-US') + ' LUNC' : '',
-    size: p.min_deal && p.max_deal ? human(p.min_deal, 9) + ' \u2013 ' + human(p.max_deal, 9) + ' GRAM' : '',
-    time: aw > 0 ? 'up to ' + Math.round(aw / 60) + ' min' : ''
-  };
-  paintMarket(m);
-  try { localStorage.setItem(HOME_KEY, JSON.stringify(Object.assign({ at: now() }, m))); } catch (e) {}
+  try { book = await api('/offers'); } catch (e) { HOME_AT = 0; paintBook(); return; }
+  takeBook(seq, book);
 }
 function homeCard(force){ if (!card || card.hidden) return; homeDeal(); homeMarket(force); }
 setInterval(() => homeCard(false), 30000);
@@ -413,10 +482,11 @@ document.addEventListener('frontier:wallet', e => {
     if ($('#st-gram').classList.contains('on')) load();
   }
   CARD_FOR = a;
-  if (card && !card.hidden) homeDeal();
+  // the same book, painted again for this wallet at once (#100 review)
+  if (card && !card.hidden) { homeDeal(); paintBook(); }
   setTimeout(watchTakes, 0);
 });
-if (card && !card.hidden) paintMarket(keptMarket());
+if (card && !card.hidden) paintBook();
 setTimeout(() => homeCard(true), 1500);
 
 /* ---------------- loading ---------------- */
@@ -452,9 +522,12 @@ async function load(){
   loadMarket();
   // the Sell screen's takes read counts in the same order as the poll's
   const ask = ++TAKES_ASK;
+  // and its book read in the same order as Home's: Home follows it at once
+  // (a publish or a cancel shows there without waiting for Home's own read)
+  const bookAsk = askBook();
   try {
     const [book, takes, bal] = await Promise.all([
-      api('/offers'),
+      api('/offers').then(b => { takeBook(bookAsk, b); return b; }),
       me ? api('/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} }),
       me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2)
          : Promise.resolve({})
@@ -529,6 +602,48 @@ async function feeFor(steps){
   return est.gasFee;
 }
 const feeLine = fee => ['Network fee', 'about ' + human(BigInt(Math.ceil(fee)), 6) + ' LUNC'];
+
+/* Who paid the Terra gas of a buy's claim, and how much (audit C015): read
+   from the claim's own transaction, never assumed. The relayer's claim is paid
+   by the relayer (its tip came from the buyer's GRAM lock); the buyer's own
+   claim is paid by the buyer, the amount from its receipt in uluna. Until
+   the receipt is read the cost is shown as pending, not as zero. */
+function receiptOf(t){
+  const tx = (t && t.tx) || {}, fee = (tx.auth_info || {}).fee || {};
+  const msg = ((tx.body || {}).messages || [])[0] || {};
+  const lunc = (fee.amount || []).find(c => c && c.denom === 'uluna');
+  return { tx: String(t.txhash || ''), signer: String(msg.sender || ''), payer: String(fee.payer || msg.sender || ''), fee: lunc ? String(lunc.amount) : '0' };
+}
+async function claimReceipt(b){
+  const q = "wasm._contract_address='" + NET.htlc + "' AND wasm.action='claim' AND wasm.id='" + Number(b.terraLockId) + "'";
+  const d = await getJSON(NET.lcd + '/cosmos/tx/v1beta1/txs?query=' + encodeURIComponent(q) + '&pagination.limit=5', 8000, 1);
+  const t = ((d && d.tx_responses) || []).find(x => x && !Number(x.code));
+  return t ? receiptOf(t) : null;
+}
+// what the card says of it
+function gasLine(b){
+  if (b.claimRoute === 'self' && b.claimFee != null) return 'You paid ' + human(BigInt(b.claimFee), 6) + ' LUNC of Terra gas for your own claim' + (b.claimFeeCeiling ? ' (the ceiling shown was ' + human(BigInt(b.claimFeeCeiling), 6) + ' LUNC)' : '') + '.';
+  if (b.claimRoute === 'self') return 'Terra gas for your own claim: pending until its receipt is read' + (b.claimFeeCeiling ? ', at most ' + human(BigInt(b.claimFeeCeiling), 6) + ' LUNC' : '') + '.';
+  if (b.claimRoute === 'relay' && b.claimPayer) return 'The relayer paid the Terra gas for the claim (' + b.claimPayer.slice(0, 10) + '\u2026' + b.claimPayer.slice(-6) + '); its tip came from your GRAM lock.';
+  return 'Terra gas for the claim: pending, Frontier is reading who paid it.';
+}
+// saved with the buy once read
+function receiptFields(rc, me){
+  return { claimRoute: rc.signer === me ? 'self' : 'relay', claimPayer: rc.payer, claimFee: rc.fee, claimTx: rc.tx };
+}
+// a finished buy whose receipt is not read yet, an older one included: tried
+// every 5 minutes, up to two hours of tries, then the card stays "pending"
+const RECEIPT_EVERY = 300, RECEIPT_TRIES = 24;
+function needsReceipt(b){
+  return !!b.terraLockId && (b.claimRoute == null || (b.claimRoute === 'self' && b.claimFee == null)) && (b.receiptTries || 0) < RECEIPT_TRIES;
+}
+async function readReceipt(me, id, b){
+  if (!needsReceipt(b) || (b.receiptAt && now() - b.receiptAt < RECEIPT_EVERY)) return;
+  let rc = null;
+  try { rc = await claimReceipt(b); } catch (e) {}
+  const v = rc ? receiptFields(rc, me) : { receiptAt: now(), receiptTries: (b.receiptTries || 0) + 1 };
+  saveBuyOf(me, id, v); Object.assign(b, v);
+}
 
 async function terraLockRead(id){
   const q = btoa(JSON.stringify({ lock: { id: Number(id) } }));
@@ -954,7 +1069,7 @@ $('#gx-post').addEventListener('click', async function(){
       // left that this device cannot answer (audit D7)
       const oid = await sha256hex(new TextEncoder().encode(payload));
       keepSigned(oid, payload);
-      if (signedAll()[oid] !== payload) throw new Error('this browser did not keep the signed offer, so it was not published. Allow this site to store data (not a private window) and try again.');
+      if (signedAll()[oid] !== payload) throw new Error('Frontier could not save the signed offer on this device. The offer was not published. Try again. A private browser window does not keep data.');
       step(1);
       const r = await api('/offers', signed);
       if (r && r.id && r.id !== oid) keepSigned(r.id, payload);
@@ -1654,6 +1769,14 @@ setTimeout(watchTakes, 3000);
 let BOOK = [];
 let TC = null, TC_LOADING = null;
 const CLAIM_MARGIN = NET.name === 'testnet' ? 300 : 3600;     // what the relayer needs left on the Terra lock
+// Audit C011: the relayer refuses a first claim when the Terra lock has the
+// margin or less left (core.mjs: timeout <= now + margin), so the secret is
+// handed over only with more than the margin plus what the request needs to
+// reach it and be checked: equality is refused here too, and no handoff is
+// made that the relayer would refuse for time. Below it the buyer claims the
+// LUNC themselves; a pair the relayer already holds is re-sent as before.
+const HANDOFF_ALLOWANCE = 60;
+function handoffLeft(timeout, allowance = HANDOFF_ALLOWANCE){ return Number(timeout) - now() > CLAIM_MARGIN + allowance; }
 // A wallet's buys, by its address (audit C8): an answer that comes after the
 // wallet was switched is written to the buys of the wallet that made the buy,
 // and a record that would hold only a stage is never created.
@@ -1876,7 +1999,7 @@ $('#gx-bb-pay').addEventListener('click', async function(){
     // full or blocked) would otherwise lose the secret when the page closes
     const kept = buysOf(me)[id];
     if (!kept || kept.secret !== toHex(secret) || kept.address !== lock.address) {
-      say('#gx-bb-msg', 'This browser did not keep the swap\u2019s data, so nothing was paid. Allow this site to store data (not a private window) and try again.', true);
+      say('#gx-bb-msg', 'Frontier could not save the swap details on this device. No payment was made. Try again. A private browser window does not keep data.', true);
       return;
     }
     // R4-B1: register the take before paying, so the Worker announces it when
@@ -1968,11 +2091,54 @@ function stepsHtml(step, big){
   return '<div class="gx-steps' + (big ? ' big' : '') + '">' + STEP_NAMES.map((n, k) =>
     '<span class="' + (k < step ? 'ok' : k === step ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
 }
-function problemHtml(b){
-  if (!b.problem) return '';
+function problemHtml(id, b){
+  const text = problemOf(id, b);
+  if (!text) return '';
   // only on testnet can the relayer address be changed (Pablo, first mainnet buy)
-  const fix = NET.name === 'testnet' && b.problem.indexOf('relayer') >= 0 ? ' <button class="gx-link gx-relay-fix" type="button">change relayer</button>' : '';
-  return '<div class="gx-problem">' + esc(b.problem) + fix + '</div>';
+  const fix = NET.name === 'testnet' && text.indexOf('relayer') >= 0 ? ' <button class="gx-link gx-relay-fix" type="button">change relayer</button>' : '';
+  return '<div class="gx-problem">' + esc(text) + fix + '</div>';
+}
+// Whether the buyer's own claim is still offered: a claim too close to the
+// end can land late and still publish the secret, so the button goes at half
+// the claim margin (30 min on mainnet, 2 min 30 s on testnet), on the
+// chain's clock once known (audit E8). The messages use the same cut (DEC13).
+function selfClaimOpen(timeout){
+  return Number(timeout) - (now() - (CHAIN_SKEW || 0)) >= CLAIM_MARGIN / 2;
+}
+// What the buyer reads when the relayer cannot take the claim (audit C011,
+// team decision DEC13 of 21 Dec 2026): "claim yourself" only while the
+// button is there; past it, that the LUNC can no longer be claimed safely and
+// when the GRAM comes back, with the next action.
+// a wallet that cannot sign here has no button either: it is told how to get one, and by when (#119 review)
+const watchClaimText = timeout => 'This wallet is watch-only here and cannot sign the claim. To claim the LUNC, import its recovery phrase on this device before ' +
+  new Date((Number(timeout) - CLAIM_MARGIN / 2) * 1000).toLocaleString() + '.';
+const gramBackText = b => ' after the TON lock ends' + (b && b.timeout ? ' (' + new Date(Number(b.timeout) * 1000).toLocaleString() + ')' : '');
+// buys whose seller's lock could not be read on the last round (this session only)
+const UNREAD = new Set();
+const UNREAD_TEXT = 'The seller\u2019s lock could not be read just now, so this still needs confirmation. Frontier reads it again in a few seconds.';
+function lateClaimText(b, timeout, withheld){
+  if (selfClaimOpen(timeout) && !canSign()) return watchClaimText(timeout) + ' Otherwise your GRAM comes back' + gramBackText(b) + '.';
+  if (selfClaimOpen(timeout)) return withheld
+    ? 'The relayer kept the secret back: a lock is too close to its end to claim safely. Claim the LUNC yourself now.'
+    : 'The seller\u2019s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
+  return 'The seller\u2019s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here. Your GRAM comes back' + gramBackText(b) + ': Frontier then shows \u201cGet my GRAM back\u201d.';
+}
+function relayerDownText(b, timeout){
+  return 'The relayer is not reachable at ' + relayerUrl() + (NET.name === 'testnet' ? '. Check its address (change relayer).' : '. Frontier keeps trying.') +
+    (!selfClaimOpen(timeout) ? ' It is too late to claim the LUNC yourself safely. If it is not claimed, your GRAM comes back' + gramBackText(b) + '.'
+      : canSign() ? ' If it stays down, claim the LUNC yourself when the button appears.'
+      : ' ' + watchClaimText(timeout) + ' If it is not claimed, your GRAM comes back' + gramBackText(b) + '.');
+}
+// What a card says about a claim in progress is worked out again at every
+// drawing, from the reason kept (claimWhy) and the same check as the button.
+// The saved text alone outlived the button when a round could not read the
+// lock: "claim yourself now" with no button left (#119 review 2). A record
+// saved before claimWhy existed is known by its words.
+function problemOf(id, b){
+  if (b.stage !== 'claiming') return b.problem || '';
+  const why = b.claimWhy || (/claim the LUNC yourself (now|when)/.test(b.problem || '') ? 'late' : '');
+  const text = why && b.terraTimeout ? (why === 'down' ? relayerDownText(b, b.terraTimeout) : lateClaimText(b, b.terraTimeout, why === 'withheld')) : b.problem || '';
+  return UNREAD.has(id) ? (text ? text + ' ' : '') + UNREAD_TEXT : text;
 }
 // the relayer is late: the buyer can claim the LUNC with this wallet's own key
 // (it needs a little LUNC for gas), while there is time left
@@ -1980,8 +2146,7 @@ function selfClaimBtn(id, b){
   if (b.stage !== 'claiming' || !canSign() || !b.terraTimeout) return '';
   const leftSec = b.terraTimeout - (now() - (CHAIN_SKEW || 0));      // on the chain's clock once known (audit E8)
   const late = now() - (b.since || now()) > 180 || leftSec < 2 * CLAIM_MARGIN;
-  // a claim too close to the end can land late and still publish the secret
-  if (!late || leftSec < CLAIM_MARGIN / 2) return '';
+  if (!late || !selfClaimOpen(b.terraTimeout)) return '';
   return '<button class="btn solid gx-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>' +
     '<p class="gx-hint">The relayer has not claimed yet. Claiming yourself costs up to ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC for gas' + (BAL !== null && BAL < BigInt(CLAIM_FEE_MAX) ? ' - you have less than that on ' + NET.chain : '') + '.</p>';
 }
@@ -2023,8 +2188,12 @@ async function selfClaim(id){
           }
           throw e;
         }
+        // the route is this wallet's own claim, whatever the receipt says yet (audit C015)
+        saveBuy(id, { claimRoute: 'self', claimTx: r.hash, claimFeeCeiling: String(CLAIM_FEE_MAX) });
         st(1);
-        if (!(await r.wait())) throw new Error('the claim was sent but is not confirmed yet (tx ' + r.hash.slice(0, 10) + '\u2026). It usually lands within a minute.');
+        const res = await r.wait();
+        if (!res) throw new Error('the claim was sent but is not confirmed yet (tx ' + r.hash.slice(0, 10) + '\u2026). It usually lands within a minute.');
+        if (res.tx) saveBuy(id, receiptFields(receiptOf(res), addrOf()));
       },
       'A transaction: it claims the LUNC locked for you, revealing the secret on ' + NET.chain + '. With it the GRAM is then released to the seller.', {
         steps: ['Sending the claim', 'Waiting for the block'],
@@ -2056,7 +2225,15 @@ function drawBuys(){
     hero.innerHTML =
       '<div class="gx-hero-top"><span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'LUNC' }) + '</span><span>Purchase complete</span></div>' +
       '<b class="gx-hero-big">+' + human(b.lunc, 6) + ' LUNC</b>' +
-      '<p>Received on your Frontier address for ' + human(b.gram, 9) + ' GRAM, with no gas of your own.</p>' +
+      '<p>Received on your Frontier address for ' + human(b.gram, 9) + ' GRAM.</p>' +
+      // who paid the claim's gas, from its receipt (audit C015)
+      '<p class="gx-gas">' + esc(gasLine(b)) + '</p>' +
+      // the seller's side, as TON says it (audit C014)
+      '<p>' + (b.sellerPaid === true ? 'The seller got the GRAM \u2713 (claimed on TON).'
+        : b.sellerPaid === false ? 'The seller has not received the GRAM.'
+        : b.sellerPaid === 'unconfirmed' ? 'The seller\u2019s GRAM is not confirmed: Frontier stopped checking TON a day after the lock\u2019s timeout without seeing it claimed.'
+        : 'The seller\u2019s GRAM: Frontier is checking TON for its claim.') + '</p>' +
+      problemHtml(id, b) +
       stepsHtml(3, true) +
       '<div class="gx-hero-links"><a href="' + NET.tonExplorer + esc(b.address) + '" target="_blank" rel="noopener">GRAM lock on TON</a>' +
       '<a href="' + NET.terraExplorer.replace(/tx\/$/, 'address/') + esc(addrOf()) + '" target="_blank" rel="noopener">Your LUNC on ' + NET.chain + '</a></div>' +
@@ -2070,7 +2247,7 @@ function drawBuys(){
       '<b class="gx-hero-big">' + human(b.lunc, 6) + ' LUNC</b>' +
       '<p class="gx-hero-sub">for ' + human(b.gram, 9) + ' GRAM</p>' +
       stepsHtml(BUY_STEP[b.stage] ?? 1, true) +
-      '<p>' + buyLine(b) + '</p>' + problemHtml(b) + selfClaimBtn(id, b) + refundBtn(id, b);
+      '<p>' + buyLine(b) + '</p>' + problemHtml(id, b) + selfClaimBtn(id, b) + refundBtn(id, b);
     hero.hidden = false;
   } else hero.hidden = true;
   paintIcons(hero);
@@ -2081,7 +2258,7 @@ function drawBuys(){
     '<div class="gx-item gx-deal">' +
       '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'GRAM' }) + iconHTML({ sym: 'LUNC' }) + '</span>' +
       '<div class="gx-l"><b>' + human(b.lunc, 6) + ' LUNC</b> for ' + human(b.gram, 9) + ' GRAM<span>' + buyLine(b) + '</span>' +
-        stepsHtml(BUY_STEP[b.stage] ?? 1) + problemHtml(b) + selfClaimBtn(id, b) + '</div>' + refundBtn(id, b) +
+        stepsHtml(BUY_STEP[b.stage] ?? 1) + problemHtml(id, b) + selfClaimBtn(id, b) + '</div>' + refundBtn(id, b) +
     '</div>').join('');
   paintIcons(box);
 }
@@ -2136,7 +2313,7 @@ async function sellerLockOk(b, take){
   if (l.recipient !== addrOf()) problems.push('it does not pay you');
   if (JSON.stringify(l.asset) !== JSON.stringify({ native: { denom: 'uluna' } })) problems.push('it is not LUNC');
   if (BigInt(l.amount || 0) * keep / 10000n < BigInt(b.lunc)) problems.push('too little LUNC after the burn tax');
-  if (Number(l.timeout) - now() < CLAIM_MARGIN) problems.push('it ends too soon to claim safely');
+  if (!handoffLeft(l.timeout)) problems.push('it ends too soon to claim safely');
   if (Number(l.timeout) + p.terra_gap_sec > b.timeout) problems.push('it ends too late');
   return problems;
 }
@@ -2154,13 +2331,53 @@ async function watchBuys(){
   const all = buysOf(me);
   // a buy called off by the phone's clock stays watched for an hour: the TON
   // wallet checks validUntil against chain time, which may be behind (review of #21)
+  // a finished buy stays watched until TON says whether the seller got the
+  // GRAM, up to a day past the TON lock's timeout (audit C014)
   const live = Object.entries(all).filter(([, b]) => ['paying', 'sent', 'announced', 'claiming', 'refunding', 'unanswered'].includes(b.stage)
-    || (b.stage === 'cancelled' && b.validUntil && now() < b.validUntil + 3600));
+    || (b.stage === 'cancelled' && b.validUntil && now() < b.validUntil + 3600)
+    || (b.stage === 'done' && (b.sellerPaid == null || needsReceipt(b))));
   if (!live.length) return;
   WATCHING_BUYS = true;
   try {
     for (const [id, b] of live) {
       try {
+        if (b.stage === 'done') {
+          // who paid the claim's gas, until read (audit C015)
+          await readReceipt(me, id, b);
+          if (b.sellerPaid != null) continue;
+          // the LUNC is here (Terra said so); the seller is reported paid only
+          // from TON: this lock, with the trusted code, claimed with at least
+          // the deal's GRAM (it pays its recipient, the seller, on claim).
+          // A refund of it means the seller was not paid (audit C014)
+          // The lock is read first, even late: a closed lock keeps its state,
+          // so a buy opened again days later, or one done before this
+          // version, gets its real answer (#106 review 3)
+          let n = null;
+          try { n = await readLock(NET.tonApi, id, NET.tonCodeHash); } catch (e) {}
+          const answered = n && n.state === 'active' && !n.foreignCode && (n.status === 'claimed' || n.status === 'refunded');
+          if (!answered) {
+            // a day past the TON lock's timeout and this read still gives no
+            // claim or refund: watching stops, and the card says the seller's
+            // side is not confirmed (#106 review)
+            if (now() >= Number(b.timeout) + 86400) saveBuyOf(me, id, { sellerPaid: 'unconfirmed' });
+            continue;
+          }
+          if (n.status === 'claimed' && BigInt(n.amount || 0) >= BigInt(b.gram)) {
+            saveBuyOf(me, id, { sellerPaid: true });
+            notify({ key: 'gram:sellerpaid:' + id, wallet: me, kind: 'success', icon: 'GRAM', label: 'Buy done \u00b7 GRAM',
+              title: 'The seller got the GRAM', text: human(b.gram, 9) + ' GRAM was claimed on TON for this deal.' });
+          } else if (n.status === 'refunded' || n.status === 'claimed') {
+            // an adverse result: the card comes back even if the buyer closed
+            // it, and the buyer is told once (#106 review)
+            const problem = n.status === 'refunded'
+              ? 'The GRAM lock on TON went back to your TON wallet instead of to the seller: the seller was not paid for this deal. Contact the seller or Delfos support to settle it.'
+              : 'The GRAM lock on TON was claimed with less than this deal\u2019s GRAM. Contact Delfos support.';
+            saveBuyOf(me, id, { sellerPaid: false, problem: problem, seen: false });
+            notify({ key: 'gram:sellernotpaid:' + id, wallet: me, kind: 'warn', icon: 'GRAM', label: 'Buy \u00b7 GRAM',
+              title: 'The seller was not paid', text: problem });
+          }
+          continue;
+        }
         if (b.stage === 'cancelled') {
           const n = await readLock(NET.tonApi, id, NET.tonCodeHash);
           if (n.state === 'active' && n.status === 'open') saveBuyOf(me, id, { stage: 'sent', problem: null });   // it landed after all
@@ -2193,7 +2410,7 @@ async function watchBuys(){
             if (refused) {
               saveBuyOf(me, id, { stage: 'unanswered', problem: 'The offers service refused this purchase: ' + refused +
                 '. Nothing reached the seller. Your GRAM comes back with "Get my GRAM back" from ' + new Date(b.timeout * 1000).toLocaleString() + '.' });
-              notify({ key: 'gram:refused:' + id, kind: 'warn', icon: 'GRAM', label: 'Buy \u00b7 GRAM', title: 'Purchase not accepted',
+              notify({ key: 'gram:refused:' + id, wallet: me, kind: 'warn', icon: 'GRAM', label: 'Buy \u00b7 GRAM', title: 'Purchase not accepted',
                 text: 'Your GRAM is locked until ' + new Date(b.timeout * 1000).toLocaleString() + ', then you can take it back.' });
             } else saveBuyOf(me, id, { stage: 'announced', problem: null, refusedAt: null });
           } else if (n.state === 'active' && (n.status === 'claimed' || n.status === 'refunded')) {
@@ -2229,7 +2446,10 @@ async function watchBuys(){
         }
         if (b.stage === 'claiming') {
           const q = btoa(JSON.stringify({ lock: { id: b.terraLockId } }));
-          const l = (await getJSON(NET.lcd + '/cosmwasm/wasm/v1/contract/' + NET.htlc + '/smart/' + q, 8000, 1)).data || {};
+          let l;
+          try { l = (await getJSON(NET.lcd + '/cosmwasm/wasm/v1/contract/' + NET.htlc + '/smart/' + q, 8000, 1)).data || {}; }
+          catch (e) { UNREAD.add(id); throw e; }
+          if (l.status) UNREAD.delete(id); else UNREAD.add(id);
           if (l.status === 'refunded' || (l.status === 'open' && now() >= Number(l.timeout))) {
             // the LUNC was not claimed in time: the GRAM comes back after the TON timeout
             saveBuyOf(me, id, { stage: 'unanswered', problem: 'The LUNC was not claimed before the seller\u2019s lock expired. Your GRAM comes back after the TON lock\u2019s timeout.' });
@@ -2238,15 +2458,21 @@ async function watchBuys(){
           if (l.status === 'open') b.terraTimeout = Number(l.timeout);
           if (l.status === 'claimed') {
             saveBuyOf(me, id, { stage: 'done', problem: null });
-            notify({ key: 'gram:bought:' + id, kind: 'success', icon: 'LUNC', label: 'Buy done \u00b7 GRAM',
+            await readReceipt(me, id, b);
+            // the LUNC only: the seller's GRAM is reported once TON says so (audit C014)
+            notify({ key: 'gram:bought:' + id, wallet: me, kind: 'success', icon: 'LUNC', label: 'Buy done \u00b7 GRAM',
               title: 'Received ' + human(b.lunc, 6) + ' LUNC',
-              text: 'It is on your Frontier address. The seller got the GRAM.' });
+              text: 'It is on your Frontier address. The GRAM is released to the seller next; Frontier confirms it from TON.' });
             // Activity and the balances read again now, not at the next refresh
             document.dispatchEvent(new CustomEvent('frontier:tx', { detail: {} }));
             load();
+          } else if (l.status === 'open' && !b.handed && !handoffLeft(l.timeout)) {
+            // not handed over yet and too close to the end for the relayer (audit C011): no first handoff
+            const late = lateClaimText(b, l.timeout, false);
+            if (b.problem !== late || b.claimWhy !== 'late' || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: late, claimWhy: 'late', terraTimeout: b.terraTimeout });
           } else if (l.status === 'open') {
             // the relayer finishes it; a repeated /claim with the same pair is answered, not doubled
-            let problem = null;
+            let problem = null, why = null;
             try {
               // 15 s at most: a relayer that never answers must not hold the round (audit B13)
               const r = await fetch(relayerUrl() + '/claim', { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -2256,10 +2482,12 @@ async function watchBuys(){
               else {
                 // the relayer kept the secret back: say so (audit B10)
                 let j = null; try { j = await r.json(); } catch (e) {}
-                if (j && j.withheld) problem = 'The relayer kept the secret back: a lock is too close to its end to claim safely. If time is left, claim the LUNC yourself; otherwise both sides go back at their timeouts.';
+                if (j && j.withheld) { problem = lateClaimText(b, l.timeout, true); why = 'withheld'; }
+                // the relayer holds the pair from here: repeats are answered from its store
+                if (!b.handed) { saveBuyOf(me, id, { handed: true }); b.handed = true; }
               }
-            } catch (e) { problem = 'The relayer is not reachable at ' + relayerUrl() + (NET.name === 'testnet' ? '. Check its address (change relayer).' : '. Frontier keeps trying; if it stays down, claim the LUNC yourself when the button appears.'); }
-            if (problem !== (b.problem || null) || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: problem, terraTimeout: b.terraTimeout });
+            } catch (e) { problem = relayerDownText(b, l.timeout); why = 'down'; }
+            if (problem !== (b.problem || null) || why !== (b.claimWhy || null) || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: problem, claimWhy: why, terraTimeout: b.terraTimeout });
           }
         } else if (b.stage === 'refunding') {
           const n = await readLock(NET.tonApi, id, NET.tonCodeHash);
@@ -2279,7 +2507,7 @@ showRelayer();
 $('#gx-relay-edit').hidden = NET.name !== 'testnet';
 $('#gx-relay-edit').addEventListener('click', function(){
   if (NET.name !== 'testnet') return;
-  const v = prompt('Relayer address (https://...)', relayerUrl());
+  const v = prompt(ask('Relayer address (https://...)'), relayerUrl());
   if (v === null) return;
   try {
     // an empty answer goes back to the pinned address
@@ -2482,3 +2710,17 @@ $('#gx-pin').addEventListener('input', async function(){
     p.reject(e);
   }
 });
+
+/* ---------------- for the Tron side (tron-swap.js) ----------------
+   USDT on Tron for LUNC runs on the same Terra HTLC, the same consent sheet
+   and the same Terms of Use. Its seller answers a take exactly as here: one
+   PIN, a Terra lock, a signed answer. These are lent to it as they are; the
+   TON flow above does not change. */
+// the pinned TON rules, loaded if need be: the Terra side's numbers and the burn tax
+async function terraPolicy(){
+  if (!POLICY) setPolicy((await api('/offers')).policy);
+  if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
+  return POLICY;
+}
+export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
+  relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS };
