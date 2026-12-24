@@ -7,7 +7,7 @@
    and a vote can be changed until the voting period ends - both are said on
    screen, because both surprise people. */
 import { LCD, amt, fmt, getJSON } from './chain.js';
-import { $, buzz, go } from './shell.js';
+import { $, ask, buzz, go } from './shell.js';
 import { S } from './state.js';
 import { MEMO_MAX, dryRunVote, sendVote } from './tx.js';
 
@@ -730,7 +730,7 @@ function paintStats(){
     tile('Your validators', '<span class="gvd-faces">' + mineVals.slice(0, 4).map(x => { const v = valByOp(x.op); return face(v ? v.name : x.op.slice(12), x.op, x.op, v && v.ident); }).join('') +
       '</span>' + mineVals.length, mineVals.length ? 'They vote for you when you do not' : 'Stake to have one') +
     tile('Rules', 'Quorum ' + (d.rules.quorum * 100).toFixed(0) + '%',
-      'Pass over ' + (d.rules.threshold * 100).toFixed(0) + '% Yes \u00b7 veto at ' + pct1(d.rules.veto * 100) + '%');
+      'Passes with more than ' + (d.rules.threshold * 100).toFixed(0) + '% Yes, excluding abstentions. Veto requires more than ' + pct1(d.rules.veto * 100) + '% of all votes.');
   fillLogos(box);
   const sb = $('#gov-to-stake');
   if (sb) sb.addEventListener('click', e => { e.preventDefault(); go('stake'); });
@@ -1194,6 +1194,7 @@ function paintTable(id, live, v, vals, T, again){
   const shown = list.slice(0, T.limit);
   const said = rows.filter(r => v.memo[r.a]).length;
 
+  // <option> texts are left alone by i18n.js, so they are translated here
   const optSel = [['all', 'All votes'], ['y', 'Yes'], ['n', 'No'], ['v', 'No with veto'], ['a', 'Abstain']];
   box.innerHTML =
     '<div class="gvd-tb-head"><h3>Votes</h3><span>' + (v.step < 2 ? 'reading comments\u2026' : v.step < 3 ? 'reading delegators\u2019 stake\u2026' : '') + '</span></div>' +
@@ -1202,7 +1203,7 @@ function paintTable(id, live, v, vals, T, again){
         [['all', 'All', nVal + nDel], ['val', 'Validators', nVal], ['del', 'Delegators', nDel]].map(([k, l, n]) =>
           '<button type="button" role="tab" data-tab="' + k + '" aria-selected="' + (T.tab === k) + '" class="' + (T.tab === k ? 'on' : '') + '">' + l + '<em>' + n + '</em></button>').join('') + '</div>' +
       '<label class="gvd-sel"><span class="gvd-sr">Vote type</span><select id="gvd-opt">' +
-        optSel.map(([k, l]) => '<option value="' + k + '"' + (T.opt === k ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></label>' +
+        optSel.map(([k, l]) => '<option value="' + k + '"' + (T.opt === k ? ' selected' : '') + '>' + ask(l) + '</option>').join('') + '</select></label>' +
       '<label class="gvd-sw"><input type="checkbox" id="gvd-memo"' + (T.memo ? ' checked' : '') + '><i></i>Comments only<em>' + said + '</em></label>' +
       '<label class="gvd-sw"><input type="checkbox" id="gvd-quiet"' + (T.quiet ? ' checked' : '') + '><i></i>' + (known ? 'Validators that did not vote' : 'Validators with no vote found') + '</label>' +
       '<label class="gvd-find"><span class="gvd-sr">Find a voter</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>' +

@@ -357,9 +357,9 @@ console.log('\nthe current vote, the phone list, missing stakes');
     pick('function paintTable(', '// a vote flow holds');
   const boxes = {};
   const el = () => ({ innerHTML: '', querySelectorAll: () => [], addEventListener(){} });
-  const desk = new Function('$', 'DATA', 'OPT', 'OPT_CLASS', 'esc', 'face', 'shortAcc', 'fillLogos', 'hue', 'splitText', 'shareOf', 'delegatorSums', 'W1', 'addrOf',
+  const desk = new Function('ask', '$', 'DATA', 'OPT', 'OPT_CLASS', 'esc', 'face', 'shortAcc', 'fillLogos', 'hue', 'splitText', 'shareOf', 'delegatorSums', 'W1', 'addrOf',
     deskSrc + '\nreturn { paintTable };')(
-    q => (q === '#gov-voters' || q === '#gov-sum') ? (boxes[q] = boxes[q] || el()) : null, null,
+    t => t, q => (q === '#gov-voters' || q === '#gov-sum') ? (boxes[q] = boxes[q] || el()) : null, null,
     { VOTE_OPTION_YES: 'Yes', VOTE_OPTION_NO: 'No' }, { VOTE_OPTION_YES: 'y', VOTE_OPTION_NO: 'n' }, String, () => '', a => a, () => {}, () => 0,
     () => '', G4.shareOf, G4.delegatorSums, G4.W1, () => '');
   const T0 = () => ({ tab: 'all', opt: 'all', memo: false, quiet: false, q: '', limit: 40, open: {} });
@@ -456,9 +456,9 @@ console.log('\nthe current vote, the phone list, missing stakes');
 
   // the desktop voting-power cell: label and bar on one scale
   {
-    const deskB = new Function('$', 'DATA', 'OPT', 'OPT_CLASS', 'esc', 'face', 'shortAcc', 'fillLogos', 'hue', 'splitText', 'shareOf', 'delegatorSums', 'W1', 'addrOf',
+    const deskB = new Function('ask', '$', 'DATA', 'OPT', 'OPT_CLASS', 'esc', 'face', 'shortAcc', 'fillLogos', 'hue', 'splitText', 'shareOf', 'delegatorSums', 'W1', 'addrOf',
       deskSrc + '\nreturn { paintTable };')(
-      q => (q === '#gov-voters' || q === '#gov-sum') ? (boxes[q] = boxes[q] || el()) : null, { bonded: 1000000000000n },
+      t => t, q => (q === '#gov-voters' || q === '#gov-sum') ? (boxes[q] = boxes[q] || el()) : null, { bonded: 1000000000000n },
       { VOTE_OPTION_YES: 'Yes', VOTE_OPTION_NO: 'No' }, { VOTE_OPTION_YES: 'y', VOTE_OPTION_NO: 'n' }, String, () => '', a => a, () => {}, () => 0,
       () => '', G4.shareOf, G4.delegatorSums, G4.W1, () => '');
     const vp = (stake) => {

@@ -179,7 +179,7 @@ group('the second press sends (it went back to the review since the amount becam
         if (fail.on) throw new Error('fee estimate failed: out of gas');
         sent.push(steps);
         // the node took it, and its answer never came back
-        if (fail.lost) { const e = new Error('The node did not answer, so it may have taken this transfer.'); e.uncertain = true; e.hash = 'AB'.repeat(32); throw e; }
+        if (fail.lost) { const e = new Error('The node did not respond. It may already have accepted the transfer.'); e.uncertain = true; e.hash = 'AB'.repeat(32); throw e; }
         return { hash: 'H' }; };
       const sendNative = async () => { sent.push('native'); return 'H'; };
       const reviewBtn = show => { if (show) reviewed.push(1); };

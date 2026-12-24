@@ -92,7 +92,7 @@ group('amounts');
   ok('1,000.5 -> 1000500000', toRaw('1,000.5', 6) === '1000500000');
   ok('1 000 000 -> 1000000000000', toRaw('1 000 000', 6) === '1000000000000');
   ok('1000 -> 1000000000', toRaw('1000', 6) === '1000000000');
-  ok('"1,000" is refused, not read as 1', /could be 1000 or 1\.000/.test(bad('1,000') || ''), bad('1,000'));
+  ok('"1,000" is refused, not read as 1', /could mean 1000 or 1\.000/.test(bad('1,000') || ''), bad('1,000'));
   ok('"12,345,678" is three groups: twelve million', toRaw('12,345,678', 6) === '12345678000000');
   ok('"1,0001" is still a decimal comma', toRaw('1,0001', 6) === '1000100');
   ok('"0,001" cannot be a thousand, so it is a decimal', toRaw('0,001', 6) === '1000');

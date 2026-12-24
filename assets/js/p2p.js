@@ -256,7 +256,7 @@ async function understand(req){
     lines.push(['Action', 'Sell ' + show(pay.amount, om)]);
     lines.push(['For', show(body.ask_total, am)]);
     lines.push(['Price', fmt(amt(body.ask_total, am.dec) / amt(pay.amount, om.dec)) + ' ' + am.sym + ' per ' + om.sym]);
-    lines.push(['Expires', body.ttl ? 'in ' + Math.max(1, Math.round(body.ttl / 86400)) + ' days' : 'contract default (30 days)']);
+    lines.push(['Expires', body.ttl ? (d => 'in ' + d + (d === 1 ? ' day' : ' days'))(Math.max(1, Math.round(body.ttl / 86400))) : 'contract default (30 days)']);
     lines.push(['Locked', 'Your ' + om.sym + ' stay in the contract until sold, cancelled or expired']);
   } else if (action === 'fill_order') {
     if (!body || !isId(body.order_id)) throw new Error('bad order id');

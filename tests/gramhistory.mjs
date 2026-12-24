@@ -40,7 +40,7 @@ ok('another buyer’s lock id gives no GRAM line', gramSwapRow({ txhash: 'C' }, 
 group('a sale');
 store['fw:gram:locks:mainnet:' + ME] = JSON.stringify({ EQton2: { tx: 'L', gram: '5000000000', lunc: '1' } });
 r = gramSwapRow({ txhash: 'L' }, lock, 'lock', [], ME);
-ok('a lock not yet paid', r.title === 'Locked for a GRAM sale' && r.below === 'for 5 GRAM', JSON.stringify(r));
+ok('a lock not yet paid', r.title === 'LUNC locked for sale in exchange for GRAM' && r.below === 'for 5 GRAM', JSON.stringify(r));
 store['fw:gram:final:mainnet:' + ME] = JSON.stringify({ EQton2: 'claimed' });
 r = gramSwapRow({ txhash: 'L' }, lock, 'lock', [], ME);
 ok('once the buyer claimed: "Sold LUNC" +GRAM', r.title === 'Sold LUNC' && r.below === '+5 GRAM', JSON.stringify(r));

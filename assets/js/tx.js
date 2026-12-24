@@ -257,13 +257,13 @@ async function broadcast(raw, net = MAINNET){
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tx_bytes: b64(raw), mode: 'BROADCAST_MODE_SYNC' })
     });
-  } catch (e) { throw unsure('The node did not answer, so it may have taken this transfer.'); }
+  } catch (e) { throw unsure('The node did not respond. It may already have accepted the transfer.'); }
   // 408 is a timeout, not a refusal: whoever timed out may have passed it on
   const timedOut = st => st >= 500 || st === 408;
   try { d = await r.json(); }
   catch (e) {
     if (r.status >= 400 && r.status < 500 && !timedOut(r.status)) throw new Error('broadcast -> ' + r.status);
-    throw unsure('The node\'s answer was lost, so it may have taken this transfer.');
+    throw unsure('The node\u2019s response was lost. It may already have accepted the transfer.');
   }
   const res = (d && d.tx_response) || {};
   // sdk code 19: this very transaction is already in the node's mempool (an
@@ -742,8 +742,8 @@ async function track(j, before){
     notify({ key: 'send:' + j.hash, kind: 'info', icon: j.tok, label: 'Send \u00b7 ' + j.sym,
       title: j.uncertain ? 'Not confirmed yet' : 'Still on its way',
       text: j.uncertain
-        ? 'The node did not confirm it took ' + j.amount + ' ' + j.sym + ', and it is not in a block yet. ' +
-          'Check Details before sending it again: if it lands, Activity will show it.'
+        ? 'The node did not confirm receipt of ' + j.amount + ' ' + j.sym + '. The transfer is not in a block yet. ' +
+          'Check Details before resending. If included, it will appear in Activity.'
         : j.amount + ' ' + j.sym + ' was accepted by the network but is not in a block yet. ' +
           'Activity will show it once it lands.',
       actions: [{ label: 'Details', run: () => showTx(j.hash) }] });

@@ -455,7 +455,7 @@ group('audit C021: a revised quote names the part that moved, and whether an app
   {
     const c = world({ atPay: { fee: 10360000, energy: 101 } });
     await c.load(); await c.pay();
-    NEED = BigInt((c.msg().match(/, (\d+) is needed/) || [])[1] || 0);
+    NEED = BigInt((c.msg().match(/This purchase needs (\d+)\./) || [])[1] || 0);
     ok('the review states the USDT needed', NEED > 0n, c.msg());
   }
   // 1. F10-48/49: energy 100 -> 101 sun per unit, enough approved
@@ -463,7 +463,7 @@ group('audit C021: a revised quote names the part that moved, and whether an app
     const c = world({ atPay: { fee: 10360000, energy: 101 } });
     await c.load(); await c.pay();
     ok('energy rose: the review names it', /the Tron energy price rose from 100 to 101 sun per unit/.test(c.msg()), c.msg());
-    ok('and predicts no new approve (one prompt)', new RegExp('No new approve: .* is approved already, ' + NEED + ' is needed \\(one prompt, the lock\\)').test(c.msg()) && !/approved for the swap is no longer enough/.test(c.msg()), c.msg());
+    ok('and predicts no new approve (one prompt)', new RegExp('You have already approved .* USDT\\. This purchase needs ' + NEED + '\\. .* only ask you to confirm the lock').test(c.msg()) && !/approved for the swap is no longer enough/.test(c.msg()), c.msg());
     ok('nothing registered and no wallet prompt before the new agreement', c.intents === 0 && c.builds().length === 0);
     await c.pay();
     ok('agreed again: registered, one prompt, the lock only', c.intents === 1 && c.builds().length === 1 && !/approve/.test(c.builds()[0][1]), JSON.stringify(c.builds().map(b => b[1])));
@@ -473,14 +473,14 @@ group('audit C021: a revised quote names the part that moved, and whether an app
     const c = world({ atPay: { fee: 13960000, energy: 100 } });
     await c.load(); await c.pay();
     ok('the flat fee rose: named in sun, old and new', /the relayer’s network fee is now 13960000 TRX \(it was 10360000\)/.test(c.msg()) && !/energy price/.test(c.msg()), c.msg());
-    ok('and no approve predicted', /No new approve/.test(c.msg()));
+    ok('and no approve predicted', /only ask you to confirm the lock/.test(c.msg()));
     ok('the buyer does not agree: no prompt, nothing registered', c.intents === 0 && c.builds().length === 0);
   }
   // 3. an allowance exactly the need, then one micro-USDT below
   for (const [label, allowance, prompts, approve] of [['exactly the need', NEED, 1, false], ['one micro-USDT below', NEED - 1n, 2, true]]) {
     const c = world({ allowance, atPay: { fee: 10360000, energy: 101 } });
     await c.load(); await c.pay();
-    ok(label + ': ' + (approve ? 'a fresh approve required' : 'no approve'), approve ? new RegExp('An approve comes first, then the lock: ' + (NEED - 1n) + ' USDT is approved, ' + NEED + ' is needed \\(two prompts').test(c.msg()) : new RegExp('No new approve: ' + NEED + ' USDT is approved already').test(c.msg()), c.msg());
+    ok(label + ': ' + (approve ? 'a fresh approve required' : 'no approve'), approve ? new RegExp('The approved amount is ' + (NEED - 1n) + ' USDT\\. This purchase needs ' + NEED + '\\. .* approve spending, then').test(c.msg()) : new RegExp('You have already approved ' + NEED + ' USDT\\. .* only ask you to confirm the lock').test(c.msg()), c.msg());
     await c.pay();
     const b = c.builds();
     ok(label + ': the prompts predicted are the prompts after consent (' + prompts + ')', b.length === prompts && /approve/.test(b[0][1]) === approve, JSON.stringify(b.map(x => x[1])));
@@ -500,7 +500,7 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     ok('the review is on the card, before any prompt', /tr-review/.test(h) && E.calls.length === 0, JSON.stringify(E.calls));
     ok('it names the signer, the contract and who gets the USDT back, with the amount', h.includes(BUYER_TRON.slice(0, 6)) && /Contract/.test(h) && /USDT back to/.test(h) && /1000381 USDT/.test(h), h);
     ok('the relayer’s fee paid with the lock, not returned', /13960000 TRX, paid with the lock and not returned/.test(h));
-    ok('the extra TRX of this refund, an estimate, apart from the cap', /about 4500000 TRX of energy and bandwidth \(an estimate\)/.test(h) && /80000000 TRX: a cap the refund cannot pass, not its cost/.test(h), h);
+    ok('the extra TRX of this refund, an estimate, apart from the cap', /about 4500000 TRX of energy and bandwidth \(an estimate\)/.test(h) && /Refund fees are capped at 80000000 TRX\. The actual cost may be lower/.test(h), h);
     await click(E, '.tr-refund-go'); await flush();
     const builds = E.calls.filter(c => c[0] === 'build');
     ok('confirmed: exactly one prompt, the refund, on the buy’s contract', builds.length === 1 && /^refund/.test(builds[0][1]) && builds[0][2] === HTLC_NEW, JSON.stringify(E.calls));
@@ -563,7 +563,7 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     // the quote not readable: only the cap is shown, never a made-up cost
     const E = load({ buys: expired(), api: async () => { throw new Error('down'); } });
     await click(E, '.tr-refund-buy'); await flush();
-    ok('no energy price: no estimate given, the cap still shown apart', /some TRX of energy and bandwidth/.test(E.html()) && /a cap the refund cannot pass/.test(E.html()));
+    ok('no energy price: no estimate given, the cap still shown apart', /some TRX of energy and bandwidth/.test(E.html()) && /Refund fees are capped at/.test(E.html()));
   }
 }
 

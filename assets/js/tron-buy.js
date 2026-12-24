@@ -209,8 +209,8 @@ function quoteChanges(seen, cur){
 // whether this buy asks for an approve, from the allowance read at Pay
 function approveLine(cur){
   return cur.approve
-    ? 'An approve comes first, then the lock: ' + usdtTxt(cur.allowed || 0n) + ' USDT is approved, ' + usdtTxt(cur.need) + ' is needed (two prompts in the Tron wallet).'
-    : 'No new approve: ' + usdtTxt(cur.allowed) + ' USDT is approved already, ' + usdtTxt(cur.need) + ' is needed (one prompt, the lock).';
+    ? 'The approved amount is ' + usdtTxt(cur.allowed || 0n) + ' USDT. This purchase needs ' + usdtTxt(cur.need) + '. Your Tron wallet will ask you to approve spending, then to confirm the lock.'
+    : 'You have already approved ' + usdtTxt(cur.allowed) + ' USDT. This purchase needs ' + usdtTxt(cur.need) + '. Your Tron wallet will only ask you to confirm the lock.';
 }
 function buyTerms(){
   const o = BUYING;
@@ -243,7 +243,7 @@ function quote(){
     '<div><span>Delfos fee</span><b>' + usdtTxt(q.fee) + ' USDT (' + (TRON.fee_bps / 100) + '%, at least ' + usdtTxt(TRON.min_fee) + ')</b></div>' +
     '<div><span>Fee goes to</span><b title="' + esc(TRON.fee_to) + '">Delfos Hub treasury ' + esc(short(TRON.fee_to)) + '</b></div>' +
     '<div><span>Network fee</span><b>' + (nf !== null ? trxTxt(nf) + ' TRX to the relayer for the claim' : 'reading…') + '</b></div>' +
-    '<div><span>Your approve and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy' + (c.approve ? ' (approve and lock)' : ' (lock only: enough is approved already)') : 'reading…') + '</b></div>' +
+    '<div><span>Approval and lock</span><b>' + (c ? 'about ' + trxTxt(c.ownSun) + ' TRX of energy' + (c.approve ? ' (approve and lock)' : ' (lock only: enough is approved already)') : 'reading…') + '</b></div>' +
     '<div><span>All fees</span><b>' + (!c ? 'reading…' : !some ? '—' : c.feesUsd === null || c.pct === null
       ? usdtTxt(q.fee) + ' USDT + about ' + trxTxt(c.trxSun) + ' TRX'
       : 'about ' + TX.usdTxt(c.feesUsd) + ', ' + TX.pctTxt(c.pct) + ' of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(live.trx_usd).toFixed(3) + ')') + '</b></div>' +
@@ -871,7 +871,7 @@ function refundReviewHtml(id, b){
     row('USDT back to', esc(short(b.terms.refund_to)) + ': ' + usdtTxt(backOf(b)) + ' USDT') +
     row('Relayer\u2019s fee', trxTxt(BigInt(b.terms.network_fee || 0)) + ' TRX, paid with the lock and not returned') +
     row('This refund costs', (extra !== null ? 'about ' + trxTxt(extra) + ' TRX of energy and bandwidth (an estimate)' : 'some TRX of energy and bandwidth') + ', paid by the signing wallet') +
-    row('Fee limit', trxTxt(BigInt(REFUND_LIMIT)) + ' TRX: a cap the refund cannot pass, not its cost') +
+    row('Fee limit', 'Refund fees are capped at ' + trxTxt(BigInt(REFUND_LIMIT)) + ' TRX. The actual cost may be lower') +
     '<button class="btn solid gx-answer tr-refund-go" type="button" data-id="' + esc(id) + '"' + (w ? '' : ' disabled') + '>Send the refund</button>' +
     '<button class="gx-link tr-refund-cancel" type="button">Cancel</button>' +
     (w ? '' : '<p class="gx-hint">Connect a Tron wallet above to send it (any Tron wallet: the USDT goes back to ' + esc(short(b.terms.refund_to)) + ').</p>') +

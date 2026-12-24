@@ -95,7 +95,7 @@ function renderSeed(){
   g.className = 'seed' + (words.length > 12 ? ' long' : '');
   g.innerHTML = words.map((w,i) => '<div class="word"><i>' + (i+1) + '</i><b>' + w + '</b></div>').join('');
   $('#seed-lede').textContent = 'These ' + words.length +
-    ' words ARE your wallet. Write them down in order. Anyone who reads them owns your funds.';
+    ' words give access to your wallet. Write them down in order. Anyone who knows them can transfer your funds.';
   $('#veil').classList.remove('gone');
   $('#chk').classList.remove('on');
   $('#btn-seed').disabled = true;

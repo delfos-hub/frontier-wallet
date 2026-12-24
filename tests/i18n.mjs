@@ -41,9 +41,9 @@ group('#121 review: the native questions follow the language');
   const sh = read('shell.js');
   const at = sh.indexOf('const ask = ');
   const ask = new Function(sh.slice(at, sh.indexOf(';\n', at) + 1) + '\nreturn ask;')();
-  const Q = ['Delete every wallet from this device? Only their recovery phrases can bring them back.',
-    'Forget this wallet? Only its recovery phrase can bring it back.', 'Name for this wallet', 'Stop watching {a}?',
-    'Remove {a} from this device? Only its recovery phrase can bring it back.', 'Relayer address (https://...)'];
+  const Q = ['Remove all wallets from this device? You will need the recovery phrase for each wallet to restore it.',
+    'Remove this wallet from this device? You will need its recovery phrase to restore it.', 'Name for this wallet', 'Stop watching {a}?',
+    'Remove {a} from this device? You will need its recovery phrase to restore it.', 'Relayer address (https://...)'];
   ok('before i18n.js loads: English', ask(Q[0]) === Q[0] && ask(Q[3], { a: 'Send' }) === 'Stop watching Send?');
   ok('i18n.js gives it the dictionary', /ask\.in = s => \(LANG !== 'en' && DICT\[LANG\]\[s\]\) \|\| s;/.test(read('i18n.js')));
   for (const l of LANGS.slice(1)) {
@@ -68,7 +68,7 @@ group('#121 review: the native questions follow the language');
     const watched = { id: 'w1', name: 'Mon compte', watch: true }, keyed = { id: 'w2', name: 'Send', watch: false };
     const a = await asked('fr', watched), b = await asked('fr', keyed);
     ok('French, a watched address: the dialog is in French, the name as entered', a.got === 'Arrêter de suivre Mon compte ?' && a.stopped, a.got);
-    ok('French, a wallet with a key named "Send": in French, still "Send"', b.got === 'Retirer Send de cet appareil ? Seule sa phrase de récupération peut le ramener.' && b.stopped, b.got);
+    ok('French, a wallet with a key named "Send": in French, still "Send"', b.got === 'Retirer Send de cet appareil ? Vous aurez besoin de sa phrase de récupération pour le restaurer.' && b.stopped, b.got);
     for (const l of LANGS.slice(1)) {
       const x = await asked(l.code, { id: 'x', name: 'Close', watch: true }), y = await asked(l.code, { id: 'y', name: 'Close', watch: false });
       ok(l.code + ': both dialogs translated, a wallet named "Close" kept', x.got.includes('Close') && y.got.includes('Close') && !/Stop watching|recovery phrase/.test(x.got + y.got), x.got + ' | ' + y.got);
@@ -85,6 +85,52 @@ group('Core assets');
 const core = fs.readFileSync(path.join(SRC, 'core.js'), 'utf8');
 ok('a cell is rewritten only when what this module would write changes (no repaint loop)',
    /const LAST = new WeakMap\(\)/.test(core) && /LAST\.get\(el\) !== html/.test(core) && !/el\.innerHTML !== html/.test(core));
+
+group('22 Dec review, P1: values inside a text, and sentences joined in one');
+{
+  const src = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
+  const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const T = l => new Function('DICT', 'LANG', 'let PATS = [];\n' + cut('const scopeOf = k =>', 'function doPh(') + '\nbuildPats();\nreturn lookup;')(DICT, l);
+  const fr = T('fr'), ru = T('ru'), es = T('es');
+  const is = (name, got, want) => ok(name, got === want, String(got));
+  is('a delay inside a refund line', fr('The seller did not answer. Your GRAM can come back in 5 h 3 min.'), 'Le vendeur n’a pas répondu. Vous pouvez récupérer vos GRAM dans 5 h 3 min.');
+  is('"now" there too', ru('The seller did not answer. Your USDT can come back now.'), 'Продавец не ответил. Вы можете вернуть USDT сейчас.');
+  is('the burn tax inside a refund line', fr('If a buyer never claims, your LUNC comes back less the 1.5% burn tax the network takes on the way out.'),
+    'Si l’acheteur ne récupère pas les LUNC, ils vous reviennent après déduction de la taxe de destruction de 1.5\u00a0% prélevée par le réseau à la sortie.');
+  is('a sentence nobody translated is not caught by a short pattern', fr('Nothing was paid. The seller pulled 5 out'), null);
+  for (const v of ['now', 'in 5 min', 'in 5 h 3 min', 'less the 1.5% burn tax the network takes on the way out'])
+    ok('on its own "' + v + '" does not use its inner key', fr(v) !== DICT.fr['part|' + v] && !/^(dans|après)/.test(fr(v) || ''), fr(v));
+  is('one day and several (Russian)', [1, 3, 30].map(n => ru('in ' + n + (n === 1 ? ' day' : ' days'))).join('|'), 'через 1 день|через 3 дня|через 30 дней');
+  const both = fr('If it is not claimed, your USDT comes back after the Tron lock’s timeout (12:30). Nothing was paid.');
+  ok('two known sentences are translated one by one', both && !/claimed|paid/.test(both) && both.endsWith('Aucun paiement effectué.'), both);
+  is('one unknown sentence leaves the whole text in English', fr('Nothing has been sent yet. Zorblax quux.'), null);
+  const two = es('This buy changed since you saw it: the relayer’s network fee is now 13 TRX (it was 10); the Tron energy price rose from 100 to 101 sun per unit. Check the new total above and press Pay again. Nothing was paid.');
+  ok('several changes in one review line', two && two.includes('(antes 10); el precio de la energía en Tron subió de 100 a 101 sun') && !/network fee|energy price|Check/.test(two), two);
+  // the recovery sentences of #119, joined the way gram.js and tron-buy.js join them
+  const D = '12/24/2026, 1:30:00 PM', gram = ' your GRAM comes back after the TON lock ends (' + D + ')', usdt = ' your USDT comes back after the Tron lock ends (' + D + ')';
+  const watch = 'This wallet is watch-only here and cannot sign the claim. To claim the LUNC, import its recovery phrase on this device before ' + D + '.';
+  const soon = 'The seller’s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here.';
+  const said = [watch + ' Otherwise' + gram + '.', watch + ' Otherwise' + usdt + '.',
+    soon + ' Your' + gram.slice(5) + ': Frontier then shows “Get my GRAM back”.', soon + ' Your' + usdt.slice(5) + ': Frontier then shows “Get my USDT back”.',
+    'The relayer is not reachable at https://relayer.example.net. Frontier keeps trying. It is too late to claim the LUNC yourself safely. If it is not claimed,' + gram + '.',
+    'The relayer is not reachable; Frontier keeps trying. If it stays down, claim the LUNC yourself when the button appears.',
+    'The relayer is not reachable; Frontier keeps trying. ' + watch + ' If it is not claimed,' + usdt + '.'];
+  for (const l of LANGS.slice(1)) {
+    const f = T(l.code), left = said.filter(x => { const t = f(x); return !t || /\b(claim|lock|seller|back|yourself|shows|keeps)\b/.test(t) || (x.includes(D) && !t.includes(D)); });
+    ok(l.code + ': the late, watch-only and relayer-down sentences are translated whole', left.length === 0, left.map(x => x + ' => ' + f(x)).join('\n'));
+  }
+  is('a word slot of the recovery check', ru('Word 7', 'seed'), 'Слово №7');
+  is('"Word 7" anywhere else is left alone', ru('Word 7'), null);
+  ok('the recovery words given by the seed screen', LANGS.slice(1).every(l => T(l.code)('These 24 words give access to your wallet. Write them down in order. Anyone who knows them can transfer your funds.')));
+  // every English source text reworded by the review is still the one in the code
+  const code = ['boot', 'tron-buy', 'tx', 'activity', 'swap', 'wallets', 'onboarding', 'gov'].map(f => fs.readFileSync(path.join(SRC, f + '.js'), 'utf8')).join('\n');
+  for (const k of ['Remove all wallets from this device? You will need the recovery phrase for each wallet to restore it.', 'Approval and lock',
+    'Above about {a}, the estimated price impact in this pool exceeds 1%.', 'LUNC locked for sale in exchange for GRAM', 'The node did not respond. It may already have accepted the transfer.'])
+    ok('in the code and in the dictionary: ' + k.slice(0, 40), code.includes(k) && EXTRA[k]);
+  const page = html.replace(/&rsquo;/g, '’');
+  for (const k of Object.keys(EXTRA).filter(k => /^(If the swap is refunded, you get|If more spending|Once the buyer locks|If the seller does not respond|Anyone who knows these|These words give)/.test(k)))
+    ok('on the page and in the dictionary: ' + k.slice(0, 40), page.includes(k));
+}
 
 group('patterns: the most specific wins (staking review in French)');
 {
