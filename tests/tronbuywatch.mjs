@@ -37,7 +37,7 @@ function load(env){
   const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
   const els = new Map();
   const el = id => {
-    if (!els.has(id)) els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {}, addEventListener(n, f){ if (id === 'tr-bb-lunc' && n === 'input') env.input = f; }, classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, scrollIntoView(){} });
+    if (!els.has(id)) els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {}, addEventListener(n, f){ if (id === 'tr-bb-lunc' && n === 'input') env.input = f; if (n === 'click') this.click = f; }, classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, scrollIntoView(){} });
     return els.get(id);
   };
   const calls = [], notes = [];
@@ -1600,11 +1600,37 @@ group('#123 review 2: another language on an open offer keeps the amount and wha
     w.f.value = '1234'; w.env.input(); w.f.value = '1234,567'; w.env.input();
     ok('and an Italian decimal typed there is one', w.pay() && w.E.el('tr-bb-sum').innerHTML.includes('1.234,567 LUNC'), w.msg());
   }
+  // 3a. the offer's limits are translated, here and on the GRAM screen, which writes the same line
+  {
+    const w = await mk({}), tr = await translator(SRC), en = w.E.el('tr-bb-range').textContent;
+    const line = l => { const d = parse('<p>x</p>'); d.texts[0].nodeValue = en; return tr(d, l).all()[0]; };
+    ok('the limits, in English', /^From [\d.,]+ to [\d.,]+ LUNC$/.test(en) && /'From ' \+ human\(o\.min_lunc, 6\) \+ ' to ' \+ human\(o\.max_lunc, 6\) \+ ' LUNC'/.test(fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8')), en);
+    const nums = en.match(/[\d][\d.,]*/g);
+    ok('and in the five others, with both numbers', ['ru', 'fr', 'it', 'es', 'tr'].every(l => line(l) !== en && nums.every(n => line(l).includes(n))) && line('fr') === 'De ' + nums[0] + ' \u00e0 ' + nums[1] + ' LUNC', line('fr'));
+  }
+  // 3b. Max is an answer too, also when it writes the very text that was unclear
+  {
+    const { min_lunc, max_lunc } = offer;
+    Object.assign(offer, { min_lunc: '1000000', max_lunc: '12345000' });
+    try {
+      const w = await mk({ tronFeeFor: () => 1n });
+      w.type('12,345'); w.to('it');
+      ok('unclear after the change: Pay off', w.f.value === '12,345' && !w.pay());
+      w.E.el('tr-bb-max').click();
+      ok('Max writes 12,345, the decimal it is: Pay on', w.f.value === '12,345' && w.pay(), w.msg());
+    } finally { Object.assign(offer, { min_lunc, max_lunc }); }
+  }
   // 4. another wallet's or this one's countdown, and a payment's message, stay
   {
-    const w = await mk({});
-    w.E.el('tr-bb-msg').textContent = 'Cancelled in the Tron wallet. Nothing was locked.'; w.to('fr');
-    ok('the message of a payment stays', /Cancelled in the Tron wallet/.test(w.msg()) && w.pay());
+    const w = await mk({ sign: async () => { throw new Error('User rejected the request'); } });
+    await w.E.M.pay(); await flush();
+    const said = w.msg(), tr = await translator(SRC);
+    // what the page then shows: the text i18n.js puts in its place, language after language
+    const shown = l => { const d = parse('<p>x</p>'); d.texts[0].nodeValue = w.msg(); tr(d, l); return w.E.el('tr-bb-msg').textContent = d.texts[0].nodeValue; };
+    ok('the message of a payment', /^Cancelled in the Tron wallet/.test(said), said);
+    const seenIn = {};
+    for (const l of ['fr', 'it', 'ru', 'es', 'tr', 'en']) { w.to(l); ok(l + ': it stays, written from English', w.msg() === said && w.pay(), w.msg()); seenIn[l] = shown(l); }
+    ok('and is shown in each language, in English at the end', new Set(Object.values(seenIn)).size === 6 && seenIn.en === said, JSON.stringify(seenIn));
     // while the buy is signed the form is what is being signed: drawn in the new language after it
     let seen = null;
     const v = await mk({ sign: async () => { v.to('fr'); seen = [v.f.value, v.pay()]; throw new Error('User rejected the request'); } });

@@ -166,12 +166,16 @@ function relangForm(){
   offerHead(BUYING);
   if (t && t.raw !== null) f.value = formatRaw(t.raw, 6, currentLang(), { group: false });
   else if (t && t.unclear) UNCLEAR = t.text;
-  const m = $('#tr-bb-msg'), text = m.textContent, bad = m.classList.contains('bad'), own = FORM_MSG && text === FORM_MSG;
+  const was = MSG, own = was.text === FORM_MSG;
   quote();
   // a message about a payment stays; the form's own is written again by quote()
-  if (text && !own && !m.textContent) say('#tr-bb-msg', text, bad);
+  if (was.text && !own && !MSG.text) tell(was.text, was.bad);
 }
-let FORM_MSG = '';
+// FORM_MSG: what the form itself last said (quote()). MSG: the message under Pay
+// as it was written here, in English: the page may show its translation, which
+// no other language could be made from (#123 follow-up)
+let FORM_MSG = '', MSG = { text: '', bad: false };
+function tell(text, bad){ MSG = { text: text || '', bad: !!bad }; say('#tr-bb-msg', text, bad); }
 async function openBuy(id){
   if (holdForSigning()) return;
   const seq = ++OPEN_SEQ;
@@ -293,8 +297,7 @@ function quote(){
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
   FORM_MSG = msg;
-  $('#tr-bb-msg').textContent = msg;
-  $('#tr-bb-msg').classList.toggle('bad', !!q.err);
+  tell(msg, !!q.err);
   paintPay();
   $('#tr-bb-pay').textContent = w ? 'Pay with ' + w.name + (w.kind === 'walletconnect' ? ' (phone)' : '') : 'Pay with Tron wallet';
 }
@@ -346,7 +349,7 @@ function showRoom(me){
   if (!roomLeft(me)) {
     ROOM.at.delete(me);
     // another wallet's countdown leaves the screen with it; any other message stays
-    if (ROOM.shown) { say('#tr-bb-msg', ''); ROOM.shown = false; }
+    if (ROOM.shown) { tell(''); ROOM.shown = false; }
     paintPay();
     return;
   }
@@ -354,9 +357,9 @@ function showRoom(me){
   const tick = () => {
     if (addrOf() !== me) { clearInterval(ROOM.timer); return; }
     const left = roomLeft(me);
-    if (left <= 0) { clearInterval(ROOM.timer); ROOM.at.delete(me); ROOM.shown = false; paintPay(); say('#tr-bb-msg', 'You can press Pay again now.'); return; }
+    if (left <= 0) { clearInterval(ROOM.timer); ROOM.at.delete(me); ROOM.shown = false; paintPay(); tell('You can press Pay again now.'); return; }
     btn.disabled = true; ROOM.shown = true;
-    say('#tr-bb-msg', head + ' You can press Pay again in ' + mmss(left) + '. Nothing was paid.', true);
+    tell(head + ' You can press Pay again in ' + mmss(left) + '. Nothing was paid.', true);
   };
   tick();
   ROOM.timer = setInterval(tick, 1000);
@@ -377,7 +380,7 @@ async function waitForRoom(me, m){
     ROOM.at.delete(me);
     if (addrOf() !== me) return;
     showRoom(me);
-    say('#tr-bb-msg', head + ' Finish the ones under Your buys or wait for them to end, then press Pay again. Nothing was paid.', true);
+    tell(head + ' Finish the ones under Your buys or wait for them to end, then press Pay again. Nothing was paid.', true);
     return;
   }
   ROOM.at.set(me, at); ROOM.head.set(me, head);
@@ -404,7 +407,7 @@ async function pay(){
   const picked = BUYING;
   const saw = SHOWN && picked && SHOWN.offer === picked.id ? Object.assign({}, SHOWN) : null;
   const here = () => BUYING === picked;
-  const sayHere = (sel, m, bad) => { if (here()) say(sel, m, bad); };
+  const sayHere = (sel, m, bad) => { if (here()) { if (sel === '#tr-bb-msg') tell(m, bad); else say(sel, m, bad); } };
   const me = addrOf();
   const w = TW.current();
   const btn = $('#tr-bb-pay');
@@ -1068,8 +1071,8 @@ function start(){
   });
   $('#tr-book').addEventListener('click', e => { const b = e.target.closest('.tr-buy-btn'); if (b) openBuy(b.dataset.id); });
   $('#tr-bb-x').addEventListener('click', () => { if (holdForSigning()) return; $('#tr-buybox').hidden = true; BUYING = null; });
-  $('#tr-bb-max').addEventListener('click', () => { if (BUYING && !SIGNING) { $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
-  // any edit is the buyer's own answer to an unclear amount
+  $('#tr-bb-max').addEventListener('click', () => { if (BUYING && !SIGNING) { UNCLEAR = ''; $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
+  // any edit, like Max, is the buyer's own answer to an unclear amount
   $('#tr-bb-lunc').addEventListener('input', () => { UNCLEAR = ''; quote(); });
   $('#tr-bb-pay').addEventListener('click', pay);
   $('#tr-buys').addEventListener('click', onBuys);

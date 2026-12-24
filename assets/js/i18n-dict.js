@@ -1413,6 +1413,10 @@ Object.assign(EXTRA, {
   'Claim the LUNC yourself now.': ['Заберите LUNC самостоятельно сейчас.', 'Récupérez vous-même les LUNC maintenant.', 'Riscuoti subito i LUNC in autonomia.', 'Cobra los LUNC por tu cuenta ahora.', 'LUNC’u şimdi kendiniz alın.'],
   'The relayer confirmed earlier that it has the claim, but it cannot be asked right now: what became of it is not known yet.': ['Ретранслятор ранее подтвердил, что принял запрос, но сейчас он не отвечает. Результат пока неизвестен.', 'Le relais avait confirmé avoir reçu la demande, mais il ne répond pas pour le moment. Son issue n’est pas encore connue.', 'Il relayer aveva confermato di avere la richiesta, ma al momento non risponde. L’esito non è ancora noto.', 'El retransmisor había confirmado que tenía la solicitud, pero ahora no responde. Aún no se conoce el resultado.', 'Aktarıcı isteği aldığını daha önce onaylamıştı, ancak şu anda yanıt vermiyor. Sonuç henüz bilinmiyor.'],
 });
+// The limits of an offer, GRAM and USDT (#123 follow-up).
+Object.assign(EXTRA, {
+  'From {a} to {b} LUNC': ['От {a} до {b} LUNC', 'De {a} à {b} LUNC', 'Da {a} a {b} LUNC', 'De {a} a {b} LUNC', '{a} ile {b} LUNC arasında'],
+});
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 
