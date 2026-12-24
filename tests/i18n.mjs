@@ -27,6 +27,33 @@ ok('Staking and Governance: five translations per string, none empty',
 ok('every pattern keeps its placeholders in every language',
    Object.keys(EXTRA).every(k => EXTRA[k].every(s => ph(s) === ph(k.replace(/^[\w-]+\|/, '')))));
 
+// DEC11 (team decision 21 Dec 2026): an automatic check that nothing is
+// missing in any language. Beyond a translation for every key, every number,
+// every asset and network name and every placeholder of the English text is
+// in each translation: a text about money cannot lose or change a figure or
+// a ticker in translation (a decimal comma counts as the same number).
+// Numbers match exactly. Of the names, none may be lost: a translation may say
+// one twice, or name the coin where the English says "it".
+const MONEY = /\d+(?:[.,]\d+)?|\b(?:LUNC|USTC|USDT|GRAM|TON|TRX|PIN|Terra Classic|Tron)\b/g;
+const tokensOf = s => (s.replace(/\{[^}]*\}/g, '').match(MONEY) || []).map(t => t.replace(',', '.'));
+const isNum = t => /^\d/.test(t);
+const sameMoney = (en, v) => {
+  const a = tokensOf(en), b = tokensOf(v), nums = x => x.filter(isNum).sort().join(' ');
+  return nums(a) === nums(b) && a.every(t => b.includes(t));
+};
+const drift = [];
+for (const l of LANGS.slice(1)) for (const [k, v] of Object.entries(DICT[l.code])) {
+  const en = k.startsWith('@') ? '' : k.replace(/^[\w-]+\|/, '');
+  if (!en) continue;
+  if (!sameMoney(en, v) || ph(en) !== ph(v)) drift.push(l.code + ': ' + JSON.stringify(en).slice(0, 70) + ' -> ' + JSON.stringify(v).slice(0, 70));
+}
+ok('DEC11: every number, ticker and placeholder of the English is in every translation', drift.length === 0, drift.slice(0, 8).join('\n'));
+ok('DEC11: a lost or swapped ticker and a changed number are caught, a repeated name is not',
+   !sameMoney('Send 5 LUNC', 'Envoyer 5 USTC') && !sameMoney('Send 5 LUNC', 'Envoyer 5') && !sameMoney('Send 5 LUNC', 'Envoyer 50 LUNC') &&
+   sameMoney('It returns the LUNC', 'Les LUNC : ces LUNC reviennent'));
+ok('DEC11: every language has every key, strings and patterns alike',
+   LANGS.slice(1).every(l => Object.keys(DICT.ru).every(k => typeof DICT[l.code][k] === 'string' && DICT[l.code][k].trim())));
+
 group('the page');
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 ok('the five tabs are keyed', ['home', 'stake', 'vote', 'activity', 'settings'].every(t => html.includes('data-i18n="tab.' + t + '"')));

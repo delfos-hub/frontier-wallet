@@ -31,7 +31,7 @@ const record = (stage, timeout, extra = {}) => ({ [ID]: Object.assign({ created:
   fee: '1000000', secret: 'ee'.repeat(32), terms: terms(timeout) }, extra) });
 
 function load(env){
-  const store = new Map([[KEY, JSON.stringify(env.buys)]]);
+  const store = new Map([[KEY.replace('testnet', env.net || 'testnet'), JSON.stringify(env.buys)]]);
   const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
   const els = new Map();
   const el = id => {
@@ -51,7 +51,7 @@ function load(env){
     sign: async tx => { if (env.sign) await env.sign(tx); return Object.assign({}, tx, { signature: ['s'] }); } };
   const deps = {
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
-    GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
+    GRAM_NET: { name: env.net || 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
@@ -1078,6 +1078,60 @@ group('audit C022: the relayer’s answer is read, a hold is shown as a hold');
     const G = load({ buys: claiming({ terraTimeout: t0() + 200, relay: 'accepted' }), fetch: async () => { posted++; return relayer(200, TRON)(); }, api: async () => ({}) });
     await G.M.handToRelayer(A, ID, G.buy());
     ok('a pair the relayer already holds: still re-sent near the end, never marked late', posted === 1 && G.buy().relay === 'accepted');
+    // DEC13, #119 review: the same recovery instructions as on GRAM. "Claim it yourself" only while the button is there (margin 300: more than 150 s)
+    for (const [left, self] of [[360, true], [151, true], [150, false], [60, false]]) {
+      const H = load({ buys: claiming({ terraTimeout: t0() + left }), fetch: async () => { posted++; return relayer(200, TRON)(); }, api: async () => ({}) });
+      const back = new Date(Number(H.buy().terms.timeout) * 1000).toLocaleString();
+      await H.M.handToRelayer(A, ID, H.buy());
+      const p = H.buy().problem || '';
+      ok(`DEC13: ${left} s left, not handed over: ${self ? 'claim yourself' : 'no "claim yourself", when the USDT comes back'}`,
+        self ? /claim the LUNC yourself now/.test(p) : !/yourself/.test(p) && p.includes(back) && /Get my USDT back/.test(p), p);
+      const button = !T2.selfClaimProblems({ l: { status: 'open', hash: 'ab'.repeat(32), recipient: A, timeout: t0() + left }, b: H.buy(), me: A, now: t0(), claimMargin: 300, canSign: true }).length;
+      ok(`DEC13: ${left} s left: the button and the message agree`, button === self);
+    }
+    // #119 review: the saved message follows the clock: "claim yourself" at 160 s goes once the button does
+    {
+      const realNow = Date.now, end = t0() + 160;
+      const K = load({ buys: claiming({ terraTimeout: end }), fetch: async () => { throw new Error('not to be called'); }, api: async () => ({}),
+        getJSON: async () => ({ data: { status: 'open', timeout: end, hash: 'ab'.repeat(32), recipient: A } }) });
+      await K.M.watchBuys();
+      const first = K.buy().problem || '';
+      Date.now = () => realNow() + 20000;
+      try { await K.M.watchBuys(); } finally { Date.now = realNow; }
+      const then = K.buy().problem || '';
+      ok('a saved "claim yourself" is replaced on the round after the button goes', /claim the LUNC yourself now/.test(first) && !/yourself/.test(then) && /Get my USDT back/.test(then), first + ' | ' + then);
+    }
+    // #119 review 2: three rounds on the card itself, the middle one with the lock unreadable
+    for (const down of [false, true]) {
+      const realNow = Date.now, end = t0() + 160;
+      let read = async () => ({ data: { status: 'open', timeout: end, hash: 'ab'.repeat(32), recipient: A } });
+      const good = read;
+      const K = load({ buys: claiming({ terraTimeout: end, relay: down ? 'accepted' : null }), fetch: async () => { throw new Error('down'); }, api: async () => ({}), getJSON: async u => read(u) });
+      const card = async () => { await K.M.watchBuys(); const h = K.html(); return { h, asks: /claim the LUNC yourself (now|when)/.test(h), button: /tr-selfclaim/.test(h), unsure: /still needs confirmation/.test(h) }; };
+      const a = await card();
+      let b, c;
+      Date.now = () => realNow() + 20000;
+      try { read = async () => { throw new Error('lcd'); }; b = await card(); read = good; c = await card(); } finally { Date.now = realNow; }
+      const what = down ? 'the relayer unreachable' : 'not handed over';
+      ok(what + ', time left: instruction and button on the card', a.asks && a.button && !a.unsure, a.h);
+      ok(what + ', past the cut and the lock cannot be read: neither, and it says so', !b.asks && !b.button && b.unsure && /USDT comes back/.test(b.h), b.h);
+      ok(what + ', read again: neither, nothing left to confirm', !c.asks && !c.button && !c.unsure && /USDT comes back/.test(c.h), c.h);
+    }
+    // a watch-only wallet has no button at any time
+    for (const down of [false, true]) {
+      const W = load({ S: { ADDR: A, SAVED: { addr: A } }, buys: claiming({ terraTimeout: t0() + 250, relay: down ? 'accepted' : null }), fetch: async () => { throw new Error('down'); }, api: async () => ({}) });
+      await W.M.handToRelayer(A, ID, W.buy());
+      const p = W.buy().problem || '';
+      ok('watch-only, ' + (down ? 'the relayer unreachable' : 'not handed over') + ': no "claim yourself", how to claim, and when the USDT comes back',
+        !/yourself/.test(p) && /watch-only here/.test(p) && p.includes(new Date(Number(W.buy().terms.timeout) * 1000).toLocaleString()), p);
+    }
+    for (const [left, self] of [[200, true], [100, false]]) {
+      const J = load({ buys: claiming({ terraTimeout: t0() + left, relay: 'accepted' }), fetch: async () => { throw new Error('down'); }, api: async () => ({}) });
+      await J.M.handToRelayer(A, ID, J.buy());
+      const p = J.buy().problem || '';
+      ok(`DEC13: the relayer unreachable with ${left} s left: ${self ? 'claim when the button appears' : 'too late to claim, when the USDT comes back'}`,
+        self ? /when the button appears/.test(p) : !/button appears/.test(p) && /too late to claim/.test(p) && /USDT comes back/.test(p), p);
+    }
   }
   // 1. HTTP 200 with the secret held back
   {
@@ -1357,6 +1411,56 @@ group('#108 review: a recovered buy is closed only on a confirmed end, and only 
     const E = load({ buys: {}, lockState: async () => 'open', buysList: async p => { pages.push(p); return /cursor=/.test(p) ? (await one({})()) : { taker: A, buys: [], next: '1.100.' + 'ab'.repeat(32) }; } });
     await E.M.watchBuys(); await flush();
     ok('the pages are followed: the owed buy on page two is found', !!E.M.buysOf(A)[RID] && pages.length === 2 && /cursor=1\.100\./.test(pages[1]), JSON.stringify(pages));
+  }
+}
+group('#119 review 3: a confirmed handoff outlives an outage of the relayer');
+{
+  const real = Date.now, BASE = 1_800_000_000;
+  const TRON = { chain: 'tron', terraLockId: 7, lock: ID, terra: {}, tron: {}, done: false, stuck: false, log: [] };
+  // [network, seconds left at: confirmed, outage, back, past the last safe moment]
+  for (const [net, confirmed, outage, back, over] of [['mainnet', 3670, 3660, 3650, 1740], ['testnet', 370, 360, 350, 140]]) {
+    const END = BASE + 10000;
+    let up = true, posted = 0, answer = TRON;
+    const env = buys => ({ net, buys, api: async () => ({}), fetch: async () => { posted++; if (!up) throw new TypeError('Failed to fetch'); return { ok: true, status: 200, json: async () => answer }; } });
+    const at = left => { Date.now = () => (END - left) * 1000; };
+    const NOTHANDED = /It was not handed to the relayer|The secret stays here|the secret stays here/;
+    try {
+      at(confirmed);
+      let E = load(env(record('claiming', END + 90000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: END, since: END - confirmed })));
+      const poll = async () => { await E.M.handToRelayer(A, ID, E.buy()); await flush(); };
+      await poll();
+      ok(net + ': confirmed', E.buy().relay === 'accepted' && E.buy().handed === true && /accepted the claim and is sending it/.test(E.html()));
+      at(outage); up = false; await poll();
+      ok(net + ', one failed request: the confirmation stays, its outcome is said to be open', E.buy().relay === 'accepted' && E.buy().handed === true && E.buy().unsure === true
+        && /confirmed earlier that it has the claim/.test(E.html()) && /what became of it is not known yet/.test(E.html()) && !/is sending it/.test(E.html()) && !NOTHANDED.test(E.html()), E.html());
+      // the page closed and opened again before the relayer is back
+      const kept = JSON.parse(E.store.get(KEY.replace('testnet', net)));
+      E = load(env(kept));
+      ok(net + ', after a restart: the same card', /confirmed earlier that it has the claim/.test(E.html()) && !NOTHANDED.test(E.html()));
+      // still down past the last safe moment: open, not "never handed over", and no promise
+      at(over); await poll();
+      ok(net + ', still down past the last safe moment: asked again, no button, the USDT only "if it is not claimed"', posted === 3 && E.buy().relay === 'accepted' && !/tr-selfclaim/.test(E.html())
+        && /too late to claim the LUNC yourself safely. If it is not claimed, your USDT comes back/.test(E.html()) && !NOTHANDED.test(E.html()), E.html());
+      // the service is back
+      E = load(env(kept)); at(back); up = true; await poll();
+      ok(net + ', back with too little time for a first handoff: asked a third time all the same', posted === 4 && E.buy().relay === 'accepted' && E.buy().unsure === false && !E.buy().problem && /is sending it/.test(E.html()), posted + E.html());
+      answer = Object.assign({}, TRON, { withheld: true }); await poll();
+      ok(net + ': and its answer is followed: held', E.buy().relay === 'held' && /holds back/.test(E.html()));
+      up = false; await poll();
+      ok(net + ', held, then down: still held for the buyer\u2019s own claim', E.buy().relay === 'held' && E.buy().unsure === true && /tr-selfclaim/.test(E.html()), E.html());
+      // the same outage with nothing ever confirmed: the deadline for a first handoff is unchanged
+      answer = TRON; up = false; at(confirmed); posted = 0;
+      const N = load(env(record('claiming', END + 90000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: END, since: END - confirmed })));
+      await N.M.handToRelayer(A, ID, N.buy());
+      ok(net + ', never confirmed: unavailable, nothing marked as handed', N.buy().relay === 'unavailable' && !N.buy().handed && !N.buy().unsure);
+      at(outage); up = true; await N.M.handToRelayer(A, ID, N.buy());
+      ok(net + ', never confirmed: no first handoff at the margin', posted === 1 && N.buy().relay === 'late');
+      // a record of the version before, whose last answer was a confirmation
+      at(outage); up = false;
+      const O = load(env(record('claiming', END + 90000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: END, since: END - confirmed, relay: 'retrying' })));
+      await O.M.handToRelayer(A, ID, O.buy());
+      ok(net + ', a record from before: its confirmation is kept too', O.buy().handed === true && O.buy().relay === 'retrying' && O.buy().unsure === true);
+    } finally { Date.now = real; }
   }
 }
 report();
