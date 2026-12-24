@@ -523,7 +523,7 @@ function openTx(hash){
 
   let html =
     '<div class="tx-head">' + face(l, failed) +
-      '<div><b>' + esc(l.title) + '</b><i>' + new Date(t.timestamp).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) + '</i></div></div>';
+      '<div><b>' + esc(l.title) + '</b><i>' + new Date(t.timestamp).toLocaleString((document.documentElement.lang && document.documentElement.lang !== 'en' ? document.documentElement.lang : 'en-GB'), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) + '</i></div></div>';
 
   if (failed) {
     html += '<div class="tx-fail">The chain rejected this one. Nothing moved.' +
@@ -1299,6 +1299,14 @@ let LOADED_FOR = '';
 
 // Read it in the background a few seconds after a wallet opens, when Home has
 // done its own reads: the tab then opens on a list instead of a spinner.
+// The day names of the list and of the chart are written by the date formatter,
+// not by the dictionary: another language draws them again, if they are on
+// screen and belong to the wallet that is open (#125 review)
+function relang(){
+  const me = S.ADDR || (S.SAVED && S.SAVED.addr) || '';
+  if (me && ON_SCREEN === me && LOADED_FOR === me && ALL.length) render();
+}
+document.addEventListener('frontier:lang', relang);
 document.addEventListener('frontier:wallet', () => {
   // another wallet: the list shown belongs to the old one, and a read still
   // running for it must not land here
