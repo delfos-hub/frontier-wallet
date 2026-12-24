@@ -594,10 +594,17 @@ function problemOf(id, b){
   const text = why === 'down' ? relayerDownText(b) : why && b.terraTimeout ? lateClaimText(b) : b.problem || '';
   return UNREAD.has(id) ? (text ? text + ' ' : '') + UNREAD_TEXT : text;
 }
+// Whether the relayer ever confirmed it holds this claim, kept apart from the
+// last try to reach it (`handed`, as on GRAM): a request that fails later does
+// not undo it, so the buy is never called "not handed over" again, and the
+// relayer is asked again whatever the time left (#119 review 3). A record from
+// before `handed` was kept has it only in its last answer.
+const CONFIRMED = ['accepted', 'retrying', 'held'];
+const handedOver = b => !!b.handed || CONFIRMED.includes(b.relay);
 async function handToRelayer(me, id, b){
   // the first handoff only with time for the relayer to take it (audit C027);
   // once the relayer holds the pair, a repeat is answered from its store
-  if (!['accepted', 'retrying', 'held'].includes(b.relay) && b.terraTimeout && !TX.handoffLeft(b.terraTimeout, now(), CLAIM_MARGIN)) {
+  if (!handedOver(b) && b.terraTimeout && !TX.handoffLeft(b.terraTimeout, now(), CLAIM_MARGIN)) {
     const late = lateClaimText(b);
     if (b.relay !== 'late' || b.problem !== late || b.claimWhy !== 'late') saveBuyOf(me, id, { relay: 'late', problem: late, claimWhy: 'late' });
     return;
@@ -614,7 +621,13 @@ async function handToRelayer(me, id, b){
   const patch = {};
   if (problem !== (b.problem || null)) patch.problem = problem;
   if (why !== (b.claimWhy || null)) patch.claimWhy = why;
-  if (relay !== b.relay) patch.relay = relay;
+  // an answer that confirms nothing leaves the last confirmed one in place,
+  // marked as not checked: what became of the claim is not known until the
+  // relayer answers again, or the seller's lock says it
+  const sure = CONFIRMED.includes(relay), handed = sure || handedOver(b);
+  if (handed && !b.handed) patch.handed = true;
+  if ((sure || !handed) && relay !== b.relay) patch.relay = relay;
+  if (handed && !sure !== !!b.unsure) patch.unsure = !sure;
   if (Object.keys(patch).length) saveBuyOf(me, id, patch);
 }
 
@@ -744,7 +757,7 @@ async function watchBuys(){
           if (t.status === 'locked' && fresh) {
             const problems = await sellerLock(b, t);
             if (problems.length) { saveBuyOf(me, id, { problem: 'The seller’s lock did not pass the check: ' + problems.join('; ') + '. The secret stays on this device; your USDT comes back after the timeout.' }); continue; }
-            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null });
+            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null, handed: false, unsure: false });
             buzz('success');
             await handToRelayer(me, id, buysOf(me)[id]);
           } else if (t.status === 'unanswered' && b.stage === 'announced') saveBuyOf(me, id, { stage: 'unanswered' });
@@ -807,6 +820,7 @@ function line(b){
   if (b.stage === 'claiming') {
     const ends = b.terraTimeout ? ' The seller’s lock ends at ' + clock(b.terraTimeout) + '.' : '';
     const head = 'The seller locked your LUNC and this wallet checked it ✓.';
+    if (b.unsure) return head + ' The relayer confirmed earlier that it has the claim, but it cannot be asked right now: what became of it is not known yet.' + ends;
     if (b.relay === 'held') return head + ' The relayer holds back and will not claim it: too little time is left to do it safely.' + ends +
       (selfClaimOk(b) ? ' Claim it yourself below before then.' : ' If it is not claimed, your USDT comes back after the Tron lock’s timeout (' + clock(Number(b.terms.timeout)) + ').');
     if (b.relay === 'accepted') return head + ' The relayer accepted the claim and is sending it.' + ends;
