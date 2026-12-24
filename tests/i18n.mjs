@@ -197,7 +197,7 @@ group('22 Dec review, Android P1: a field hint follows what the app writes (A-F1
     if (at.placeholder !== want(b, n)) wrong.push(a + '>' + b + ' ' + n + ': ' + at.placeholder);
   }
   ok('all ' + tried + ' changes of language, on three networks', tried === 90 && wrong.length === 0, wrong.slice(0, 5).join('\n'));
-  ok('a hint written while the page is open is seen', /attributes: true, attributeFilter: \['placeholder'\]/.test(src));
+  ok('a hint written while the page is open is seen', /attributes: true, attributeFilter: \['placeholder'\]\.concat\(ATTRS\)/.test(src));
   ok('the bridge texts are used in the bridge only', /id="st-bridge" data-i18n-scope="bridge"/.test(html) && !DICT.fr['Token'] && !DICT.fr['Bridge']);
   const sh = fs.readFileSync(path.join(SRC, 'shell.js'), 'utf8'), at = sh.indexOf('const ask = ');
   const ask = new Function(sh.slice(at, sh.indexOf(';\n', at) + 1) + '\nreturn ask;')();
@@ -206,6 +206,41 @@ group('22 Dec review, Android P1: a field hint follows what the app writes (A-F1
     ask('Send {a} {b}', { a: '5', b: 'Send' }, 'send') === 'Envoyer 5 Send' && /^4,975\sLUNC \(taxe de destruction de 0,5\s%\)$/.test(ask('{a} {b} ({c}% burn tax)', { a: '4,975', b: 'LUNC', c: '0,5' })),
     ask('{a} {b} ({c}% burn tax)', { a: '4,975', b: 'LUNC', c: '0,5' }));
   ok('a sentence starting with "Send" is not taken for the button', !DICT.fr['Send {a} {b}']);
+}
+
+group('22 Dec review: tooltips and names for screen readers (A-F16)');
+{
+  const src = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
+  const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const env = new Function('DICT', `let LANG = 'en', PATS = [];
+    ${cut('const scopeOf = k =>', 'function doPh(')}
+    ${cut('const ATTRS =', 'function doText(n){')}
+    return { set: l => { LANG = l; buildPats(); }, doAttr };`)(DICT);
+  const el = at => ({ at, getAttribute: k => at[k], setAttribute: (k, v) => { at[k] = v; } });
+  // every fixed one in the page and in the code has its key
+  const NOT = ['Frontier'];
+  const lits = new Set([...html.matchAll(/\s(?:title|aria-label)="([^"]+)"/g)].map(m => m[1]));
+  for (const f of fs.readdirSync(SRC).filter(f => /\.js$/.test(f) && !/^i18n/.test(f))) {
+    const c = fs.readFileSync(path.join(SRC, f), 'utf8');
+    for (const m of c.matchAll(/\s(?:title|aria-label)="([^"'$]+)"/g)) lits.add(m[1]);
+    for (const m of c.matchAll(/(?:\b(?!out\b)\w+\.title = (?:on \? )?|setAttribute\('(?:title|aria-label)', )'([^']+)'(?: : '([^']+)')?/g)) { lits.add(m[1]); if (m[2]) lits.add(m[2]); }
+  }
+  const missing = [...lits].filter(k => !NOT.includes(k) && LANGS.slice(1).some(l => !DICT[l.code]['attr|' + k]));
+  ok('all ' + lits.size + ' fixed tooltips and labels have a key in every language', lits.size > 30 && missing.length === 0, missing.join(' | '));
+  const b = el({ title: 'Copy address', 'aria-label': 'Copy address' });
+  env.set('fr'); env.doAttr(b, 'title'); env.doAttr(b, 'aria-label'); env.doAttr(b, 'title');
+  ok('French, and a second pass changes nothing', b.at.title === 'Copier l’adresse' && b.at['aria-label'] === 'Copier l’adresse', JSON.stringify(b.at));
+  env.set('ru'); env.doAttr(b, 'title');
+  ok('from French to Russian, through the English', b.at.title === 'Копировать адрес', b.at.title);
+  const star = el({ title: 'Add to favorites' }); env.doAttr(star, 'title'); star.at.title = 'Remove from favorites'; env.doAttr(star, 'title');
+  ok('a tooltip the app changes is translated again', star.at.title === 'Убрать из избранного', star.at.title);
+  env.set('en'); env.doAttr(b, 'title'); env.doAttr(star, 'title');
+  ok('back to English', b.at.title === 'Copy address' && star.at.title === 'Remove from favorites');
+  env.set('fr');
+  const same = ['Send', 'Commission', 'terra1abc', '5 LUNC', 'Unexpected token } in JSON', 'Close to the sun'].filter(v => { const e = el({ title: v }); env.doAttr(e, 'title'); return e.at.title !== v; });
+  ok('a name, an address, an amount or an error in a tooltip is left alone', same.length === 0, same.join());
+  const day = el({ title: '12 mars: 5 in / 3 out' }), tx = el({ title: 'Transaction Close' }); env.doAttr(day, 'title'); env.doAttr(tx, 'title');
+  ok('the day of the chart, and the value of a pattern as it is', /^12 mars\s· entrées 5 \/ sorties 3$/.test(day.at.title) && tx.at.title === 'Transaction Close', day.at.title + ' | ' + tx.at.title);
 }
 
 group('patterns: the most specific wins (staking review in French)');

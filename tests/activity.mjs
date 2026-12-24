@@ -755,3 +755,30 @@ group('#68 review on 8b4c1d3: the older SDK log, several transfers in one event'
   ok('two identical payments of 20, grouped in the log and separate at the top: Bob +40', L.flows(twice, 'bob')[0].raw === 40000000, JSON.stringify(L.flows(twice, 'bob')));
   ok('Alice’s detail lists both recipients from a grouped log', L.transfersIn({ logs: [{ events: [grouped] }] }, 'alice').map(m => m.other).join() === 'bob,carol');
 }
+
+group('#125 review: another language draws the day names of the open chart and list again');
+{
+  const summaryBox = { hidden: true, innerHTML: '', dataset: {}, addEventListener(){} }, list = { innerHTML: '' }, note = { textContent: '' };
+  const heard = {}, doc = { documentElement: { lang: 'en' }, getElementById: id => id === 'ac-sum' ? summaryBox : null, addEventListener: (n, f) => { heard[n] = f; } };
+  const S = { ADDR: 'A' };
+  const day = new Date(); day.setDate(day.getDate() - 3); day.setHours(12, 0, 0, 0);
+  const wire = (src.match(/^document\.addEventListener\('frontier:lang'.*$/m) || [''])[0];
+  const M = new Function('document', 'S', 'isDesk', 'flows', 'worthOf', 'feePaid', 'fmt', 'usd', 'esc', '$', 'GROUPS', 'look', 'foldDay', 'paintIcons', 'learnPlaces', 'pendingRow', 'T',
+    `let ALL = [T], LOADED_FOR = 'A', PERIOD = 7, FILTER = 'all', SHOWN = 40, MORE = false, PENDING = [], ON_SCREEN = '';\n` +
+    [lift(src, 'const dayKey ='), lift(src, 'function dayName('), lift(src, 'function calDay('), lift(src, 'function clearSummary('), lift(src, 'function summary('), lift(src, 'function render('), lift(src, 'function relang(')].join('\n') +
+    '\n' + wire + '\nreturn { render };')(doc, S, () => true, () => [{ raw: 1, key: 'k' }], () => 5, () => 0, String, v => String(v), String,
+    s => s === '#ac-list' ? list : s === '#ac-note' ? note : null, [], () => ({ group: 'transfers', flows: [], title: 'Received' }), () => '', () => {}, () => {}, () => '', { code: 0, timestamp: day.toISOString(), txhash: 'h' });
+  M.render();
+  const short = l => day.toLocaleDateString(l, { day: 'numeric', month: 'short' }), long = l => day.toLocaleDateString(l, { day: 'numeric', month: 'long' });
+  const bar = () => (/title="([^"]*): \+/.exec(summaryBox.innerHTML) || [])[1];
+  ok('opened in English: ' + short('en-GB'), bar() === short('en-GB') && list.innerHTML.includes('<span>' + long('en-GB') + '</span>'), bar());
+  for (const l of ['fr', 'ru', 'it', 'es', 'tr', 'en']) {
+    doc.documentElement.lang = l; heard['frontier:lang'] && heard['frontier:lang']();
+    const want = l === 'en' ? 'en-GB' : l;
+    ok(l + ', the chart still open: its days read ' + short(want), bar() === short(want), bar());
+    ok(l + ': and so do the list’s headings', list.innerHTML.includes('<span>' + long(want) + '</span>'), list.innerHTML);
+  }
+  // not over another wallet: nothing is drawn for one whose history is not read yet
+  S.ADDR = 'B'; doc.documentElement.lang = 'fr'; const was = summaryBox.innerHTML; heard['frontier:lang']();
+  ok('another wallet opened meanwhile: A’s chart is not drawn again for it', summaryBox.innerHTML === was);
+}
