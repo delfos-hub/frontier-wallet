@@ -142,7 +142,17 @@ group('22 Dec review, P1: values inside a text, and sentences joined in one');
     soon + ' Your' + gram.slice(5) + ': Frontier then shows “Get my GRAM back”.', soon + ' Your' + usdt.slice(5) + ': Frontier then shows “Get my USDT back”.',
     'The relayer is not reachable at https://relayer.example.net. Frontier keeps trying. It is too late to claim the LUNC yourself safely. If it is not claimed,' + gram + '.',
     'The relayer is not reachable; Frontier keeps trying. If it stays down, claim the LUNC yourself when the button appears.',
-    'The relayer is not reachable; Frontier keeps trying. ' + watch + ' If it is not claimed,' + usdt + '.'];
+    'The relayer is not reachable; Frontier keeps trying. ' + watch + ' If it is not claimed,' + usdt + '.',
+    'The relayer kept the secret back: a lock is too close to its end to claim safely. Claim the LUNC yourself now.',
+    'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.'];
+  // the list above against the code: every fixed sentence of the late-claim texts, from both files
+  const texts = ['gram', 'tron-buy'].flatMap(f => { const c = fs.readFileSync(path.join(SRC, f + '.js'), 'utf8').replace(/\\u2019/g, '’').replace(/\\u201c/g, '“').replace(/\\u201d/g, '”');
+    const from = c.indexOf('const watchClaimText'), at = c.indexOf('function problemOf(');
+    return [...c.slice(from, at).matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map(m => m[1].trim()).filter(x => /^[A-Z].{25,}/.test(x)); });
+  ok('the late-claim texts are found in both files', texts.length >= 10 && texts.some(x => x.startsWith('The relayer kept the secret back')), String(texts.length));
+  const listed = said.join(' | ') + ' | The seller’s lock could not be read just now, so this still needs confirmation. Frontier reads it again in a few seconds.';
+  const missing = texts.filter(x => !x.split(/(?<=[.!?]) /).every(q => listed.includes(q.replace(/[.:(]*$/, ''))));
+  ok('and each of them is in this test', !missing.length, missing.join('\n'));
   for (const l of LANGS.slice(1)) {
     const f = T(l.code), left = said.filter(x => { const t = f(x); return !t || /\b(claim|lock|seller|back|yourself|shows|keeps)\b/.test(t) || (x.includes(D) && !t.includes(D)); });
     ok(l.code + ': the late, watch-only and relayer-down sentences are translated whole', left.length === 0, left.map(x => x + ' => ' + f(x)).join('\n'));

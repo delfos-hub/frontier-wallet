@@ -1364,6 +1364,12 @@ Object.assign(EXTRA, {
   'some TRX of energy and bandwidth, paid by the signing wallet': ['некоторое количество TRX на энергию и пропускную способность. Платит кошелёк, который подписывает транзакцию', 'un montant en TRX pour l’énergie et la bande passante. Le portefeuille signataire paie ces frais', 'un importo in TRX per energia e larghezza di banda. Paga il portafoglio firmatario', 'una cantidad en TRX por energía y ancho de banda. Paga la billetera firmante', 'enerji ve bant genişliği için bir miktar TRX. Ücreti imzalayan cüzdan öder'],
   'from {V} · {a} of {b} days': ['от {V} · {a} из {b} {b|дня|дней|дней}', 'de {V} · {a} sur {b} jours', 'da {V} · {a} di {b} giorni', 'de {V} · {a} de {b} días', '{V} · {b} günün {a}. günü'],
 });
+// The last sentences of the late-claim cards (#119, #123 review 2).
+Object.assign(EXTRA, {
+  'The relayer kept the secret back: a lock is too close to its end to claim safely.': ['Ретранслятор не раскрыл секрет, так как одна из блокировок скоро истечёт и получить средства без риска уже нельзя.', 'Le relais a conservé le secret, car un blocage expire trop tôt pour une récupération sans risque.', 'Il relayer ha trattenuto il segreto perché un blocco scade troppo presto per riscuotere in sicurezza.', 'El retransmisor retuvo el secreto porque un bloqueo vence demasiado pronto para cobrar con seguridad.', 'Aktarıcı, kilitlerden birinin süresi güvenle alım yapılamayacak kadar kısa olduğu için gizli bilgiyi paylaşmadı.'],
+  'Claim the LUNC yourself now.': ['Заберите LUNC самостоятельно сейчас.', 'Récupérez vous-même les LUNC maintenant.', 'Riscuoti subito i LUNC in autonomia.', 'Cobra los LUNC por tu cuenta ahora.', 'LUNC’u şimdi kendiniz alın.'],
+  'The relayer confirmed earlier that it has the claim, but it cannot be asked right now: what became of it is not known yet.': ['Ретранслятор ранее подтвердил, что принял запрос, но сейчас он не отвечает. Результат пока неизвестен.', 'Le relais avait confirmé avoir reçu la demande, mais il ne répond pas pour le moment. Son issue n’est pas encore connue.', 'Il relayer aveva confermato di avere la richiesta, ma al momento non risponde. L’esito non è ancora noto.', 'El retransmisor había confirmado que tenía la solicitud, pero ahora no responde. Aún no se conoce el resultado.', 'Aktarıcı isteği aldığını daha önce onaylamıştı, ancak şu anda yanıt vermiyor. Sonuç henüz bilinmiyor.'],
+});
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 

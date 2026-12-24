@@ -142,10 +142,36 @@ function holdForSigning(){
   return true;
 }
 function unhold(){
+  // a language chosen while the form was held
+  if (FORM_LANG && FORM_LANG !== currentLang()) setTimeout(relangForm, 0);
   SIGNING = null;
   $('#tr-bb-lunc').readOnly = false;
   if ($('#tr-status').textContent === SIGNING_MSG) say('#tr-status', '');
 }
+// the offer's rate and limits, in the separators of the language
+function offerHead(o){
+  FORM_LANG = currentLang();
+  $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
+  $('#tr-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
+}
+// The amount as last read from the field, { text, raw } (raw null when it was
+// not one amount), in the language the form was drawn in. Another language
+// writes the same number in its own separators; a text that could mean two
+// numbers stays refused until it is edited, or "12,345" would turn from a
+// question into 12.345 by itself (#123 review 2).
+let FORM_LANG = '', TYPED = null, UNCLEAR = '';
+function relangForm(){
+  if (!BUYING || SIGNING || FORM_LANG === currentLang()) return;
+  const f = $('#tr-bb-lunc'), t = TYPED && TYPED.text === f.value.trim() ? TYPED : null;
+  offerHead(BUYING);
+  if (t && t.raw !== null) f.value = formatRaw(t.raw, 6, currentLang(), { group: false });
+  else if (t && t.unclear) UNCLEAR = t.text;
+  const m = $('#tr-bb-msg'), text = m.textContent, bad = m.classList.contains('bad'), own = FORM_MSG && text === FORM_MSG;
+  quote();
+  // a message about a payment stays; the form's own is written again by quote()
+  if (text && !own && !m.textContent) say('#tr-bb-msg', text, bad);
+}
+let FORM_MSG = '';
 async function openBuy(id){
   if (holdForSigning()) return;
   const seq = ++OPEN_SEQ;
@@ -158,8 +184,8 @@ async function openBuy(id){
   if (seq !== OPEN_SEQ) return;
   if (!o || !o.live) { say('#tr-status', 'This offer is no longer available.', true); return; }
   BUYING = o;
-  $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
-  $('#tr-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
+  offerHead(o);
+  TYPED = null; UNCLEAR = '';
   $('#tr-bb-lunc').value = formatRaw(String(o.min_lunc), 6, currentLang(), { group: false });
   $('#tr-buybox').hidden = false;
   QUOTE = null;
@@ -219,7 +245,19 @@ function buyTerms(){
   const o = BUYING;
   if (!o) return null;
   let lunc, bad = '';
-  try { lunc = BigInt(toRaw($('#tr-bb-lunc').value.trim(), 6)); } catch (e) { lunc = 0n; if (e.code && e.code !== 'empty') bad = e.message; }
+  const text = $('#tr-bb-lunc').value.trim();
+  if (UNCLEAR && UNCLEAR === text) {
+    // the same question as amount.js asks, with this language's decimal
+    const whole = text.replace(/[^0-9]/g, ''), dec = formatRaw(whole, 3, currentLang(), { group: false });
+    lunc = 0n; bad = 'This could mean ' + whole + ' or ' + dec + '. Enter ' + whole + ' for the whole number or ' + dec + ' for the decimal amount.';
+  } else if (TYPED && TYPED.raw !== null && TYPED.text === text && FORM_LANG && FORM_LANG !== currentLang()) {
+    // still written in the form's own language (a change held back by a signature)
+    lunc = BigInt(TYPED.raw);
+  } else {
+    UNCLEAR = '';
+    try { lunc = BigInt(toRaw(text, 6)); TYPED = { text: text, raw: String(lunc) }; }
+    catch (e) { lunc = 0n; TYPED = { text: text, raw: null, unclear: e.code === 'ambiguous' }; if (e.code && e.code !== 'empty') bad = e.message; }
+  }
   const usdt = usdtFor(lunc > 0n ? lunc : 0n, o.price);
   const fee = tronFeeFor(TRON, usdt);
   const err = bad ? bad : !(lunc > 0n) ? 'Enter how much LUNC you want.'
@@ -254,9 +292,10 @@ function quote(){
     '<div><span>You receive</span><b>' + (q.lunc > 0n ? amt(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
+  FORM_MSG = msg;
   $('#tr-bb-msg').textContent = msg;
   $('#tr-bb-msg').classList.toggle('bad', !!q.err);
-  $('#tr-bb-pay').disabled = !!msg || nf === null || !relayerUrl();
+  paintPay();
   $('#tr-bb-pay').textContent = w ? 'Pay with ' + w.name + (w.kind === 'walletconnect' ? ' (phone)' : '') : 'Pay with Tron wallet';
 }
 
@@ -293,7 +332,14 @@ const roomLeft = me => Math.max(0, (ROOM.at.get(me) || 0) - now());
 // and off for every wallet while a buy is being signed, whichever Terra
 // account started it: one Tron wallet, one prompt at a time (#102 review 6)
 const PAYING = new Set();
-function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
+// The one test for Pay, wherever it is painted from: the form can be paid (a
+// valid amount, both wallets, this offer's quote, a relayer), and nothing
+// holds it (#123 review 2)
+function payReady(){
+  const q = buyTerms();
+  return !!q && !q.err && !!addrOf() && !!TW.current() && !!QUOTE && QUOTE.offer === BUYING.id && !!relayerUrl();
+}
+function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = !payReady() || PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
 function showRoom(me){
   clearInterval(ROOM.timer); ROOM.timer = 0;
   const btn = $('#tr-bb-pay');
@@ -1023,18 +1069,14 @@ function start(){
   $('#tr-book').addEventListener('click', e => { const b = e.target.closest('.tr-buy-btn'); if (b) openBuy(b.dataset.id); });
   $('#tr-bb-x').addEventListener('click', () => { if (holdForSigning()) return; $('#tr-buybox').hidden = true; BUYING = null; });
   $('#tr-bb-max').addEventListener('click', () => { if (BUYING && !SIGNING) { $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
-  $('#tr-bb-lunc').addEventListener('input', quote);
+  // any edit is the buyer's own answer to an unclear amount
+  $('#tr-bb-lunc').addEventListener('input', () => { UNCLEAR = ''; quote(); });
   $('#tr-bb-pay').addEventListener('click', pay);
   $('#tr-buys').addEventListener('click', onBuys);
   document.addEventListener('frontier:wallet', () => { showRoom(addrOf()); drawBuys(); watchBuys(); });
   // the amounts are written in the language's separators: another language draws
-  // them again, and a message on the form stays (#123 review)
-  document.addEventListener('frontier:lang', () => {
-    const m = $('#tr-bb-msg'), text = m.textContent, bad = m.classList.contains('bad');
-    quote();
-    if (text && !m.textContent) say('#tr-bb-msg', text, bad);
-    paintPay(); drawBuys();
-  });
+  // the open form and the buys again
+  document.addEventListener('frontier:lang', () => { relangForm(); drawBuys(); });
   TW.restoreWalletConnect(TRON.walletconnect, NET.name).catch(() => {});
   drawBuys();
   setInterval(watchBuys, 10000);
