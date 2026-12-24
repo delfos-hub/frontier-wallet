@@ -137,6 +137,13 @@ group('audit C026: luncBoundsFor agrees with the Worker, both bounds inclusive, 
   ok('F10-51: at 100 micro-USDT per LUNC the minimum is 999,999.990001 LUNC, so 1,000,000 LUNC reaches 100 USDT', b.lo === 999999990001n && b.lo <= 1000000000000n, String(b.lo));
   ok('and 500 USDT is 5,000,000 LUNC', b.hi === 5000000000000n, String(b.hi));
   ok('bounds not set give 0', H.luncBoundsFor(100n, null, null).lo === 0n && H.luncBoundsFor(100n, null, null).hi === 0n);
+  // the Worker's own cases (test/tron-intents.test.mjs, PRICE 40 micro-USDT per LUNC): 100 USDT is
+  // 2,500,000 LUNC and 500 USDT 12,500,000 LUNC exactly; one uluna under 2,500,000 LUNC still rounds up to 100 USDT
+  const w = H.luncBoundsFor(40000000n, 100000000n, 500000000n);
+  ok('Worker PRICE 40: lo 2,499,999.975001 LUNC, hi 12,500,000 LUNC', w.lo === 2499999975001n && H.usdtFor(2499999975000n, 40000000n) === 99999999n && w.hi === 12500000000000n, JSON.stringify(w, (k, v) => typeof v === 'bigint' ? String(v) : v));
+  ok('and 2,500,000 LUNC less one uluna is 100 USDT, rounded up, as the Worker admits', H.usdtFor(2499999999999n, 40000000n) === 100000000n);
+  const n2 = H.luncBoundsFor(99999999n, 100000000n, 500000000n);
+  ok('Nans, 21 Dec: at 99.999999 per LUNC the least LUNC for 100 USDT is 1,000,000.000001', n2.lo === 1000000000001n && H.usdtFor(1000000000000n, 99999999n) === 99999999n, String(n2.lo));
 }
 
 report();
