@@ -11,7 +11,9 @@
       a failed or malformed hook lookup, a missing or empty fee list, another
       currency or a mixed list is Unavailable with LUNC MAX disabled (it showed
       "0 LUNC Live" with MAX on); an explicit "0" uluna fee stays valid; a later
-      valid quote brings back both the live fee and MAX.
+      valid quote brings back both the live fee and MAX;
+   5. the same with the real loadBal(), replies held back and let go in any
+      order: another token or another wallet while a balance is on its way.
 
    The functions are lifted out of the shipped bridge.js (it touches the DOM on
    load); amount.js is the real module.
@@ -172,10 +174,62 @@ ok('an empty field is no error', B.amountErr('', 'en') === '');
   }
 }
 
+// 5. the real balance read, with the user faster than the node (audit C050)
+{
+  const code = [lift('const DEC ='), lift('const showRaw ='), lift('function gate('), lift('function feeView('), lift('const balKey ='), lift('const balReady ='),
+    lift('function maxOff('), lift('function drawBal('), 'const fromMicro = n => showRaw(n, "en"), BAL = gate();', lift('async function loadBal(')].join('\n');
+  const make = new Function('F', 'addrOf', 'bankOf', '$', 'ROUTES', 'quoteKey', 'formatRaw', 'currentLang', code + '\nreturn { loadBal, balReady };');
+  const A = 'terra1aaa', W = 'terra1bbb';
+  const HELD = { [A + '|uluna']: 9000000000n, [A + '|uusd']: 40000000n, [W + '|uluna']: 4000000000n, [W + '|uusd']: 7000000n };
+  // a node that answers only when told to, for the request it is told to
+  const rig = () => {
+    const el = { '#br-bal': {}, '#br-max': {} }, asked = [];
+    const F = { tok: 'USTC', bal: null, balKey: '' };
+    const t = { F, me: A, asked, text: () => el['#br-bal'].textContent, max: () => !el['#br-max'].disabled };
+    const R = make(F, () => t.me, (addr, denom) => new Promise((yes, no) => asked.push({ key: addr + '|' + denom, yes, no })), q => el[q],
+      { LUNC: { denom: 'uluna' }, USTC: { denom: 'uusd' } }, () => 'k', formatRaw, () => 'en');
+    t.pick = (tok, me) => { F.tok = tok; if (me) t.me = me; R.loadBal(); };
+    t.answer = async n => { asked[n].yes(HELD[asked[n].key]); await new Promise(r => setTimeout(r)); };
+    t.fail = async n => { asked[n].no(new Error('bank 500')); await new Promise(r => setTimeout(r)); };
+    return t;
+  };
+  let t = rig(); t.pick('USTC'); await t.answer(0);
+  ok('a balance that arrives is shown, and MAX is on', t.text() === '40 USTC' && t.max(), t.text());
+  t.pick('LUNC');
+  ok('the other token: the old balance goes at once, MAX off', t.text() === '—' && !t.max(), t.text());
+
+  t = rig(); t.pick('LUNC'); t.pick('USTC'); await t.answer(0);
+  ok('token changed, the late LUNC reply is not shown as USTC', t.text() === '—' && !t.max(), t.text());
+  await t.answer(1);
+  ok('then the USTC reply is', t.text() === '40 USTC' && t.max(), t.text());
+  t = rig(); t.pick('LUNC'); t.pick('USTC'); await t.answer(1); await t.answer(0);
+  ok('replies in the wrong order: still USTC', t.text() === '40 USTC' && t.F.bal === 40000000n, t.text());
+
+  t = rig(); t.pick('USTC', A); t.pick('USTC', W); await t.answer(0);
+  ok('wallet changed, the first wallet’s reply is not shown', t.text() === '—' && !t.max(), t.text());
+  await t.answer(1);
+  ok('then the second wallet’s is', t.text() === '7 USTC', t.text());
+  t = rig(); t.pick('USTC', A); t.pick('USTC', W); await t.answer(1); await t.answer(0);
+  ok('replies in the wrong order: still the second wallet', t.text() === '7 USTC' && t.F.bal === 7000000n, t.text());
+  t = rig(); t.pick('USTC', A); t.me = W; await t.answer(0);
+  ok('wallet changed with no new read yet: the reply is dropped too', t.text() === '—' && t.F.bal === null, t.text());
+
+  t = rig(); t.pick('LUNC', A); t.pick('USTC', W); t.pick('USTC', A); await t.answer(1); await t.answer(0);
+  ok('there and back: neither older reply counts', t.text() === '—', t.text());
+  await t.answer(2);
+  ok('only the last one', t.text() === '40 USTC', t.text());
+  t = rig(); t.pick('USTC'); t.pick('LUNC'); t.pick('USTC'); await t.answer(2);
+  t.asked[0].yes(1000000n); await new Promise(r => setTimeout(r));
+  ok('back on the same token: its first reply, older, does not replace the last', t.text() === '40 USTC', t.text());
+  t = rig(); t.pick('LUNC'); t.pick('USTC'); await t.answer(1); await t.fail(0);
+  ok('a late failure of the first read does not clear the balance on screen', t.text() === '40 USTC' && t.max(), t.text());
+}
+
 // the shipped code really uses these: no hand-rolled parser left, requote clears first
 ok('bridge.js reads amounts through amount.js', /from '\.\/amount\.js'/.test(src) && !/replace\(\/\[\\s,\]\/g/.test(src));
 ok('requote drops the old fee before its debounce', /function requote\(\)\{[\s\S]*?F\.fee = null;[\s\S]*?setTimeout/.test(src));
 ok('the balance reply is checked against the current token and wallet', /BAL\.ok\(t, balKey\(\)\)/.test(src));
+ok('opening the Bridge reads the balance again (a wallet change goes to Home first)', /function enter\(\)\{\s*adsIn\(\);\s*loadBal\(\); requote\(\);/.test(src));
 ok('MAX waits for a current balance', /if \(!balReady\(\)\) return;/.test(src));
 ok('no fallback hook and no silent fee filter left', !/catch \(e\) \{\}\s*\n\s*const d = await smartQ\(MAILBOX/.test(src) && !/\.filter\(c => c\.denom === 'uluna'\)/.test(src));
 ok('MAX is drawn through maxOff', /mx\.disabled = maxOff\(F, quoteKey\(\), balReady\(\)\)/.test(src));
