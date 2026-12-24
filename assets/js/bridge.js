@@ -17,6 +17,12 @@ import { $ } from './shell.js';
 import { currentLang, formatRaw, parseAmount } from './amount.js';
 import { S } from './state.js';
 
+/* Paused on 24 Dec 2026: the LUNC reserve behind the routes was found empty,
+   with bridged LUNC still in circulation. While this is true the section shows
+   why, asks for no quote and takes no amount or address; the routes' reserves
+   are still read. Back to false only when the team has checked the backing. */
+const PAUSED = true;
+
 const MAILBOX = 'terra1fwg35n5esjgny7d8pxnz8usjpwsvpguk0txsy6cnqxy58x9fdlksjpx3p9';
 const PROTOCOL_FEE = 283215;          // uluna, the mailbox's required hook
 const GAS_EST = 93;                   // LUNC, Dec 11 test: ~2.18M gas x 1.5 x 28.325
@@ -195,13 +201,16 @@ function init(){
       '</div>' +
       '<div class="br-main">' +
         '<span class="br-rail" aria-hidden="true"><i></i></span>' +
-        '<div class="br-card br-head r"><div class="br-head-t"><h2>Bridge</h2><p>Move tokens between networks via Hyperlane, no custodian</p></div>' +
+        '<div class="br-card br-head r"><div class="br-head-t"><h2>Bridge</h2><p>' + (PAUSED ? 'Hyperlane routes between Terra Classic and other networks' : 'Move tokens between networks via Hyperlane, no custodian') + '</p></div>' +
           '<div class="br-route"><div class="br-chip from"><img src="assets/tokens/LUNC.png" alt="" width="40" height="40"><div><span class="br-lb">From</span><b>Terra Classic</b></div></div>' +
           '<span class="br-land" id="br-land">' + linkArt(172, '2.4s') + '</span>' +
           '<div class="br-chip to"><span id="br-to-ico"></span><div><span class="br-lb">To</span><b id="br-to-name"></b></div></div></div></div>' +
         '<div class="br-card br-form r">' +
           '<div class="br-form-top"><span class="br-pair"><img id="br-tok-ico" alt="" width="40" height="40"><span id="br-pair-chain"></span></span>' +
-            '<div class="br-form-t"><b id="br-title"></b><span id="br-sub"></span></div>' + pill(dot + 'Live route') + '</div>' +
+            '<div class="br-form-t"><b id="br-title"></b><span id="br-sub"></span></div>' + (PAUSED ? pill('Paused', 'warn') : pill(dot + 'Live route')) + '</div>' +
+          (PAUSED ? '<div class="br-stop" role="note"><p>The LUNC reserve behind this bridge on Terra Classic was found empty on 24 December 2026, while bridged LUNC is still in circulation on other networks.</p>' +
+            '<p>USTC is on hold as a precaution. Please do not use these routes from other sites either.</p>' +
+            '<p>LUNC and USTC in your own wallet on Terra Classic are not affected.</p></div>' : '') +
           '<div class="br-seg" role="radiogroup" aria-label="Token"><button type="button" role="radio" data-tok="LUNC">LUNC</button><button type="button" role="radio" data-tok="USTC">USTC</button></div>' +
           '<div class="br-row2"><div class="br-tile br-amt"><label class="br-lb" for="br-amount">Amount</label><input id="br-amount" inputmode="decimal" autocomplete="off" placeholder="0"><span class="br-unit" id="br-unit"></span><button type="button" class="br-max" id="br-max">MAX</button><p class="br-amt-err" id="br-amt-err" hidden></p></div>' +
             '<div class="br-tile"><span class="br-lb">Available</span><b class="br-v" id="br-bal">—</b></div></div>' +
@@ -221,9 +230,12 @@ function init(){
         '<div class="br-ads r" id="br-ads"></div>' +
         '<div class="br-h2 r"><span>Routes</span><em>2</em></div>' +
         '<div id="br-routes"></div>' +
-        '<p class="br-foot r">Routes run on the public Hyperlane contracts on Terra Classic. Every wrapped coin on the other networks is backed 1:1 by coins locked here. The fee is quoted live from the chain for each transfer.</p>' +
+        '<p class="br-foot r">' + (PAUSED ? 'Frontier sends nothing over these routes. The coins locked for each one are read live from the chain.'
+          : 'Routes run on the public Hyperlane contracts on Terra Classic. The coins locked for each one are read live from the chain, and so is the fee for each transfer.') + '</p>' +
       '</aside>' +
     '</div>';
+  sec.classList.toggle('br-off', PAUSED);
+  if (PAUSED) sec.querySelectorAll('.br-form input, .br-form button').forEach(el => { el.disabled = true; });
   sec.querySelectorAll('.r').forEach((el, i) => el.style.setProperty('--i', i));
 
   sec.querySelectorAll('.br-net').forEach(b => b.addEventListener('click', () => { F.chain = b.dataset.chain; draw(); requote(); }));
@@ -264,8 +276,8 @@ function draw(){
   $('#br-to-name').textContent = C.name;
   $('#br-tok-ico').src = ROUTES[F.tok].icon;
   $('#br-pair-chain').innerHTML = chainSvg(F.chain, 40);
-  $('#br-title').textContent = F.tok + ' → ' + C.name;
-  $('#br-sub').textContent = 'Hyperlane warp route · arrives as ' + F.tok + ' (Hyperlane synthetic, 1:1 backed) on ' + C.name;
+  $('#br-title').textContent = PAUSED ? 'Transfers are paused' : F.tok + ' → ' + C.name;
+  $('#br-sub').textContent = PAUSED ? 'LUNC and USTC, every network' : 'Hyperlane warp route · arrives as ' + F.tok + ' (Hyperlane synthetic) on ' + C.name;
   $('#br-unit').textContent = F.tok;
   $('#br-rcpt-l').textContent = 'Recipient on ' + C.name;
   $('#br-rcpt').placeholder = C.kind === 'evm' ? '0x… address on ' + C.short : 'Solana address';
@@ -304,6 +316,7 @@ function drawNums(){
 const QUOTE = gate(), BAL = gate();
 let qTimer = null;
 function requote(){
+  if (PAUSED) return;                  // no fee on screen: it would look like a working route
   // the old fee goes the moment its inputs change, not when the new one lands
   clearTimeout(qTimer);
   F.fee = null; F.feeErr = false; F.feeKey = '';
@@ -319,6 +332,7 @@ function requote(){
   }, 350);
 }
 async function loadBal(){
+  if (PAUSED) return;
   F.bal = null; F.balKey = ''; drawBal();
   const a = addrOf(); if (!a) return;
   const t = BAL.take(balKey());
@@ -332,7 +346,7 @@ async function routes(){
   const box = $('#br-routes');
   const row = (tok, locked) => '<div class="br-rt r"><img src="' + ROUTES[tok].icon + '" alt="" width="40" height="40"><div><b>' + tok + '</b><span>' +
     (locked == null ? 'Locked on Terra Classic' : fromMicroWhole(locked) + ' ' + tok + ' locked on Terra Classic') + '</span></div>' +
-    '<span class="br-rt-n">' + Object.keys(CHAINS).map(k => chainSvg(k, 22)).join('') + '</span></div>';
+    '<span class="br-rt-n">' + Object.keys(CHAINS).map(k => chainSvg(k, 22)).join('') + '</span>' + (PAUSED ? pill('Paused', 'warn tiny') : '') + '</div>';
   box.innerHTML = row('LUNC', null) + row('USTC', null);
   const [a, b] = await Promise.all(['LUNC', 'USTC'].map(t => bankOf(ROUTES[t].warp, ROUTES[t].denom).catch(() => null)));
   box.innerHTML = row('LUNC', a) + row('USTC', b);
@@ -364,6 +378,7 @@ function enter(){
   sec.classList.remove('br-play', 'br-quick');
   void sec.offsetWidth;
   if (calm) return;
+  if (PAUSED) { sec.classList.add('br-quick'); return; }   // no "connecting networks" opening
   if (!seen) {
     seen = true;
     // where the big icon lands: the small one between From and To
