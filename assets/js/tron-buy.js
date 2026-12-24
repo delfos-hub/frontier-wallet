@@ -142,10 +142,36 @@ function holdForSigning(){
   return true;
 }
 function unhold(){
+  // a language chosen while the form was held
+  if (FORM_LANG && FORM_LANG !== currentLang()) setTimeout(relangForm, 0);
   SIGNING = null;
   $('#tr-bb-lunc').readOnly = false;
   if ($('#tr-status').textContent === SIGNING_MSG) say('#tr-status', '');
 }
+// the offer's rate and limits, in the separators of the language
+function offerHead(o){
+  FORM_LANG = currentLang();
+  $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
+  $('#tr-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
+}
+// The amount as last read from the field, { text, raw } (raw null when it was
+// not one amount), in the language the form was drawn in. Another language
+// writes the same number in its own separators; a text that could mean two
+// numbers stays refused until it is edited, or "12,345" would turn from a
+// question into 12.345 by itself (#123 review 2).
+let FORM_LANG = '', TYPED = null, UNCLEAR = '';
+function relangForm(){
+  if (!BUYING || SIGNING || FORM_LANG === currentLang()) return;
+  const f = $('#tr-bb-lunc'), t = TYPED && TYPED.text === f.value.trim() ? TYPED : null;
+  offerHead(BUYING);
+  if (t && t.raw !== null) f.value = formatRaw(t.raw, 6, currentLang(), { group: false });
+  else if (t && t.unclear) UNCLEAR = t.text;
+  const m = $('#tr-bb-msg'), text = m.textContent, bad = m.classList.contains('bad'), own = FORM_MSG && text === FORM_MSG;
+  quote();
+  // a message about a payment stays; the form's own is written again by quote()
+  if (text && !own && !m.textContent) say('#tr-bb-msg', text, bad);
+}
+let FORM_MSG = '';
 async function openBuy(id){
   if (holdForSigning()) return;
   const seq = ++OPEN_SEQ;
@@ -158,8 +184,8 @@ async function openBuy(id){
   if (seq !== OPEN_SEQ) return;
   if (!o || !o.live) { say('#tr-status', 'This offer is no longer available.', true); return; }
   BUYING = o;
-  $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
-  $('#tr-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
+  offerHead(o);
+  TYPED = null; UNCLEAR = '';
   $('#tr-bb-lunc').value = formatRaw(String(o.min_lunc), 6, currentLang(), { group: false });
   $('#tr-buybox').hidden = false;
   QUOTE = null;
@@ -219,7 +245,19 @@ function buyTerms(){
   const o = BUYING;
   if (!o) return null;
   let lunc, bad = '';
-  try { lunc = BigInt(toRaw($('#tr-bb-lunc').value.trim(), 6)); } catch (e) { lunc = 0n; if (e.code && e.code !== 'empty') bad = e.message; }
+  const text = $('#tr-bb-lunc').value.trim();
+  if (UNCLEAR && UNCLEAR === text) {
+    // the same question as amount.js asks, with this language's decimal
+    const whole = text.replace(/[^0-9]/g, ''), dec = formatRaw(whole, 3, currentLang(), { group: false });
+    lunc = 0n; bad = 'This could mean ' + whole + ' or ' + dec + '. Enter ' + whole + ' for the whole number or ' + dec + ' for the decimal amount.';
+  } else if (TYPED && TYPED.raw !== null && TYPED.text === text && FORM_LANG && FORM_LANG !== currentLang()) {
+    // still written in the form's own language (a change held back by a signature)
+    lunc = BigInt(TYPED.raw);
+  } else {
+    UNCLEAR = '';
+    try { lunc = BigInt(toRaw(text, 6)); TYPED = { text: text, raw: String(lunc) }; }
+    catch (e) { lunc = 0n; TYPED = { text: text, raw: null, unclear: e.code === 'ambiguous' }; if (e.code && e.code !== 'empty') bad = e.message; }
+  }
   const usdt = usdtFor(lunc > 0n ? lunc : 0n, o.price);
   const fee = tronFeeFor(TRON, usdt);
   const err = bad ? bad : !(lunc > 0n) ? 'Enter how much LUNC you want.'
@@ -254,9 +292,10 @@ function quote(){
     '<div><span>You receive</span><b>' + (q.lunc > 0n ? amt(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
+  FORM_MSG = msg;
   $('#tr-bb-msg').textContent = msg;
   $('#tr-bb-msg').classList.toggle('bad', !!q.err);
-  $('#tr-bb-pay').disabled = !!msg || nf === null || !relayerUrl();
+  paintPay();
   $('#tr-bb-pay').textContent = w ? 'Pay with ' + w.name + (w.kind === 'walletconnect' ? ' (phone)' : '') : 'Pay with Tron wallet';
 }
 
@@ -293,7 +332,14 @@ const roomLeft = me => Math.max(0, (ROOM.at.get(me) || 0) - now());
 // and off for every wallet while a buy is being signed, whichever Terra
 // account started it: one Tron wallet, one prompt at a time (#102 review 6)
 const PAYING = new Set();
-function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
+// The one test for Pay, wherever it is painted from: the form can be paid (a
+// valid amount, both wallets, this offer's quote, a relayer), and nothing
+// holds it (#123 review 2)
+function payReady(){
+  const q = buyTerms();
+  return !!q && !q.err && !!addrOf() && !!TW.current() && !!QUOTE && QUOTE.offer === BUYING.id && !!relayerUrl();
+}
+function paintPay(){ const a = addrOf(), b = $('#tr-bb-pay'); if (b) b.disabled = !payReady() || PAYING.has(a) || !!roomLeft(a) || !!SIGNING; }
 function showRoom(me){
   clearInterval(ROOM.timer); ROOM.timer = 0;
   const btn = $('#tr-bb-pay');
@@ -567,15 +613,52 @@ async function terraLock(id){
 // The relayer's answer is read, not only its HTTP status: a 200 that holds the
 // secret back is shown as such, with the deadline and the buyer's own claim,
 // never as the relayer claiming (audit C022)
+// What the buyer reads when the relayer cannot take the claim: "claim it
+// yourself" only while the button is there. The same two conditions as the
+// button (selfClaimOk): time left (TX.selfClaimLeft) and a wallet that can
+// sign here. Otherwise what to do instead, and when the USDT comes back
+// (DEC13, the same rule as on GRAM). Recomputed on each round, so a saved
+// "claim yourself" goes when the button does.
+const claimLeft = b => TX.selfClaimLeft(b.terraTimeout, now(), CLAIM_MARGIN);
+const dateOf = t => new Date(Number(t) * 1000).toLocaleString();
+const usdtBackText = b => ' after the Tron lock ends (' + dateOf(b.terms.timeout) + ')';
+const watchClaimText = b => 'This wallet is watch-only here and cannot sign the claim. To claim the LUNC, import its recovery phrase on this device before ' + dateOf(Number(b.terraTimeout) - CLAIM_MARGIN / 2) + '.';
+const lateClaimText = b => !claimLeft(b)
+  ? 'The seller’s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here. Your USDT comes back' + usdtBackText(b) + ': Frontier then shows “Get my USDT back”.'
+  : canSign() ? 'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.'
+  : watchClaimText(b) + ' Otherwise your USDT comes back' + usdtBackText(b) + '.';
+// buys whose seller's lock could not be read on the last round (this session only)
+const UNREAD = new Set();
+const UNREAD_TEXT = 'The seller\u2019s lock could not be read just now, so this still needs confirmation. Frontier reads it again in a few seconds.';
+const relayerDownText = b => 'The relayer is not reachable; Frontier keeps trying.' + (b.terraTimeout && !claimLeft(b) ? ' It is too late to claim the LUNC yourself safely. If it is not claimed, your USDT comes back' + usdtBackText(b) + '.'
+  : canSign() ? ' If it stays down, claim the LUNC yourself when the button appears.'
+  : b.terraTimeout ? ' ' + watchClaimText(b) + ' If it is not claimed, your USDT comes back' + usdtBackText(b) + '.' : '');
+// What a card says about a claim in progress, worked out again at every
+// drawing from the reason kept (claimWhy), with the same check as the button:
+// a round that cannot read the lock leaves no "claim yourself now" without
+// its button (#119 review 2, the same as on GRAM).
+function problemOf(id, b){
+  if (b.stage !== 'claiming') return b.problem || '';
+  const why = b.claimWhy || (/claim the LUNC yourself (now|when)/.test(b.problem || '') ? 'late' : '');
+  const text = why === 'down' ? relayerDownText(b) : why && b.terraTimeout ? lateClaimText(b) : b.problem || '';
+  return UNREAD.has(id) ? (text ? text + ' ' : '') + UNREAD_TEXT : text;
+}
+// Whether the relayer ever confirmed it holds this claim, kept apart from the
+// last try to reach it (`handed`, as on GRAM): a request that fails later does
+// not undo it, so the buy is never called "not handed over" again, and the
+// relayer is asked again whatever the time left (#119 review 3). A record from
+// before `handed` was kept has it only in its last answer.
+const CONFIRMED = ['accepted', 'retrying', 'held'];
+const handedOver = b => !!b.handed || CONFIRMED.includes(b.relay);
 async function handToRelayer(me, id, b){
   // the first handoff only with time for the relayer to take it (audit C027);
   // once the relayer holds the pair, a repeat is answered from its store
-  if (!['accepted', 'retrying', 'held'].includes(b.relay) && b.terraTimeout && !TX.handoffLeft(b.terraTimeout, now(), CLAIM_MARGIN)) {
-    const late = 'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
-    if (b.relay !== 'late' || b.problem !== late) saveBuyOf(me, id, { relay: 'late', problem: late });
+  if (!handedOver(b) && b.terraTimeout && !TX.handoffLeft(b.terraTimeout, now(), CLAIM_MARGIN)) {
+    const late = lateClaimText(b);
+    if (b.relay !== 'late' || b.problem !== late || b.claimWhy !== 'late') saveBuyOf(me, id, { relay: 'late', problem: late, claimWhy: 'late' });
     return;
   }
-  let problem = null, relay = 'unavailable';
+  let problem = null, why = null, relay = 'unavailable';
   try {
     const r = await fetch(relayerUrl() + '/tron/claim', { method: 'POST', headers: { 'content-type': 'application/json' },
       signal: AbortSignal.timeout(15000), body: JSON.stringify({ terraLockId: b.terraLockId, lock: id, secret: b.secret }) });
@@ -583,10 +666,17 @@ async function handToRelayer(me, id, b){
     try { body = await r.json(); } catch (e) {}
     relay = TX.relayState(r.status, body);
     if (!r.ok) problem = r.status >= 500 || r.status === 429 ? 'The relayer is busy (' + r.status + '), trying again.' : 'The relayer refused: ' + ((body && body.error) || r.status);
-  } catch (e) { problem = 'The relayer is not reachable; Frontier keeps trying. If it stays down, claim the LUNC yourself when the button appears.'; }
+  } catch (e) { problem = relayerDownText(b); why = 'down'; }
   const patch = {};
   if (problem !== (b.problem || null)) patch.problem = problem;
-  if (relay !== b.relay) patch.relay = relay;
+  if (why !== (b.claimWhy || null)) patch.claimWhy = why;
+  // an answer that confirms nothing leaves the last confirmed one in place,
+  // marked as not checked: what became of the claim is not known until the
+  // relayer answers again, or the seller's lock says it
+  const sure = CONFIRMED.includes(relay), handed = sure || handedOver(b);
+  if (handed && !b.handed) patch.handed = true;
+  if ((sure || !handed) && relay !== b.relay) patch.relay = relay;
+  if (handed && !sure !== !!b.unsure) patch.unsure = !sure;
   if (Object.keys(patch).length) saveBuyOf(me, id, patch);
 }
 
@@ -716,13 +806,15 @@ async function watchBuys(){
           if (t.status === 'locked' && fresh) {
             const problems = await sellerLock(b, t);
             if (problems.length) { saveBuyOf(me, id, { problem: 'The seller’s lock did not pass the check: ' + problems.join('; ') + '. The secret stays on this device; your USDT comes back after the timeout.' }); continue; }
-            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null });
+            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null, handed: false, unsure: false });
             buzz('success');
             await handToRelayer(me, id, buysOf(me)[id]);
           } else if (t.status === 'unanswered' && b.stage === 'announced') saveBuyOf(me, id, { stage: 'unanswered' });
           else if (t.status === 'pending' && b.stage === 'unanswered') saveBuyOf(me, id, { stage: 'announced', problem: null });
         } else if (b.stage === 'claiming') {
-          const l = await terraLock(b.terraLockId);
+          let l;
+          try { l = await terraLock(b.terraLockId); } catch (e) { UNREAD.add(id); throw e; }
+          if (l && l.status) UNREAD.delete(id); else UNREAD.add(id);
           if (l.status === 'claimed') {
             // the LUNC is here (Terra says so); the seller's USDT is reported
             // only once Tron says the lock was claimed (#97 review 3)
@@ -777,10 +869,12 @@ function line(b){
   if (b.stage === 'claiming') {
     const ends = b.terraTimeout ? ' The seller’s lock ends at ' + clock(b.terraTimeout) + '.' : '';
     const head = 'The seller locked your LUNC and this wallet checked it ✓.';
+    if (b.unsure) return head + ' The relayer confirmed earlier that it has the claim, but it cannot be asked right now: what became of it is not known yet.' + ends;
     if (b.relay === 'held') return head + ' The relayer holds back and will not claim it: too little time is left to do it safely.' + ends +
       (selfClaimOk(b) ? ' Claim it yourself below before then.' : ' If it is not claimed, your USDT comes back after the Tron lock’s timeout (' + clock(Number(b.terms.timeout)) + ').');
     if (b.relay === 'accepted') return head + ' The relayer accepted the claim and is sending it.' + ends;
     if (b.relay === 'retrying') return head + ' The relayer accepted the claim; its first try did not go through and it tries again.' + ends;
+    if (b.relay === 'late') return head + ' It was not handed to the relayer: too little time was left.' + ends;
     return head + ' Handing the claim to the relayer: not confirmed by it yet.' + ends;
   }
   if (b.stage === 'recovered') return (b.unseen ? 'Found on the offers service, not visible on Tron yet: Frontier keeps looking. ' : 'Found on the offers service, not on this device. ')
@@ -807,7 +901,7 @@ function drawBuys(){
   $('#tr-buys-head').hidden = !ids.length;
   box.innerHTML = ids.map(id => {
     const b = all[id];
-    const step = STEP[b.stage];
+    const step = STEP[b.stage], problem = problemOf(id, b);
     const steps = step === undefined ? '' : '<div class="gx-steps">' + STEP_NAMES.map((n, k) => '<span class="' + (k < step ? 'ok' : k === step ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
     let btn = '';
     if (b.stage === 'unanswered' && b.refundable && now() >= Number(b.terms.timeout))
@@ -819,7 +913,7 @@ function drawBuys(){
       '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'USDT' }) + iconHTML({ sym: 'LUNC' }) + '</span>' +
       '<div class="gx-l"><b>' + amt(b.lunc, 6) + ' LUNC for ' + usdtTxt(b.usdt) + ' USDT' + (FINAL[b.stage] ? ' · ' + FINAL[b.stage] : '') + '</b>' +
         '<span>' + esc(line(b)) + '</span>' + steps +
-        (b.problem ? '<div class="gx-problem">' + esc(b.problem) + '</div>' : '') + '</div>' + btn +
+        (problem ? '<div class="gx-problem">' + esc(problem) + '</div>' : '') + '</div>' + btn +
     '</div>';
   }).join('');
   paintIcons(box);
@@ -975,18 +1069,14 @@ function start(){
   $('#tr-book').addEventListener('click', e => { const b = e.target.closest('.tr-buy-btn'); if (b) openBuy(b.dataset.id); });
   $('#tr-bb-x').addEventListener('click', () => { if (holdForSigning()) return; $('#tr-buybox').hidden = true; BUYING = null; });
   $('#tr-bb-max').addEventListener('click', () => { if (BUYING && !SIGNING) { $('#tr-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
-  $('#tr-bb-lunc').addEventListener('input', quote);
+  // any edit is the buyer's own answer to an unclear amount
+  $('#tr-bb-lunc').addEventListener('input', () => { UNCLEAR = ''; quote(); });
   $('#tr-bb-pay').addEventListener('click', pay);
   $('#tr-buys').addEventListener('click', onBuys);
   document.addEventListener('frontier:wallet', () => { showRoom(addrOf()); drawBuys(); watchBuys(); });
   // the amounts are written in the language's separators: another language draws
-  // them again, and a message on the form stays (#123 review)
-  document.addEventListener('frontier:lang', () => {
-    const m = $('#tr-bb-msg'), text = m.textContent, bad = m.classList.contains('bad');
-    quote();
-    if (text && !m.textContent) say('#tr-bb-msg', text, bad);
-    paintPay(); drawBuys();
-  });
+  // the open form and the buys again
+  document.addEventListener('frontier:lang', () => { relangForm(); drawBuys(); });
   TW.restoreWalletConnect(TRON.walletconnect, NET.name).catch(() => {});
   drawBuys();
   setInterval(watchBuys, 10000);

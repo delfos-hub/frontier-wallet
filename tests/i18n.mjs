@@ -28,6 +28,33 @@ ok('Staking and Governance: five translations per string, none empty',
 ok('every pattern keeps its placeholders in every language',
    Object.keys(EXTRA).every(k => EXTRA[k].every(s => ph(s) === ph(k.replace(/^[\w-]+\|/, '')))));
 
+// DEC11 (team decision 21 Dec 2026): an automatic check that nothing is
+// missing in any language. Beyond a translation for every key, every number,
+// every asset and network name and every placeholder of the English text is
+// in each translation: a text about money cannot lose or change a figure or
+// a ticker in translation (a decimal comma counts as the same number).
+// Numbers match exactly. Of the names, none may be lost: a translation may say
+// one twice, or name the coin where the English says "it".
+const MONEY = /\d+(?:[.,]\d+)?|\b(?:LUNC|USTC|USDT|GRAM|TON|TRX|PIN|Terra Classic|Tron)\b/g;
+const tokensOf = s => (s.replace(/\{[^}]*\}/g, '').match(MONEY) || []).map(t => t.replace(',', '.'));
+const isNum = t => /^\d/.test(t);
+const sameMoney = (en, v) => {
+  const a = tokensOf(en), b = tokensOf(v), nums = x => x.filter(isNum).sort().join(' ');
+  return nums(a) === nums(b) && a.every(t => b.includes(t));
+};
+const drift = [];
+for (const l of LANGS.slice(1)) for (const [k, v] of Object.entries(DICT[l.code])) {
+  const en = k.startsWith('@') ? '' : k.replace(/^[\w-]+\|/, '');
+  if (!en) continue;
+  if (!sameMoney(en, v) || ph(en) !== ph(v)) drift.push(l.code + ': ' + JSON.stringify(en).slice(0, 70) + ' -> ' + JSON.stringify(v).slice(0, 70));
+}
+ok('DEC11: every number, ticker and placeholder of the English is in every translation', drift.length === 0, drift.slice(0, 8).join('\n'));
+ok('DEC11: a lost or swapped ticker and a changed number are caught, a repeated name is not',
+   !sameMoney('Send 5 LUNC', 'Envoyer 5 USTC') && !sameMoney('Send 5 LUNC', 'Envoyer 5') && !sameMoney('Send 5 LUNC', 'Envoyer 50 LUNC') &&
+   sameMoney('It returns the LUNC', 'Les LUNC : ces LUNC reviennent'));
+ok('DEC11: every language has every key, strings and patterns alike',
+   LANGS.slice(1).every(l => Object.keys(DICT.ru).every(k => typeof DICT[l.code][k] === 'string' && DICT[l.code][k].trim())));
+
 group('the page');
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 ok('the five tabs are keyed', ['home', 'stake', 'vote', 'activity', 'settings'].every(t => html.includes('data-i18n="tab.' + t + '"')));
@@ -115,7 +142,17 @@ group('22 Dec review, P1: values inside a text, and sentences joined in one');
     soon + ' Your' + gram.slice(5) + ': Frontier then shows “Get my GRAM back”.', soon + ' Your' + usdt.slice(5) + ': Frontier then shows “Get my USDT back”.',
     'The relayer is not reachable at https://relayer.example.net. Frontier keeps trying. It is too late to claim the LUNC yourself safely. If it is not claimed,' + gram + '.',
     'The relayer is not reachable; Frontier keeps trying. If it stays down, claim the LUNC yourself when the button appears.',
-    'The relayer is not reachable; Frontier keeps trying. ' + watch + ' If it is not claimed,' + usdt + '.'];
+    'The relayer is not reachable; Frontier keeps trying. ' + watch + ' If it is not claimed,' + usdt + '.',
+    'The relayer kept the secret back: a lock is too close to its end to claim safely. Claim the LUNC yourself now.',
+    'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.'];
+  // the list above against the code: every fixed sentence of the late-claim texts, from both files
+  const texts = ['gram', 'tron-buy'].flatMap(f => { const c = fs.readFileSync(path.join(SRC, f + '.js'), 'utf8').replace(/\\u2019/g, '’').replace(/\\u201c/g, '“').replace(/\\u201d/g, '”');
+    const from = c.indexOf('const watchClaimText'), at = c.indexOf('function problemOf(');
+    return [...c.slice(from, at).matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map(m => m[1].trim()).filter(x => /^[A-Z].{25,}/.test(x)); });
+  ok('the late-claim texts are found in both files', texts.length >= 10 && texts.some(x => x.startsWith('The relayer kept the secret back')), String(texts.length));
+  const listed = said.join(' | ') + ' | The seller’s lock could not be read just now, so this still needs confirmation. Frontier reads it again in a few seconds.';
+  const missing = texts.filter(x => !x.split(/(?<=[.!?]) /).every(q => listed.includes(q.replace(/[.:(]*$/, ''))));
+  ok('and each of them is in this test', !missing.length, missing.join('\n'));
   for (const l of LANGS.slice(1)) {
     const f = T(l.code), left = said.filter(x => { const t = f(x); return !t || /\b(claim|lock|seller|back|yourself|shows|keeps)\b/.test(t) || (x.includes(D) && !t.includes(D)); });
     ok(l.code + ': the late, watch-only and relayer-down sentences are translated whole', left.length === 0, left.map(x => x + ' => ' + f(x)).join('\n'));
@@ -330,6 +367,24 @@ group('#93 review: switching languages on the page');
   run('en');
   const g = got();
   ok('back to English: everything as written', g.com === '2,5% of rewards' && g.comK === 'Commission' && g.act === 'Stake 5 000 LUNC' && g.name === 'Commission' && g.memo === 'Fee: 5% of rewards', JSON.stringify(g));
+}
+
+group('W-F01: recovery words are shown as they are, in every language');
+{
+  const { wordlist } = await import(pathToFileURL(path.join(ROOT, 'vendor', 'crypto.js')).href);
+  const seed = new Set(wordlist);
+  const both = LANGS.slice(1).flatMap(l => Object.keys(DICT[l.code])).filter(k => seed.has(k));
+  ok('the case is real: some seed words are dictionary keys too', seed.size === 2048 && both.includes('cancel') && both.includes('change') && both.includes('close'), Array.from(new Set(both)).join());
+  // every place onboarding.js writes a seed word: the grid, the filled slot, the chips, the dragged copy
+  const onb = fs.readFileSync(path.join(SRC, 'onboarding.js'), 'utf8');
+  ok('the phrase grid is marked', onb.includes("'</i><b data-no-i18n>' + w + '</b></div>'"));
+  ok('the filled slot is marked', onb.includes('<span class="slot-w" data-no-i18n></span>'));
+  ok('the chips are marked', /<div class="chip" data-no-i18n data-w="' \+ w \+ '">' \+ w \+ '<\/div>/.test(onb));
+  ok('the dragged copy is marked before it is in the page',
+     onb.indexOf("ghost.setAttribute('data-no-i18n', '')") > 0 && onb.indexOf("ghost.setAttribute('data-no-i18n', '')") < onb.indexOf('document.body.appendChild(ghost)'));
+  // and i18n.js skips them by itself, should a mark be lost in a rewrite
+  const skip = /const SKIP = '([^']+)'/.exec(fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8'))[1].split(',');
+  ok('i18n.js skips them too, and the words in Settings', ['[data-no-i18n]', '.sd-words', '#seedgrid .word b', '.slot-w', '.chip[data-w]', '.dragghost'].every(x => skip.includes(x)), skip.join());
 }
 
 report();

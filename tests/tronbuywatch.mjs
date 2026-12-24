@@ -33,11 +33,11 @@ const record = (stage, timeout, extra = {}) => ({ [ID]: Object.assign({ created:
   fee: '1000000', secret: 'ee'.repeat(32), terms: terms(timeout) }, extra) });
 
 function load(env){
-  const store = new Map([[KEY, JSON.stringify(env.buys)]]);
+  const store = new Map([[KEY.replace('testnet', env.net || 'testnet'), JSON.stringify(env.buys)]]);
   const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
   const els = new Map();
   const el = id => {
-    if (!els.has(id)) els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {}, addEventListener(){}, classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, scrollIntoView(){} });
+    if (!els.has(id)) els.set(id, { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, dataset: {}, addEventListener(n, f){ if (id === 'tr-bb-lunc' && n === 'input') env.input = f; }, classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, scrollIntoView(){} });
     return els.get(id);
   };
   const calls = [], notes = [];
@@ -53,11 +53,11 @@ function load(env){
     sign: async tx => { if (env.sign) await env.sign(tx); return Object.assign({}, tx, { signature: ['s'] }); } };
   const deps = {
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
-    GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
+    GRAM_NET: { name: env.net || 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
-    sendSwap: env.sendSwap || (async () => ({})), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => '0'), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
+    sendSwap: env.sendSwap || (async () => ({})), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => (env.form ? '10' : '0')), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
     currentLang: () => env.lang || 'en', formatRaw: env.formatRaw || (r => String(r)),
     // the buyer's own buys from the service (audit C020/C036): none unless the case gives some
     api: async (p, b) => { if (/^\/tron\/takes\?taker=/.test(p)) { if (env.buysList) return env.buysList(p); return { buys: [] }; } if (!env.api) throw new Error('no api in this test'); return env.api(p, b); }, consent: env.consent || (async () => null), say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
@@ -65,16 +65,18 @@ function load(env){
     PAUSED_MSG: '', LABS: false, clockProblem: env.clockProblem || (async () => ''), feeFor: async () => null, feeLine: () => [],
     pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, solidLockState: env.solidLockState || env.lockState, tronLockIdOf: env.lockIdOf || REAL_HTLC.lockIdOf, tronTakeRefOf: REAL_HTLC.takeRefOf, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
-    localStorage, document: { addEventListener(){}, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: () => 0,
+    localStorage, document: { addEventListener(n, f){ (env.heard = env.heard || {})[n] = f; }, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: f => { (env.later = env.later || []).push(f); return 0; },
     navigator: {}, fetch: env.fetch || (async () => { throw new Error('no fetch in this test'); }), crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   // no Tron wallet connected (audit C025)
   if (env.noWallet) deps.TW = Object.assign({}, deps.TW, { current: () => null });
   if (env.tw) deps.TW = Object.assign({}, deps.TW, { current: env.tw });        // a wallet that changes (#109 review 2)
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { showWallet, handToRelayer, selfClaim, watchBuys, drawBuys, refund, openRefundReview, onBuys, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
+    + '\nreturn { start, showWallet, handToRelayer, selfClaim, watchBuys, drawBuys, refund, openRefundReview, onBuys, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
+  // a form that can be paid: an offer, its quote and a valid amount
+  if (env.form) { M.setBuying({ id: 'o1', price: '1', min_lunc: '1', max_lunc: '50' }); M.setQuote({ offer: 'o1', network_fee: '1', energy_price: 1 }); }
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
   const press = async () => { await M.refund(A, ID, { disabled: false }, BUYER_TRON); await flush(); };   // signed by the wallet its review showed
   return { M, buy, html, press, calls, store, notes, el };
@@ -292,7 +294,7 @@ group('the count of started buys is full: a countdown to the first one that ends
     a3: { intent: true, stage: 'paying', created: t - 60 }, paid: { intent: true, stage: 'announced', lockTx: 'x' } };
   const asked = [];
   let tick = null;
-  const E = load({ buys, setInterval: f => { tick = f; return 1; },
+  const E = load({ form: true, buys, setInterval: f => { tick = f; return 1; },
     api: async p => { asked.push(p); const k = p.split('/').pop(); return { state: 'open', expires: { a1: t + 299, a2: t + 600, a3: t + 1140 }[k] }; },
     lockState: async () => 'none' });
   E.store.set(KEY, JSON.stringify(buys));
@@ -307,7 +309,7 @@ group('the count of started buys is full: a countdown to the first one that ends
   ok('at zero: Pay is back, and the screen says so', E.el('tr-bb-pay').disabled === false && /You can press Pay again now/.test(msg()), msg());
 }
 {
-  const E = load({ buys: {}, api: async () => { throw new Error('404'); }, lockState: async () => 'none' });
+  const E = load({ form: true, buys: {}, api: async () => { throw new Error('404'); }, lockState: async () => 'none' });
   await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
   ok('no unpaid intent found here (another device): no countdown, a plain explanation', /Finish the ones under Your buys/.test(E.el('tr-bb-msg').textContent) && !E.el('tr-bb-pay').disabled);
 }
@@ -362,7 +364,7 @@ group('#101 review 3: the countdown belongs to its wallet');
   const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
   let tick = null;
   const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
-  const E = load({ buys, S, setInterval: f => { tick = f; return 1; },
+  const E = load({ form: true, buys, S, setInterval: f => { tick = f; return 1; },
     api: async p => ({ state: 'open', expires: t + 10 }), lockState: async () => 'none' });
   E.store.set(KEY, JSON.stringify(buys));
   await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
@@ -387,7 +389,7 @@ group('#101 review 3: the countdown belongs to its wallet');
   const t = t0();
   const buys = { a1: { intent: true, stage: 'cancelled', created: t - 900 } };
   const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
-  const E = load({ buys, S, setInterval: () => 1, api: async () => ({ state: 'open', expires: t + 60 }), lockState: async () => 'none' });
+  const E = load({ form: true, buys, S, setInterval: () => 1, api: async () => ({ state: 'open', expires: t + 60 }), lockState: async () => 'none' });
   E.store.set(KEY, JSON.stringify(buys));
   await E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
   S.ADDR = B; S.SAVED.addr = B; E.M.showRoom(B);
@@ -406,7 +408,7 @@ for (const [name, found] of [['an open reservation', true], ['no open reservatio
   const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
   let answer;
   const held = new Promise(r => { answer = r; });
-  const E = load({ buys, S, setInterval: () => 1, api: () => held, lockState: async () => 'none' });
+  const E = load({ form: true, buys, S, setInterval: () => 1, api: () => held, lockState: async () => 'none' });
   E.store.set(KEY, JSON.stringify(buys));
   E.el('tr-bb-msg').textContent = 'B’s own message';
   const lookup = E.M.waitForRoom(A, 'at most 3 takes per buyer can wait');
@@ -421,7 +423,7 @@ for (const [name, found] of [['an open reservation', true], ['no open reservatio
   }
 }
 ok('Pay’s state after a buy is the open wallet’s, not the paying one’s', /\} finally \{\s*if \(signing\) unhold\(\);\s*PAYING\.delete\(me\); paintPay\(\); drawBuys\(\);\s*\}/.test(src)
-  && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = PAYING\.has\(a\) \|\| !!roomLeft\(a\) \|\| !!SIGNING; \}/.test(src));
+  && /function paintPay\(\)\{ const a = addrOf\(\), b = \$\('#tr-bb-pay'\); if \(b\) b\.disabled = !payReady\(\) \|\| PAYING\.has\(a\) \|\| !!roomLeft\(a\) \|\| !!SIGNING; \}/.test(src));
 ok('every wallet change shows that wallet’s countdown, or none', /document\.addEventListener\('frontier:wallet', \(\) => \{ showRoom\(addrOf\(\)\);/.test(src));
 
 group('audit C021: a revised quote names the part that moved, and whether an approve is needed');
@@ -995,7 +997,9 @@ group('#102 review 6: the amount signed is the one shown, and one prompt across 
     ok('Pay pressed from B: no second registration, told why', intents.length === 1 && /being paid/.test(E.el('tr-status').textContent), E.el('tr-status').textContent);
     hold.release(); await pa; await flush();
     ok('one wallet prompt, for A’s buy', signs === 1);
-    ok('A done: Pay back for B', E.el('tr-bb-pay').disabled === false);
+    ok('A done: its form is closed, with nothing to pay on it', E.el('tr-buybox').hidden === true && E.el('tr-bb-pay').disabled === true);
+    await E.M.openBuy('A'); await flush();
+    ok('and B opens an offer: Pay on', E.el('tr-bb-pay').disabled === false);
   }
   // 3. both started before either registered: B's checks reach the registration after A's has begun
   {
@@ -1077,6 +1081,60 @@ group('audit C022: the relayer’s answer is read, a hold is shown as a hold');
     const G = load({ buys: claiming({ terraTimeout: t0() + 200, relay: 'accepted' }), fetch: async () => { posted++; return relayer(200, TRON)(); }, api: async () => ({}) });
     await G.M.handToRelayer(A, ID, G.buy());
     ok('a pair the relayer already holds: still re-sent near the end, never marked late', posted === 1 && G.buy().relay === 'accepted');
+    // DEC13, #119 review: the same recovery instructions as on GRAM. "Claim it yourself" only while the button is there (margin 300: more than 150 s)
+    for (const [left, self] of [[360, true], [151, true], [150, false], [60, false]]) {
+      const H = load({ buys: claiming({ terraTimeout: t0() + left }), fetch: async () => { posted++; return relayer(200, TRON)(); }, api: async () => ({}) });
+      const back = new Date(Number(H.buy().terms.timeout) * 1000).toLocaleString();
+      await H.M.handToRelayer(A, ID, H.buy());
+      const p = H.buy().problem || '';
+      ok(`DEC13: ${left} s left, not handed over: ${self ? 'claim yourself' : 'no "claim yourself", when the USDT comes back'}`,
+        self ? /claim the LUNC yourself now/.test(p) : !/yourself/.test(p) && p.includes(back) && /Get my USDT back/.test(p), p);
+      const button = !T2.selfClaimProblems({ l: { status: 'open', hash: 'ab'.repeat(32), recipient: A, timeout: t0() + left }, b: H.buy(), me: A, now: t0(), claimMargin: 300, canSign: true }).length;
+      ok(`DEC13: ${left} s left: the button and the message agree`, button === self);
+    }
+    // #119 review: the saved message follows the clock: "claim yourself" at 160 s goes once the button does
+    {
+      const realNow = Date.now, end = t0() + 160;
+      const K = load({ buys: claiming({ terraTimeout: end }), fetch: async () => { throw new Error('not to be called'); }, api: async () => ({}),
+        getJSON: async () => ({ data: { status: 'open', timeout: end, hash: 'ab'.repeat(32), recipient: A } }) });
+      await K.M.watchBuys();
+      const first = K.buy().problem || '';
+      Date.now = () => realNow() + 20000;
+      try { await K.M.watchBuys(); } finally { Date.now = realNow; }
+      const then = K.buy().problem || '';
+      ok('a saved "claim yourself" is replaced on the round after the button goes', /claim the LUNC yourself now/.test(first) && !/yourself/.test(then) && /Get my USDT back/.test(then), first + ' | ' + then);
+    }
+    // #119 review 2: three rounds on the card itself, the middle one with the lock unreadable
+    for (const down of [false, true]) {
+      const realNow = Date.now, end = t0() + 160;
+      let read = async () => ({ data: { status: 'open', timeout: end, hash: 'ab'.repeat(32), recipient: A } });
+      const good = read;
+      const K = load({ buys: claiming({ terraTimeout: end, relay: down ? 'accepted' : null }), fetch: async () => { throw new Error('down'); }, api: async () => ({}), getJSON: async u => read(u) });
+      const card = async () => { await K.M.watchBuys(); const h = K.html(); return { h, asks: /claim the LUNC yourself (now|when)/.test(h), button: /tr-selfclaim/.test(h), unsure: /still needs confirmation/.test(h) }; };
+      const a = await card();
+      let b, c;
+      Date.now = () => realNow() + 20000;
+      try { read = async () => { throw new Error('lcd'); }; b = await card(); read = good; c = await card(); } finally { Date.now = realNow; }
+      const what = down ? 'the relayer unreachable' : 'not handed over';
+      ok(what + ', time left: instruction and button on the card', a.asks && a.button && !a.unsure, a.h);
+      ok(what + ', past the cut and the lock cannot be read: neither, and it says so', !b.asks && !b.button && b.unsure && /USDT comes back/.test(b.h), b.h);
+      ok(what + ', read again: neither, nothing left to confirm', !c.asks && !c.button && !c.unsure && /USDT comes back/.test(c.h), c.h);
+    }
+    // a watch-only wallet has no button at any time
+    for (const down of [false, true]) {
+      const W = load({ S: { ADDR: A, SAVED: { addr: A } }, buys: claiming({ terraTimeout: t0() + 250, relay: down ? 'accepted' : null }), fetch: async () => { throw new Error('down'); }, api: async () => ({}) });
+      await W.M.handToRelayer(A, ID, W.buy());
+      const p = W.buy().problem || '';
+      ok('watch-only, ' + (down ? 'the relayer unreachable' : 'not handed over') + ': no "claim yourself", how to claim, and when the USDT comes back',
+        !/yourself/.test(p) && /watch-only here/.test(p) && p.includes(new Date(Number(W.buy().terms.timeout) * 1000).toLocaleString()), p);
+    }
+    for (const [left, self] of [[200, true], [100, false]]) {
+      const J = load({ buys: claiming({ terraTimeout: t0() + left, relay: 'accepted' }), fetch: async () => { throw new Error('down'); }, api: async () => ({}) });
+      await J.M.handToRelayer(A, ID, J.buy());
+      const p = J.buy().problem || '';
+      ok(`DEC13: the relayer unreachable with ${left} s left: ${self ? 'claim when the button appears' : 'too late to claim, when the USDT comes back'}`,
+        self ? /when the button appears/.test(p) : !/button appears/.test(p) && /too late to claim/.test(p) && /USDT comes back/.test(p), p);
+    }
   }
   // 1. HTTP 200 with the secret held back
   {
@@ -1412,6 +1470,7 @@ group('#123 review: the whole Tron buy in the five languages, amounts in the lan
       ['late', claiming('late', 250, { claimWhy: 'late' })], ['late, over', claiming('late', 100, { claimWhy: 'late' })], ['relayer down', claiming(null, 250, { claimWhy: 'down' })], ['relayer down, over', claiming(null, 100, { claimWhy: 'down' })],
       ['recovered', mk('recovered')], ['recovered, unseen', mk('recovered', { unseen: true })], ['unanswered', mk('unanswered')], ['unanswered, refund', mk('unanswered', { refundable: true }, t0() - 60)],
       ['refunding', mk('refunding')], ['received', mk('received')], ['done', mk('done', { sellerPaid: true })], ['refunded', mk('refunded')],
+      ['handed over, relayer down', claiming('accepted', 250, { handed: true, unsure: true, claimWhy: 'down' })], ['handed over, down past the end', claiming('accepted', 100, { handed: true, unsure: true, claimWhy: 'down' })],
       ['refused check', mk('announced', { problem: 'The seller\u2019s lock did not pass the check: it ends too soon to claim safely; the seller\u2019s lock is claimed. The secret stays on this device; your USDT comes back after the timeout.' })]];
     const left = [];
     for (const [name, buys] of CASES) {
@@ -1428,6 +1487,131 @@ group('#123 review: the whole Tron buy in the five languages, amounts in the lan
       const said = E.el('tr-bb-msg').textContent, t = shown(said, lang);
       ok(lang + ': too many started buys, ' + name, /started and not finished/.test(said) && t !== said && !clean([t]).length, t);
     }
+  }
+}
+
+group('#119 review 3: a confirmed handoff outlives an outage of the relayer');
+{
+  const real = Date.now, BASE = 1_800_000_000;
+  const TRON = { chain: 'tron', terraLockId: 7, lock: ID, terra: {}, tron: {}, done: false, stuck: false, log: [] };
+  // [network, seconds left at: confirmed, outage, back, past the last safe moment]
+  for (const [net, confirmed, outage, back, over] of [['mainnet', 3670, 3660, 3650, 1740], ['testnet', 370, 360, 350, 140]]) {
+    const END = BASE + 10000;
+    let up = true, posted = 0, answer = TRON;
+    const env = buys => ({ net, buys, api: async () => ({}), fetch: async () => { posted++; if (!up) throw new TypeError('Failed to fetch'); return { ok: true, status: 200, json: async () => answer }; } });
+    const at = left => { Date.now = () => (END - left) * 1000; };
+    const NOTHANDED = /It was not handed to the relayer|The secret stays here|the secret stays here/;
+    try {
+      at(confirmed);
+      let E = load(env(record('claiming', END + 90000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: END, since: END - confirmed })));
+      const poll = async () => { await E.M.handToRelayer(A, ID, E.buy()); await flush(); };
+      await poll();
+      ok(net + ': confirmed', E.buy().relay === 'accepted' && E.buy().handed === true && /accepted the claim and is sending it/.test(E.html()));
+      at(outage); up = false; await poll();
+      ok(net + ', one failed request: the confirmation stays, its outcome is said to be open', E.buy().relay === 'accepted' && E.buy().handed === true && E.buy().unsure === true
+        && /confirmed earlier that it has the claim/.test(E.html()) && /what became of it is not known yet/.test(E.html()) && !/is sending it/.test(E.html()) && !NOTHANDED.test(E.html()), E.html());
+      // the page closed and opened again before the relayer is back
+      const kept = JSON.parse(E.store.get(KEY.replace('testnet', net)));
+      E = load(env(kept));
+      ok(net + ', after a restart: the same card', /confirmed earlier that it has the claim/.test(E.html()) && !NOTHANDED.test(E.html()));
+      // still down past the last safe moment: open, not "never handed over", and no promise
+      at(over); await poll();
+      ok(net + ', still down past the last safe moment: asked again, no button, the USDT only "if it is not claimed"', posted === 3 && E.buy().relay === 'accepted' && !/tr-selfclaim/.test(E.html())
+        && /too late to claim the LUNC yourself safely. If it is not claimed, your USDT comes back/.test(E.html()) && !NOTHANDED.test(E.html()), E.html());
+      // the service is back
+      E = load(env(kept)); at(back); up = true; await poll();
+      ok(net + ', back with too little time for a first handoff: asked a third time all the same', posted === 4 && E.buy().relay === 'accepted' && E.buy().unsure === false && !E.buy().problem && /is sending it/.test(E.html()), posted + E.html());
+      answer = Object.assign({}, TRON, { withheld: true }); await poll();
+      ok(net + ': and its answer is followed: held', E.buy().relay === 'held' && /holds back/.test(E.html()));
+      up = false; await poll();
+      ok(net + ', held, then down: still held for the buyer\u2019s own claim', E.buy().relay === 'held' && E.buy().unsure === true && /tr-selfclaim/.test(E.html()), E.html());
+      // the same outage with nothing ever confirmed: the deadline for a first handoff is unchanged
+      answer = TRON; up = false; at(confirmed); posted = 0;
+      const N = load(env(record('claiming', END + 90000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: END, since: END - confirmed })));
+      await N.M.handToRelayer(A, ID, N.buy());
+      ok(net + ', never confirmed: unavailable, nothing marked as handed', N.buy().relay === 'unavailable' && !N.buy().handed && !N.buy().unsure);
+      at(outage); up = true; await N.M.handToRelayer(A, ID, N.buy());
+      ok(net + ', never confirmed: no first handoff at the margin', posted === 1 && N.buy().relay === 'late');
+      // a record of the version before, whose last answer was a confirmation
+      at(outage); up = false;
+      const O = load(env(record('claiming', END + 90000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: END, since: END - confirmed, relay: 'retrying' })));
+      await O.M.handToRelayer(A, ID, O.buy());
+      ok(net + ', a record from before: its confirmation is kept too', O.buy().handed === true && O.buy().relay === 'retrying' && O.buy().unsure === true);
+    } finally { Date.now = real; }
+  }
+}
+group('#123 review 2: another language on an open offer keeps the amount and what Pay needs');
+{
+  const { parseAmount } = await import(pathToFileURL(path.join(SRC, 'amount.js')).href);
+  const P = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  // 1e12 / 122459000 = 8,166 LUNC per USDT
+  const offer = { id: 'A', price: '122459000', maker_tron: MY_TRON, live: true, min_lunc: '123456000', max_lunc: '50000000000', remaining_lunc: '50000000000', expires: t0() + 86400 };
+  const sp = x => x.replace(/[\u00a0\u202f]/g, ' ');
+  const mk = async over => {
+    const env = Object.assign({ lang: 'en', formatRaw: REAL_FORMAT, usdtFor: l => l * 122459000n / 10n ** 12n + 1n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+      pin: () => P, lockState: async () => 'none', tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, allowance: async () => 10n ** 12n, quoteUp: true,
+      api: async p => p.startsWith('/tron/quote') ? (env.quoteUp ? { network_fee: '10360000', energy_price: 100, trx_usd: 0.271 } : Promise.reject(new Error('502'))) : p.startsWith('/tron/offers/') ? offer : {} }, over);
+    env.toRaw = v => parseAmount(v, 6, env.lang);
+    const E = load(env);
+    // start() wires the page; its handlers are the shipped ones
+    E.M.start(); await E.M.openBuy('A'); await flush();
+    const f = E.el('tr-bb-lunc'), pay = () => !E.el('tr-bb-pay').disabled;
+    return { env, E, f, pay, msg: () => E.el('tr-bb-msg').textContent, type: v => { f.value = v; E.M.quote(); }, to: l => { env.lang = l; env.heard['frontier:lang'](); } };
+  };
+  const LS = ['fr', 'ru', 'it', 'es', 'tr', 'en'];
+  // 1. all in place: the number is the same number, everything in the new separators
+  {
+    const w = await mk({});
+    ok('English: 8,166 LUNC, from 123.456, Pay on', w.E.el('tr-bb-rate').textContent === '1 USDT = 8,166 LUNC' && w.E.el('tr-bb-range').textContent === 'From 123.456 to 50,000 LUNC' && w.f.value === '123.456' && w.pay(), w.E.el('tr-bb-rate').textContent + w.f.value);
+    const sum = w.E.el('tr-bb-sum').innerHTML;
+    for (const l of LS) {
+      w.to(l);
+      const n = (r, d) => REAL_FORMAT(r, d, l);
+      ok(l + ': rate, limits and amount in its separators, the same 123456000 base units, Pay on', w.E.el('tr-bb-rate').textContent === '1 USDT = ' + n('8166', 0) + ' LUNC'
+        && w.E.el('tr-bb-range').textContent === 'From ' + n('123456000', 6) + ' to ' + n('50000000000', 6) + ' LUNC' && parseAmount(w.f.value, 6, l) === '123456000' && w.pay() && !w.msg(), w.f.value + ' ' + w.msg());
+    }
+    ok('French reads 8 166', sp(REAL_FORMAT('8166', 0, 'fr')) === '8 166');
+    ok('back in English: the form as it was', w.f.value === '123.456' && w.E.el('tr-bb-sum').innerHTML === sum);
+    w.type('1000.5'); w.to('it'); ok('an amount typed: 1000,5 in Italian', w.f.value === '1000,5' && w.pay(), w.f.value);
+  }
+  // 2. what stops Pay goes on stopping it
+  for (const [name, over, back] of [['Tron wallet disconnected', { tw: () => null }], ['no quote', { quoteUp: false }], ['no Terra wallet', { S: { ADDR: '', SAVED: null } }]]) {
+    const w = await mk(over);
+    const before = w.msg();
+    ok(name + ': Pay off', !w.pay());
+    const bad = [];
+    for (const l of LS) { w.to(l); if (w.pay() || w.msg() !== before) bad.push(l + ' after the change'); w.E.M.quote(); if (w.pay()) bad.push(l + ' after a new quote'); }
+    ok(name + ': off in every language, before and after a new quote', !bad.length, bad.join());
+  }
+  // 3. an amount that could be two numbers
+  {
+    const w = await mk({});
+    w.type('12,345');
+    ok('12,345 in English: a question, Pay off', !w.pay() && /This could mean 12345 or 12\.345\. Enter 12345/.test(w.msg()), w.msg());
+    for (const l of ['fr', 'ru', 'it']) {
+      w.to(l);
+      ok(l + ': still a question, the text untouched, Pay off', w.f.value === '12,345' && !w.pay() && w.msg() === 'This could mean 12345 or 12,345. Enter 12345 for the whole number or 12,345 for the decimal amount.', w.msg());
+      w.E.M.quote(); ok(l + ': after a new quote too', !w.pay());
+      await w.E.M.pay(); await flush();
+      ok(l + ': nor by calling Pay', !w.E.calls.some(c => c[0] === 'build'));
+    }
+    // an edit is the answer
+    w.f.value = '1234,5'; w.env.input(); ok('edited: Pay on', w.pay(), w.msg());
+    w.f.value = '1234'; w.env.input(); w.f.value = '1234,567'; w.env.input();
+    ok('and an Italian decimal typed there is one', w.pay() && w.E.el('tr-bb-sum').innerHTML.includes('1.234,567 LUNC'), w.msg());
+  }
+  // 4. another wallet's or this one's countdown, and a payment's message, stay
+  {
+    const w = await mk({});
+    w.E.el('tr-bb-msg').textContent = 'Cancelled in the Tron wallet. Nothing was locked.'; w.to('fr');
+    ok('the message of a payment stays', /Cancelled in the Tron wallet/.test(w.msg()) && w.pay());
+    // while the buy is signed the form is what is being signed: drawn in the new language after it
+    let seen = null;
+    const v = await mk({ sign: async () => { v.to('fr'); seen = [v.f.value, v.pay()]; throw new Error('User rejected the request'); } });
+    v.E.M.pay(); for (let i = 0; i < 100 && !seen; i++) await new Promise(r => setTimeout(r, 10)); await flush();
+    ok('the language changed at the prompt: the field is not touched, Pay off', seen && seen[0] === '123.456' && seen[1] === false, JSON.stringify(seen));
+    v.env.later.forEach(f => f());
+    ok('afterwards the form follows: 123,456, Pay on, the reason kept', v.f.value === '123,456' && v.pay() && /Cancelled in the Tron wallet/.test(v.msg()), v.f.value + ' ' + v.msg());
   }
 }
 report();
