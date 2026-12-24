@@ -254,6 +254,46 @@ ok('MAX is drawn through maxOff', /mx\.disabled = maxOff\(F, quoteKey\(\), balRe
   for (const l of ['ru', 'fr', 'it', 'es', 'tr']) { const miss = texts.filter(t => !(t in DICT[l])); ok(l + ': the pause texts are translated', !miss.length, miss.join(' | ')); }
 }
 
+// 7. the reserves on screen (#127 review, Nans)
+{
+  // the bank answer: only an explicit amount of this coin is a reading
+  const bank = a => new Function('fetch', 'LCD', lift('async function bankOf(') + '\nreturn bankOf("terra1x", "uluna");')(async () => ({ ok: a !== 500, status: a, json: async () => a }), 'L').then(String, () => 'unreadable');
+  ok('an explicit 0 is zero', await bank({ balance: { denom: 'uluna', amount: '0' } }) === '0');
+  ok('an amount is read', await bank({ balance: { denom: 'uluna', amount: '9095404100' } }) === '9095404100');
+  for (const [n, a] of [['no amount', { balance: { denom: 'uluna' } }], ['an empty amount', { balance: { denom: 'uluna', amount: '' } }], ['a number', { balance: { denom: 'uluna', amount: 0 } }], ['no balance', {}], ['null', null], ['another coin', { balance: { denom: 'uusd', amount: '5' } }], ['a failed request', 500]])
+    ok(n + ' is unreadable, not 0', await bank(a) === 'unreadable', await bank(a));
+
+  const run = () => {
+    const rows = ['LUNC', 'USTC'].map(tok => { const v = {}, at = {}; return { dataset: { tok }, v, at, querySelector: q => (q === '.br-rt-v' ? v : at) }; });
+    const box = { children: rows, querySelectorAll: () => rows }, w = { lang: 'en', asked: [], ms: new Date(2026, 11, 24, 20, 41).getTime(), timers: [] };
+    const D = class extends Date { constructor(...a){ super(...(a.length ? a : [w.ms])); } static now(){ return w.ms; } };
+    const code = [lift('const DEC ='), lift('const showRaw ='), lift('const fromMicroWhole ='), lift('function gate('), src.slice(src.indexOf('const RES = {'), src.indexOf('/* ---------- the banner carousel'))].join('\n');
+    Object.assign(w, new Function('$', 'formatRaw', 'currentLang', 'bankOf', 'ROUTES', 'CHAINS', 'chainSvg', 'pill', 'PAUSED', 'Date', 'document', 'setInterval', 'clearInterval', code + '\nreturn { drawRoutes, readRoutes, watchRoutes };')(
+      () => box, formatRaw, () => w.lang, (a, d) => new Promise((yes, no) => w.asked.push({ d, yes, no })), { LUNC: { denom: 'uluna' }, USTC: { denom: 'uusd' } }, {}, () => '', () => '', true, D, { hidden: false }, f => { w.timers.push(f); return w.timers.length; }, n => { if (n) w.timers[n - 1] = null; }));
+    w.text = () => rows.map(r => r.v.textContent); w.at = () => rows.map(r => r.at.textContent);
+    w.answer = async (l, u) => { const [a, b] = w.asked.splice(0, 2); for (const [q, v] of [[a, l], [b, u]]) v === null ? q.no(new Error('down')) : q.yes(v); await new Promise(z => setTimeout(z)); };
+    return w;
+  };
+  let w = run(); w.drawRoutes();
+  ok('before the first answer: updating, no figure', w.text().join() === 'Updating\u2026,Updating\u2026' && w.at().join('') === '', w.text().join());
+  w.watchRoutes(true); await w.answer(0n, 9095404100n);
+  ok('0 and 9,095, with the time', w.text().join(' | ') === '0 LUNC locked on Terra Classic | 9,095 USTC locked on Terra Classic' && w.at().every(t => /^Read at .*(08|20):41/.test(t)), w.at().join());
+  w.lang = 'fr'; w.drawRoutes();
+  ok('in French the same amount in French notation', /^9[\u00a0\u202f ]095 USTC/.test(w.text()[1]), w.text()[1]);
+  w.lang = 'en'; w.watchRoutes(false);
+  ok('closed: no more reads', w.timers.every(t => t === null) && !w.asked.length);
+  w.ms += 600000; w.watchRoutes(true); await w.answer(56000000n, 94000000n);
+  ok('opened again: read again (56 and 94)', /^56 LUNC/.test(w.text()[0]) && /^94 USTC/.test(w.text()[1]) && /51/.test(w.at()[0]), w.text().join());
+  w.ms += 60000; w.timers.filter(Boolean)[0](); await w.answer(null, 999999n);
+  ok('a failed read: Unavailable, with the last good time, and no old figure', w.text()[0] === 'Unavailable' && /^Last read at .*51/.test(w.at()[0]), w.text()[0] + ' ' + w.at()[0]);
+  ok('999,999 micro is "< 1", not 0', w.text()[1] === '< 1 USTC locked on Terra Classic' && /^Read at .*52/.test(w.at()[1]), w.text()[1]);
+  w.ms += 86400000; w.drawRoutes();
+  ok('the next day the time has its date', /Dec 24/.test(w.at()[0]), w.at()[0]);
+  w = run(); w.readRoutes(); w.readRoutes(); const old = w.asked.splice(0, 2); await w.answer(5000000n, 6000000n); old[0].yes(1000000n); old[1].yes(1000000n); await new Promise(z => setTimeout(z));
+  ok('a late answer of an older read is dropped', /^5 LUNC/.test(w.text()[0]) && /^6 USTC/.test(w.text()[1]), w.text().join());
+  ok('read when the section opens, stopped when it closes', /railH\(\); watchRoutes\(true\);/.test(src) && /adsOut\(\); watchRoutes\(false\);/.test(src));
+}
+
 // the rail (Nans's idea): a soft streak gliding down the left edge, quiet under reduced motion
 ok('rail: the streak runs down the left of the column', /class="br-rail" aria-hidden="true"><i><\/i><\/span>/.test(src) && /railH\(\);/.test(src));
 ok('rail: its run covers the column height', /--br-rail-h/.test(src));

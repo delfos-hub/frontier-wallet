@@ -3790,9 +3790,10 @@ html.dk .br-net{width:66px;flex:none}
 .br-h2 span{font-size:22px;font-weight:700}
 .br-h2 em{font-style:normal;font-size:11px;padding:2px 8px;border-radius:999px;background:#1a2140;color:#AAB3CF}
 #br-routes{display:flex;flex-direction:column;gap:10px}
-.br-rt{display:flex;align-items:center;gap:12px;height:66px;padding:0 14px;border-radius:12px;background:#12182A;border:1px solid rgba(90,115,170,.25)}
+.br-rt{display:flex;align-items:center;gap:12px;min-height:66px;padding:9px 14px;border-radius:12px;background:#12182A;border:1px solid rgba(90,115,170,.25)}
 .br-rt>img{width:40px;height:40px;border-radius:50%}
 .br-rt div{flex:1;min-width:0}.br-rt b{display:block}.br-rt div span{display:block;font-size:12px;color:#7F93B8;margin-top:2px}
+.br-rt div .br-rt-at{font-size:11px;color:#6F84A8}.br-rt div .br-rt-at:empty{display:none}
 .br-rt-n{display:flex;gap:4px}.br-rt-n .br-chain{width:22px;height:22px}
 .br-chain{display:block;border-radius:50%;flex:none}
 .br-net .br-chain{filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
