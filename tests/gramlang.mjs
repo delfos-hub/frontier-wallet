@@ -103,4 +103,37 @@ group('why GRAM is paused (GRAM_PAUSED, widgets#119)');
   }
   for (const f of ['tron-buy.js', 'tron-swap.js']) ok(f + ': the GRAM switch does not stop USDT', /if \(burnTaxPause\((terra|p)\.paused\)\)/.test(fs.readFileSync(path.join(SRC, f), 'utf8')));
 }
+group('the notice stays on the screen (#128 review, Pablo)');
+{
+  // the shipped load(), on a Worker that is paused or not
+  const lift = h => { const i = src.indexOf(h); let d = 0; for (let k = src.indexOf('{', i + h.length - 1); k < src.length; k++) { if (src[k] === '{') d++; else if (src[k] === '}' && !--d) return src.slice(i, k + 1); } };
+  const pause = src.slice(src.indexOf('const PAUSED_MSG ='), src.indexOf('\n}', src.indexOf('const PAUSED_MSG =')) + 2);
+  const open = async (paused, err = '') => {
+    const said = [], el = {}, nop = () => {};
+    const env = { say: (id, t, bad) => { if (id === '#gx-status') said.push([t || '', !!bad]); }, $: id => el[id] || (el[id] = { value: 'x' }), addrOf: () => 'terra1me', drawKnown: nop, showTon: nop, loadMarket: nop,
+      askBook: () => 1, takeBook: nop, api: async p => (p === '/offers' ? { policy: { paused }, offers: [] } : { takes: [], stats: {} }), getJSON: async () => ({ balance: { amount: '5' } }), NET: { lcd: '' },
+      takeTakes: nop, drawOffers: nop, drawBook: nop, drawBuys: nop, knownTakes: () => [], drawTakes: nop, dutyPaint: nop, tgStatus: nop, preview: nop, report_: nop, human: String, localStorage: { getItem: () => '' }, tonKey: () => 'k',
+      TAKES_STATS: new Map(), showWaiting: () => [], alertTake: nop };
+    const M = new Function(...Object.keys(env), 'let LOADING = false, LOAD_FOR = "", LOAD_GEN = 0, TAKES_ASK = 0, POLICY = null, POLICY_ERR = "", BAL, MY_LIVE, BOOK, TAKES; const setPolicy = p => { POLICY = p; POLICY_ERR = ' + JSON.stringify(err) + '; };\n' +
+      pause + '\n' + lift('function idleText(){') + '\n' + lift('function idleStatus(){') + '\n' + lift('async function load(){') + '\nreturn { load, idleStatus };')(...Object.values(env));
+    await M.load();
+    return { last: said[said.length - 1], M, said };
+  };
+  const std = 'new GRAM deals are paused for now; deals already started finish as usual', tax = "the chain's burn tax is now 100 bps but this service is set for 150; new offers and takes are paused until it is updated";
+  const a = await open(std), b = await open(tax), c = await open('bridge incident');
+  ok('the operator\u2019s pause is what stays when the screen has loaded', a.last[0] === 'New GRAM swaps are paused for now. Swaps already started finish as usual.' && a.last[1], a.last[0]);
+  ok('the burn tax too', /^Swaps are paused for now: .*Try again later\.$/.test(b.last[0]) && b.last[1], b.last[0]);
+  ok('or the reason given', c.last[0] === 'New GRAM swaps are paused: bridge incident.', c.last[0]);
+  a.M.idleStatus(); ok('a step that ends brings it back, not an empty line', a.said[a.said.length - 1][0] === a.last[0]);
+  ok('rules this wallet refuses stay as well', (await open('', 'Unknown fee address.')).last.join() === 'Unknown fee address.,true');
+  ok('nothing to say: empty', (await open('')).last.join() === ',false');
+  ok('nothing on the GRAM screen clears the line any more', !/say\('#gx-status', ''/.test(src));
+  const tr = await translator(SRC);
+  for (const l of ['ru', 'fr', 'it', 'es', 'tr']) {
+    const f = t => { const d = parse('<p>x</p>'); d.texts[0].nodeValue = t; return tr(d, l).all()[0]; };
+    ok(l + ': the notice is translated', ![a, b, c].some(x => /paused|Swaps|Try again/.test(f(x.last[0]))), f(b.last[0]));
+  }
+  const ts = fs.readFileSync(path.join(SRC, 'tron-swap.js'), 'utf8');
+  ok('the USDT screen says its pause as it opens too', /: book\.paused \? 'New USDT buys are paused: '/.test(ts) && /\|\| BAL_DOWN \|\| !!book\.paused\)/.test(ts));
+}
 report();

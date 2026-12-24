@@ -100,6 +100,13 @@ function pausedMsg(why){
   if (/^new GRAM deals are paused for now; deals already started finish as usual$/.test(why)) return GRAM_PAUSED;
   return 'New GRAM swaps are paused: ' + String(why).replace(/[.\s]+$/, '') + '. Nothing was paid.';
 }
+// The line at the top when nothing is under way: what stands for everyone who
+// opens the screen (rules this wallet refuses, a pause), or nothing. Every
+// step that is over comes back to it, so the notice is not wiped (#128 review)
+function idleText(){
+  return POLICY_ERR || (POLICY && POLICY.paused ? pausedMsg(POLICY.paused).replace(' Nothing was paid.', '') : '');
+}
+function idleStatus(){ const t = idleText(); say('#gx-status', t, !!t); }
 // GRAM per deal, from the pinned rules: { min, max } in nanoGRAM (0n = none)
 // The burn tax for a seller's lock and the buyer's check of it: the higher of
 // the rate the Worker publishes and the chain's own (audit round 4, E2). A
@@ -547,8 +554,6 @@ async function load(){
     // nothing of it is drawn on the screen of the wallet open now
     if (!live()) { if (me) takeTakes(me, ask, takes); return; }
     setPolicy(book.policy);
-    if (POLICY_ERR) say('#gx-status', POLICY_ERR, true);
-    else if (POLICY && POLICY.paused) say('#gx-status', pausedMsg(POLICY.paused), true);
     BAL = BigInt((bal.balance && bal.balance.amount) || '0');
     $('#gx-bal').textContent = human(BAL, 6) + ' LUNC';
     const mine = (book.offers || []).filter(o => o.maker === me);
@@ -566,7 +571,7 @@ async function load(){
     drawTakes(TAKES, (takes && takes.stats) || {});
     dutyPaint();
     tgStatus();
-    say('#gx-status', '');
+    idleStatus();
     preview();
   } catch (e) {
     report_('gram', e);
@@ -1541,7 +1546,7 @@ async function answerTake(t, b){
     const c = await checkTake(t);
     if (c.problems.length) { say('#gx-status', 'Not answering: ' + c.problems.join('; ') + '.', true); buzz('error'); return; }
     if (BAL !== null && BAL < c.gross) { say('#gx-status', 'You need ' + human(c.gross, 6) + ' LUNC on ' + NET.chain + ' for this lock.', true); return; }
-    say('#gx-status', '');
+    idleStatus();
     const step = { contract: NET.htlc, msg: { lock: { hash: t.hash, recipient: t.taker_terra, refund_to: null, timeout: c.timeout } },
                    funds: [{ denom: 'uluna', amount: String(c.gross) }] };
     const lines = [
@@ -2089,7 +2094,7 @@ $('#gx-bb-pay').addEventListener('click', async function(){
       messages: [{ address: lock.address, amount: String(lock.value), stateInit: lock.stateInit, payload: lock.payload }] });
     saveBuyOf(me, id, { stage: 'sent' });
     $('#gx-buybox').hidden = true; BUYING = null;
-    say('#gx-status', '');
+    idleStatus();
     buzz('success');
     drawBuys();
     watchBuys();

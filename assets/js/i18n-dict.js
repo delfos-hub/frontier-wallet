@@ -1429,6 +1429,8 @@ Object.assign(EXTRA, {
 });
 // Why new GRAM swaps are paused (widgets#119).
 Object.assign(EXTRA, {
+  'Swaps are paused for now: the network’s burn tax changed and the service is being updated.': ['Обмены пока приостановлены: налог на сжигание в сети изменился, сервис обновляется.', 'Les échanges sont suspendus pour le moment : la taxe de burn du réseau a changé et le service est en cours de mise à jour.', 'Gli scambi sono sospesi per ora: la tassa di burn della rete è cambiata e il servizio è in aggiornamento.', 'Los intercambios están en pausa por ahora: el impuesto de quema de la red cambió y el servicio se está actualizando.', 'Takaslar şimdilik duraklatıldı: ağın yakım vergisi değişti ve hizmet güncelleniyor.'],
+  'Try again later.': ['Попробуйте позже.', 'Réessayez plus tard.', 'Riprova più tardi.', 'Inténtalo más tarde.', 'Daha sonra tekrar deneyin.'],
   'New GRAM swaps are paused for now.': ['Новые обмены GRAM пока приостановлены.', 'Les nouveaux échanges de GRAM sont suspendus pour le moment.', 'I nuovi scambi di GRAM sono sospesi per ora.', 'Los nuevos intercambios de GRAM están en pausa por ahora.', 'Yeni GRAM takasları şimdilik duraklatıldı.'],
   'Swaps already started finish as usual.': ['Уже начатые обмены завершатся как обычно.', 'Les échanges déjà commencés se terminent normalement.', 'Gli scambi già iniziati si concludono normalmente.', 'Los intercambios ya iniciados terminan con normalidad.', 'Başlamış takaslar her zamanki gibi tamamlanır.'],
   'New GRAM swaps are paused: {a}.': ['Новые обмены GRAM приостановлены ({a}).', 'Les nouveaux échanges de GRAM sont suspendus ({a}).', 'I nuovi scambi di GRAM sono sospesi ({a}).', 'Los nuevos intercambios de GRAM están en pausa ({a}).', 'Yeni GRAM takasları duraklatıldı ({a}).'],

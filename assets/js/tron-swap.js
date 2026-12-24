@@ -363,8 +363,10 @@ async function load(){
     drawBook();
     drawTakes();
     say('#tr-status', TP_ERR ? TP_ERR + ' Not trading under these rules.'
-      : BAL_DOWN ? 'Your LUNC balance could not be read from ' + NET.chain + ' (its node does not answer). The offers and your deals still show; a new offer waits until the balance is read. Press refresh to try again.' : '',
-      !!TP_ERR || BAL_DOWN);
+      : BAL_DOWN ? 'Your LUNC balance could not be read from ' + NET.chain + ' (its node does not answer). The offers and your deals still show; a new offer waits until the balance is read. Press refresh to try again.'
+      // a pause is said as the screen opens, not at the first try to buy (#128 review)
+      : book.paused ? 'New USDT buys are paused: ' + String(book.paused).replace(/[.\s]+$/, '') + '.' : '',
+      !!TP_ERR || BAL_DOWN || !!book.paused);
     summary();
   } catch (e) {
     report_('tron', e);

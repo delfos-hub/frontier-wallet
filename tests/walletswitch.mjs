@@ -463,7 +463,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
          const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
          let POLICY_ERR = '', BAL = 0n, MY_LIVE = 0n, BOOK = [];
          let LOAD_FOR = '', LOAD_GEN = 0;
-         const PAUSED_MSG = '';
+         const PAUSED_MSG = ''; const idleStatus = () => say('#gx-status', '');
          const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});
          const NET = { lcd: '' }; const getJSON = () => Promise.resolve({});
          const showTon = () => {}, loadMarket = () => {}, drawOffers = () => {}, drawBook = () => {}, drawBuys = () => {},
