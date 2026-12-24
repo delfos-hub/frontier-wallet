@@ -223,7 +223,7 @@ function init(){
             '<a class="br-alt" href="https://explorer.hyperlane.xyz" target="_blank" rel="noopener"><b>Hyperlane Explorer</b><small>track any message</small></a></div>' +
         '</div>' +
         '<h3 class="br-h r">In transit</h3>' +
-        '<div class="br-card br-empty r">' + bridgeIcon(44, '3.2s') + '<div><b>Nothing in flight</b><span>A transfer you send shows here until it lands on the other network.</span></div></div>' +
+        '<div class="br-card br-empty r">' + bridgeIcon(44, '3.2s') + '<div><b>Nothing in flight</b><span>' + (PAUSED ? 'No transfers yet from this wallet' : 'A transfer you send shows here until it lands on the other network.') + '</span></div></div>' +
       '</div>' +
       '<aside class="br-side">' +
         '<div class="br-card br-act r">' + bridgeIcon(38, '2.4s') + '<div><b>Bridge activity</b><span>No transfers yet from this wallet</span></div></div>' +

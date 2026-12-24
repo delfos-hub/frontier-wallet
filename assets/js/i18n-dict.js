@@ -1194,7 +1194,7 @@ Object.assign(EXTRA, {
   'bridge|Destination network': ['Сеть назначения', 'Réseau de destination', 'Rete di destinazione', 'Red de destino', 'Hedef ağ'],
   'bridge|Token': ['Токен', 'Jeton', 'Token', 'Token', 'Token'],
   'bridge|MAX': ['МАКС.', 'MAX.', 'MAX', 'MÁX.', 'MAKS.'],
-  'bridge|Hyperlane warp route · arrives as {a} (Hyperlane synthetic, 1:1 backed) on {b}': ['Маршрут Hyperlane · в сети {b} вы получите синтетический {a} с обеспечением 1:1', 'Itinéraire Hyperlane · Vous recevrez sur {b} la version synthétique de {a}, adossée à l’actif d’origine dans un rapport de 1 pour 1.', 'Percorso Hyperlane · Su {b} riceverai la versione sintetica di {a}, coperta 1 a 1 dall’asset originale.', 'Ruta Hyperlane · Recibirás en {b} la versión sintética de {a}, respaldada en proporción 1 a 1 por el activo original.', 'Hyperlane rotası · {b} ağında asıl varlıkla 1:1 desteklenen sentetik {a} alacaksınız.'],
+  'bridge|Hyperlane warp route · arrives as {a} (Hyperlane synthetic) on {b}': ['Маршрут Hyperlane · в сети {b} вы получите синтетический {a}', 'Itinéraire Hyperlane · Vous recevrez sur {b} la version synthétique de {a}.', 'Percorso Hyperlane · Su {b} riceverai la versione sintetica di {a}.', 'Ruta Hyperlane · Recibirás en {b} la versión sintética de {a}.', 'Hyperlane rotası · {b} ağında sentetik {a} alacaksınız.'],
   'bridge|Recipient on {a}': ['Получатель в сети {a}', 'Destinataire sur {a}', 'Destinatario su {a}', 'Destinatario en {a}', '{a} ağındaki alıcı'],
   'bridge|0x… address on {a}': ['Адрес 0x… в сети {a}', 'Adresse 0x… sur {a}', 'Indirizzo 0x… su {a}', 'Dirección 0x… en {a}', '{a} ağında 0x… adresi'],
   'bridge|Solana address': ['Адрес Solana', 'Adresse Solana', 'Indirizzo Solana', 'Dirección de Solana', 'Solana adresi'],
