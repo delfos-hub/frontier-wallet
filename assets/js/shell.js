@@ -211,7 +211,8 @@ function libs(){
 // They are not in the page, so i18n.js cannot translate them after the fact;
 // it sets ask.in when it loads, last (app.js). Values ({a}) go in as they
 // are: a wallet named "Send" keeps its name.
-const ask = (text, values = {}) => (ask.in ? ask.in(text) : text).replace(/\{(\w+)\}/g, (x, n) => (n in values ? String(values[n]) : x));
+// scope: its "scope|text" key first, the plain key when there is none.
+const ask = (text, values = {}, scope = '') => (ask.in ? ask.in(text, scope) : text).replace(/\{(\w+)\}/g, (x, n) => (n in values ? String(values[n]) : x));
 
 export { ask, $, $$, base, bip32, bip39, buzz, dropKeyboard, go, libs, report, ripe, sha, tap, tg };
 

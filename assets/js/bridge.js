@@ -242,6 +242,8 @@ function init(){
     $('#br-amount').value = F.amount; drawNums(); requote();
   });
   draw();
+  // the amount is read in the interface language, and shown in it
+  document.addEventListener('frontier:lang', draw);
   routes();
   // only a change of 'on' counts: enter() itself sets classes on the section,
   // and reacting to those would loop forever
@@ -282,7 +284,7 @@ function drawRcpt(){
   if (!F.rcpt.trim()) { box.innerHTML = ''; return; }
   box.innerHTML = to32(F.chain, F.rcpt)
     ? pill('<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 5.2l2.2 2.2 4.8-5" stroke="#67e8f9" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>' + (C.kind === 'evm' ? 'EVM address' : 'Solana address'), 'soft')
-    : pill('Not a ' + C.short + ' address', 'warn');
+    : pill('Invalid address for ' + C.short, 'warn');
 }
 function drawNums(){
   const m = toMicro(F.amount);
@@ -291,7 +293,7 @@ function drawNums(){
   ae.textContent = why; ae.hidden = !why;
   const fee = $('#br-fee');
   const v = feeView(F, quoteKey());
-  if (v === 'live') fee.innerHTML = esc(fromMicro(F.fee)) + ' LUNC' + pill('Live', 'soft tiny');
+  if (v === 'live') fee.innerHTML = esc(fromMicro(F.fee)) + ' LUNC' + pill('Current fee', 'soft tiny');
   else if (v === 'error') fee.textContent = 'Unavailable';
   else fee.innerHTML = '<span class="br-wait">Updating\u2026</span>';
   const cost = $('#br-cost');

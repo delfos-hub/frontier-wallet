@@ -45,7 +45,7 @@ group('#121 review: the native questions follow the language');
     'Remove this wallet from this device? You will need its recovery phrase to restore it.', 'Name for this wallet', 'Stop watching {a}?',
     'Remove {a} from this device? You will need its recovery phrase to restore it.', 'Relayer address (https://...)'];
   ok('before i18n.js loads: English', ask(Q[0]) === Q[0] && ask(Q[3], { a: 'Send' }) === 'Stop watching Send?');
-  ok('i18n.js gives it the dictionary', /ask\.in = s => \(LANG !== 'en' && DICT\[LANG\]\[s\]\) \|\| s;/.test(read('i18n.js')));
+  ok('i18n.js gives it the dictionary', /ask\.in = \(s, scope\) => \(LANG !== 'en' && \(\(scope && DICT\[LANG\]\[scope \+ '\|' \+ s\]\) \|\| DICT\[LANG\]\[s\]\)\) \|\| s;/.test(read('i18n.js')));
   for (const l of LANGS.slice(1)) {
     ask.in = s => DICT[l.code][s] || s;
     ok(l.code + ': all six are translated', Q.every(q => DICT[l.code][q] && ask(q) !== q), Q.filter(q => !DICT[l.code][q]).join());
@@ -130,6 +130,44 @@ group('22 Dec review, P1: values inside a text, and sentences joined in one');
   const page = html.replace(/&rsquo;/g, '’');
   for (const k of Object.keys(EXTRA).filter(k => /^(If the swap is refunded, you get|If more spending|Once the buyer locks|If the seller does not respond|Anyone who knows these|These words give)/.test(k)))
     ok('on the page and in the dictionary: ' + k.slice(0, 40), page.includes(k));
+}
+
+group('22 Dec review, Android P1: a field hint follows what the app writes (A-F10)');
+{
+  const src = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
+  const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const env = new Function('DICT', `let LANG = 'en', PATS = [];
+    ${cut('const scopeOf = k =>', 'function doPh(')}
+    ${cut('function doPh(', 'function doText(n){')}
+    return { set: l => { LANG = l; buildPats(); }, doPh };`)(DICT);
+  const HINT = { evm: s => '0x… address on ' + s, sol: 'Solana address' };
+  const nets = { ETH: HINT.evm('ETH'), BSC: HINT.evm('BSC'), Solana: HINT.sol };
+  const want = (l, n) => l === 'en' ? nets[n] : n === 'Solana' ? DICT[l]['bridge|Solana address'] : DICT[l]['bridge|0x… address on {a}'].replace('{a}', n);
+  const wrong = [];
+  let tried = 0;
+  for (const a of LANGS.map(l => l.code)) for (const b of LANGS.map(l => l.code)) for (const n of ['BSC', 'Solana', 'ETH']) {
+    if (a === b) continue;
+    tried++;
+    const at = {};
+    const el = { hasAttribute: k => k in at, getAttribute: k => at[k], setAttribute: (k, v) => { at[k] = v; }, closest: () => ({ getAttribute: () => 'bridge' }) };
+    // drawn for Ethereum before the language is applied, then the network is
+    // picked, then the language changes in Settings
+    at.placeholder = nets.ETH; env.set(a); env.doPh(el);
+    at.placeholder = nets[n]; env.doPh(el);
+    if (at.placeholder !== want(a, n)) wrong.push(a + ' ' + n + ': ' + at.placeholder);
+    env.set(b); env.doPh(el);
+    if (at.placeholder !== want(b, n)) wrong.push(a + '>' + b + ' ' + n + ': ' + at.placeholder);
+  }
+  ok('all ' + tried + ' changes of language, on three networks', tried === 90 && wrong.length === 0, wrong.slice(0, 5).join('\n'));
+  ok('a hint written while the page is open is seen', /attributes: true, attributeFilter: \['placeholder'\]/.test(src));
+  ok('the bridge texts are used in the bridge only', /id="st-bridge" data-i18n-scope="bridge"/.test(html) && !DICT.fr['Token'] && !DICT.fr['Bridge']);
+  const sh = fs.readFileSync(path.join(SRC, 'shell.js'), 'utf8'), at = sh.indexOf('const ask = ');
+  const ask = new Function(sh.slice(at, sh.indexOf(';\n', at) + 1) + '\nreturn ask;')();
+  ask.in = (s, scope) => (scope && DICT.fr[scope + '|' + s]) || DICT.fr[s] || s;
+  ok('the send button and what the recipient gets, a symbol left as it is',
+    ask('Send {a} {b}', { a: '5', b: 'Send' }, 'send') === 'Envoyer 5 Send' && /^4,975\sLUNC \(taxe de destruction de 0,5\s%\)$/.test(ask('{a} {b} ({c}% burn tax)', { a: '4,975', b: 'LUNC', c: '0,5' })),
+    ask('{a} {b} ({c}% burn tax)', { a: '4,975', b: 'LUNC', c: '0,5' }));
+  ok('a sentence starting with "Send" is not taken for the button', !DICT.fr['Send {a} {b}']);
 }
 
 group('patterns: the most specific wins (staking review in French)');

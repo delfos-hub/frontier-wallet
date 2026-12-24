@@ -121,7 +121,7 @@ async function pay(storageWorks, serverTime, holdUntil){
 }
 let p = await pay(false);
 ok('storage refusing the write: nothing is sent to the TON wallet', p.sent.length === 0, p.sent.length);
-ok('and the buyer is told why', p.msgs.some(m => /did not keep/.test(m)), p.msgs.join(' | '));
+ok('and the buyer is told why', p.msgs.some(m => /could not save the swap details/.test(m)), p.msgs.join(' | '));
 p = await pay(true);
 ok('storage working: the payment is asked for as before', p.sent.length === 1, p.msgs.join(' | '));
 ok('with the secret kept before it', p.saved[ID] && /^[0-9a-f]{64}$/.test(p.saved[ID].secret) && p.saved[ID].stage === 'sent');

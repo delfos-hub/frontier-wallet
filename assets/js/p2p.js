@@ -285,7 +285,7 @@ async function understand(req){
     if (!body || !isId(body.order_id)) throw new Error('bad order id');
     const o = await orderOf(body.order_id);
     const om = await metaOf(o.offer);
-    lines.push(['Action', 'Return expired order #' + body.order_id]);
+    lines.push(['Action', 'Return funds from expired order #' + body.order_id + ' to the seller']);
     lines.push(['Goes to', o.seller === addrOf() ? 'you' : short(String(o.seller || '')) + ' (its seller)']);
     lines.push(['Amount', show(o.offer_remaining, om)]);
   }

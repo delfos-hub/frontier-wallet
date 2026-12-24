@@ -1,5 +1,5 @@
 import { amt, fmt, getJSON, iconHTML, LCD, paintIcons } from './chain.js';
-import { $, buzz, go, sha, tap } from './shell.js';
+import { $, ask, buzz, go, sha, tap } from './shell.js';
 import { S } from './state.js';
 import { heldTokens, refreshBalances, sortHeld } from './tokens.js';
 import { notify } from './notify.js';
@@ -514,8 +514,8 @@ async function review(){
       gas = est.gas; gasFee = est.gasFee;
       const lunc = luncBalance();
       if (gasFee / 1e6 > lunc) {
-        extra = '<div class="sbad">The fee needs ' + fmt(gasFee / 1e6) +
-                ' LUNC and this address has ' + fmt(lunc) + '.</div>';
+        extra = '<div class="sbad">The fee is ' + fmt(gasFee / 1e6) +
+                ' LUNC. This address has ' + fmt(lunc) + ' LUNC.</div>';
       }
       out.innerHTML =
         line('To', '<code class="saddr">' + esc(to) + '</code>') + toContract +
@@ -524,12 +524,12 @@ async function review(){
         line('Leaves your wallet', full(rawAmt) + ' ' + t.sym + ' and ' +
              fmt(gasFee / 1e6) + ' LUNC', true) +
         line('Recipient gets', full(rawAmt) + ' ' + t.sym, true) +
-        (sending > have ? '<div class="sbad">More than this address holds - ' +
-           fmt(have) + ' ' + t.sym + ' available.</div>' : extra) +
+        (sending > have ? '<div class="sbad">Insufficient balance. Available amount \u00b7 ' +
+           fmt(have) + ' ' + t.sym + '.</div>' : extra) +
         '<div class="tiny" style="margin-top:12px">Nothing has been sent yet.</div>' +
         (sending > have || extra ? '' :
-          '<button class="btn solid" id="send-go" style="margin-top:14px">Send ' +
-          full(rawAmt) + ' ' + t.sym + '</button>');
+          '<button class="btn solid" id="send-go" style="margin-top:14px">' +
+          esc(ask('Send {a} {b}', { a: full(rawAmt), b: t.sym }, 'send')) + '</button>');
       LAST_GAS = gas;
     } else {
       const d = await dryRunNative(from, to, t.denom, human, memo, S.MNEMONIC);
@@ -552,14 +552,16 @@ async function review(){
              true) +
         line('Recipient gets', d.received === null
               ? full(d.amount) + ' ' + t.sym + ', before the burn tax'
-              : full(d.received) + ' ' + t.sym +
-                (Number(d.tax) > 0 ? ' (' + Number((d.rate * 100).toFixed(4)) + '% burn tax)' : ''), true) +
-        (over ? '<div class="sbad">More than this address holds - ' +
-                fmt(amt(avail, 6)) + ' ' + t.sym + ' available.</div>' : '') +
+              : Number(d.tax) > 0
+                ? esc(ask('{a} {b} ({c}% burn tax)', { a: full(d.received), b: t.sym,
+                    c: Number((d.rate * 100).toFixed(4)).toLocaleString(currentLang() || 'en') }))
+                : full(d.received) + ' ' + t.sym, true) +
+        (over ? '<div class="sbad">Insufficient balance. Available amount \u00b7 ' +
+                fmt(amt(avail, 6)) + ' ' + t.sym + '.</div>' : '') +
         '<div class="tiny" style="margin-top:12px">Signed at ' + d.bytes +
         ' bytes, sequence ' + d.seq + '. Nothing has been sent yet.</div>' +
-        (over ? '' : '<button class="btn solid" id="send-go" style="margin-top:14px">Send ' +
-          full(d.amount) + ' ' + t.sym + '</button>');
+        (over ? '' : '<button class="btn solid" id="send-go" style="margin-top:14px">' +
+          esc(ask('Send {a} {b}', { a: full(d.amount), b: t.sym }, 'send')) + '</button>');
       LAST_GAS = d.gas;
     }
 
@@ -790,15 +792,16 @@ function reviewBtn(show){
 
 // Editing after the review drops the review. The send button carried the
 // reviewed amount in a closure, so a changed field would have been ignored.
-['#send-to', '#send-amt', '#send-memo'].forEach(function (s) {
-  on(s, 'input', function () {
-    REV++;                                   // a review still on its way is for the old form
-    if (!$('#send-out').innerHTML) return;
-    $('#send-out').innerHTML = '';
-    ARMED = null;
-    reviewBtn(true);
-  });
-});
+function dropReview(){
+  REV++;                                   // a review still on its way is for the old form
+  if (!$('#send-out').innerHTML) return;
+  $('#send-out').innerHTML = '';
+  ARMED = null;
+  reviewBtn(true);
+}
+['#send-to', '#send-amt', '#send-memo'].forEach(s => on(s, 'input', dropReview));
+// the amount is read, and the review written, in the interface language
+document.addEventListener('frontier:lang', () => { if ($('#send-out')) dropReview(); });
 
 function fillMax(){
   const t = SEND_TOK, dec = decOf(t);

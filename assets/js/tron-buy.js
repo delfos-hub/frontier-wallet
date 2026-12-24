@@ -449,7 +449,7 @@ async function pay(){
     saveBuyOf(me, id, { offerId: fresh.id, lunc: String(q.lunc), usdt: String(bt.amount), fee: String(bt.fee), terms: bt.terms,
       secret: toHex(secret), hash: hash, payer: w.address, htlc: TRON.htlc, stage: 'paying', created: now() });
     const kept = buysOf(me)[id];
-    if (!kept || kept.secret !== toHex(secret)) { sayHere('#tr-bb-msg', 'This browser did not keep the swap’s data, so nothing was paid. Allow this site to store data (not a private window) and try again.', true); return; }
+    if (!kept || kept.secret !== toHex(secret)) { sayHere('#tr-bb-msg', 'Frontier could not save the swap details on this device. No payment was made. Try again. A private browser window does not keep data.', true); return; }
 
     // registered before paying: the seller is told when the lock shows up on
     // Tron, even if this page is never opened again, and the relayer can

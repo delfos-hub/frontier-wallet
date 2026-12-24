@@ -303,8 +303,8 @@ function draw(){
     '</div>';
 
   if (!d.restakeOk && d.withdrawTo) {
-    h += '<p class="tiny stk-wd">Rewards from this address are set to go to ' + esc(shortVal(d.withdrawTo)) +
-      ', so Restake is off: it would stake your own balance instead of the rewards.</p>';
+    h += '<p class="tiny stk-wd">Rewards for this address go to ' + esc(shortVal(d.withdrawTo)) +
+      '. Restaking is disabled because it would use your available balance instead of the rewards.</p>';
   }
   h += '<div class="head" style="margin:18px 4px 10px"><h2>Your validators</h2><span>' + d.dels.length + '</span></div>';
   h += d.dels.map(r => {

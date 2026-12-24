@@ -768,7 +768,7 @@ async function post(){
       // kept and read back before posting: no live offer this device cannot answer (audit D7)
       const oid = await sha256hex(new TextEncoder().encode(payload));
       keepSigned(oid, payload, who);
-      if (signedAll(who)[oid] !== payload) throw new Error('this browser did not keep the signed offer, so it was not published. Allow this site to store data (not a private window) and try again.');
+      if (signedAll(who)[oid] !== payload) throw new Error('Frontier could not save the signed offer on this device. The offer was not published. Try again. A private browser window does not keep data.');
       step(1);
       const r = await api('/tron/offers', signed);
       if (r && r.id && r.id !== oid) keepSigned(r.id, payload, who);

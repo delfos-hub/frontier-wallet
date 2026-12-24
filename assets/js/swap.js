@@ -947,7 +947,7 @@ async function quote(){
     paintUsd();
     // an expensive trade should not be one tap away from an ordinary one
     armGo(!S.MNEMONIC ? 'Watch only, nothing can be signed'
-          : pct >= 5 ? 'This costs ' + pct.toFixed(1) + '%, check it'
+          : pct >= 5 ? 'Price impact ' + pct.toFixed(1) + '% \u00b7 Review swap'
           : 'Check what this would cost', !!S.MNEMONIC);
     DETAIL = { pair: pair, sym: FROM.sym, size: v, lines: lines };
     detail(lines);
@@ -1235,7 +1235,7 @@ function openConfirm(est){
   $('#cf-lines').innerHTML = lineHTML(confirmLines(est));
   // the danger is in the amount, so it is the button that carries it
   $('#cf-go').textContent = QUOTE.pct >= 5
-    ? 'Swap anyway, losing ' + QUOTE.pct.toFixed(1) + '%'
+    ? 'Swap anyway \u00b7 ' + QUOTE.pct.toFixed(1) + '% price impact'
     : 'Swap ' + FROM.sym + ' for ' + TO.sym;
   $('#cf-go').classList.toggle('risky', QUOTE.pct >= 5);
   $('#sw-confirm').hidden = false;

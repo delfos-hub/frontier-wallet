@@ -120,11 +120,18 @@ function lookupOne(key, scope, fits, min){
   return null;
 }
 
+// the English is remembered per field, and read again when the app has written
+// a new one: the bridge's recipient field asks for another address on another
+// network, and used to go back to the first one here (A-F10)
+const WROTE_PH = new WeakMap();
 function doPh(el){
-  if (!el.hasAttribute('data-en-ph')) el.setAttribute('data-en-ph', el.getAttribute('placeholder'));
+  const now = el.getAttribute('placeholder');
+  if (!el.hasAttribute('data-en-ph') || now !== WROTE_PH.get(el)) el.setAttribute('data-en-ph', now);
   const en = el.getAttribute('data-en-ph');
-  const t = (LANG !== 'en' && lookup(en)) || en;
-  if (el.getAttribute('placeholder') !== t) el.setAttribute('placeholder', t);
+  const sc = el.closest('[data-i18n-scope]');
+  const t = (LANG !== 'en' && lookup(en, sc ? sc.getAttribute('data-i18n-scope') : '')) || en;
+  WROTE_PH.set(el, t);
+  if (now !== t) el.setAttribute('placeholder', t);
 }
 
 function doText(n){
@@ -172,6 +179,7 @@ function walk(root){
 const mo = new MutationObserver(list => {
   for (const m of list) {
     if (m.type === 'characterData') doText(m.target);
+    else if (m.type === 'attributes') { if (m.target.hasAttribute('placeholder')) doPh(m.target); }
     else m.addedNodes.forEach(walk);
   }
 });
@@ -214,7 +222,7 @@ function apply(code){
   buildPats();
   mo.disconnect();
   walk(document.body);
-  if (LANG !== 'en') mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+  if (LANG !== 'en') mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['placeholder'] });
   paintRow();
   paintGrid();
   document.dispatchEvent(new CustomEvent('frontier:lang', { detail: LANG }));
@@ -225,7 +233,7 @@ function t(s){ return (LANG !== 'en' && lookup(s)) || s; }
 
 // native confirm() and prompt() texts (shell.js ask): the dictionary's own
 // entry only, its placeholders left for the caller to fill
-ask.in = s => (LANG !== 'en' && DICT[LANG][s]) || s;
+ask.in = (s, scope) => (LANG !== 'en' && ((scope && DICT[LANG][scope + '|' + s]) || DICT[LANG][s])) || s;
 
 const sheet = $('#lang-sheet');
 const close = () => { if (sheet) sheet.hidden = true; };
