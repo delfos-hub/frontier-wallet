@@ -8,6 +8,7 @@
    A key with {name} in it is a pattern for text built around numbers
    ("{a} of {b} voted"); the values are kept, and translated when they are
    keys themselves. Placeholders of text fields are translated the same way.
+   Tooltips and aria-labels are translated from "attr|" keys alone.
    Text that must never change (phrases, hashes, inputs, code, wallet names,
    memos: anything marked data-no-i18n) is skipped.
    A key written "scope|text" is used only inside an element marked
@@ -134,6 +135,32 @@ function doPh(el){
   if (now !== t) el.setAttribute('placeholder', t);
 }
 
+// tooltips and names for screen readers. Only an "attr|" key is used, so an
+// address, an amount or an error text in one of them is left as it is. The
+// values of a pattern stay as they are too. data-no-i18n protects the text of
+// an element, not its tooltip: an address button still says "Copy address".
+const ATTRS = ['title', 'aria-label'];
+const WROTE_AT = new WeakMap();   // element -> { attribute: [its English, what this module wrote] }
+function attrText(en){
+  const d = DICT[LANG];
+  if (d['attr|' + en]) return d['attr|' + en];
+  for (const p of PATS) {
+    if (p[3] !== 'attr') continue;
+    const m = p[0].exec(en);
+    if (m) return p[1].replace(/\{(\w+)\}/g, (x, n) => m.groups[n]);
+  }
+  return null;
+}
+function doAttr(el, name){
+  const now = el.getAttribute(name), had = WROTE_AT.get(el) || {};
+  if (!now) return;
+  const en = had[name] && had[name][1] === now ? had[name][0] : now;
+  const t = (LANG !== 'en' && attrText(en)) || en;
+  if (t === en && !had[name]) return;
+  had[name] = [en, t]; WROTE_AT.set(el, had);
+  if (now !== t) el.setAttribute(name, t);
+}
+
 function doText(n){
   const p = n.parentElement;
   if (!p || p.closest(SKIP) || p.closest('[data-i18n]')) return;
@@ -172,6 +199,10 @@ function walk(root){
   root.querySelectorAll('[data-i18n]').forEach(doKeyed);
   if (root.hasAttribute('placeholder')) doPh(root);
   root.querySelectorAll('[placeholder]').forEach(doPh);
+  for (const a of ATTRS) {
+    if (root.hasAttribute(a)) doAttr(root, a);
+    root.querySelectorAll('[' + a + ']').forEach(el => doAttr(el, a));
+  }
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = w.nextNode(); n; n = w.nextNode()) doText(n);
 }
@@ -179,7 +210,10 @@ function walk(root){
 const mo = new MutationObserver(list => {
   for (const m of list) {
     if (m.type === 'characterData') doText(m.target);
-    else if (m.type === 'attributes') { if (m.target.hasAttribute('placeholder')) doPh(m.target); }
+    else if (m.type === 'attributes') {
+      if (m.attributeName !== 'placeholder') doAttr(m.target, m.attributeName);
+      else if (m.target.hasAttribute('placeholder')) doPh(m.target);
+    }
     else m.addedNodes.forEach(walk);
   }
 });
@@ -222,7 +256,7 @@ function apply(code){
   buildPats();
   mo.disconnect();
   walk(document.body);
-  if (LANG !== 'en') mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['placeholder'] });
+  if (LANG !== 'en') mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['placeholder'].concat(ATTRS) });
   paintRow();
   paintGrid();
   document.dispatchEvent(new CustomEvent('frontier:lang', { detail: LANG }));

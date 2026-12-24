@@ -1140,6 +1140,7 @@ function clearSummary(){
   if (box) { box.hidden = true; box.innerHTML = ''; box.dataset.for = ''; }
 }
 function summary(me){
+  const lang = (document.documentElement || {}).lang;   // for the day names of the chart
   let box = document.getElementById('ac-sum');
   // drawn only for the wallet that is open and whose history is in ALL
   const active = S.ADDR || (S.SAVED && S.SAVED.addr) || '';
@@ -1184,7 +1185,7 @@ function summary(me){
   const bars = [];
   for (let i = nBars - 1; i >= 0; i--) {
     const d = dayAt(i), k = dayKey(d);
-    bars.push({ k: k, v: perDay[k] || { a: 0, b: 0, ca: 0, cb: 0 }, label: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) });
+    bars.push({ k: k, v: perDay[k] || { a: 0, b: 0, ca: 0, cb: 0 }, label: d.toLocaleDateString(lang && lang !== 'en' ? lang : 'en-GB', { day: 'numeric', month: 'short' }) });
   }
   // priced in dollars; with no prices yet, by how many transactions
   if (!bars.some(b => b.v.a || b.v.b)) bars.forEach(b => { b.v = { a: b.v.ca, b: b.v.cb, ca: b.v.ca, cb: b.v.cb, n: true }; });
