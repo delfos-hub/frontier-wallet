@@ -26,7 +26,7 @@ import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
 import { api, consent, say, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
-  relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS } from './gram.js';
+  relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, burnTaxPause, LABS } from './gram.js';
 import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor, luncBoundsFor } from './tron-htlc.js';
 
 const NET = GRAM_NET;
@@ -742,7 +742,7 @@ async function post(){
   if (!TP) { say('#tr-msg', (TP_ERR || 'The Tron swap rules could not be loaded.') + ' Not publishing.', true); return; }
   if (!(await needTerms())) { say('#tr-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
   if (moved()) { say('#tr-msg', MOVED, true); return; }
-  try { const p = await terraPolicy(); if (p.paused) { say('#tr-msg', PAUSED_MSG, true); return; } } catch (e) {}
+  try { const p = await terraPolicy(); if (burnTaxPause(p.paused)) { say('#tr-msg', PAUSED_MSG, true); return; } } catch (e) {}
   if (moved()) { say('#tr-msg', MOVED, true); return; }
   const expires = now() + f.hours * 3600 - 120;
   const payload = JSON.stringify({

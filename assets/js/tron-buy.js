@@ -28,7 +28,7 @@ import { S } from './state.js';
 import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
-import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS,
+import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, burnTaxPause, LABS,
   clockProblem } from './gram.js';
 import { pinTronPolicy, lockState, solidLockState, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
@@ -421,7 +421,7 @@ async function pay(){
     sayHere('#tr-bb-msg', 'Checking the offer and the rules…');
     const p = await rules();
     const terra = await terraPolicy();
-    if (terra.paused) { sayHere('#tr-bb-msg', PAUSED_MSG, true); return; }
+    if (burnTaxPause(terra.paused)) { sayHere('#tr-bb-msg', PAUSED_MSG, true); return; }
     // the offer as it stands now, not as the book showed it
     let fresh;
     try { fresh = await api('/tron/offers/' + encodeURIComponent(q.o.id)); }

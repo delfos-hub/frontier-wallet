@@ -62,7 +62,7 @@ function load(env){
     // the buyer's own buys from the service (audit C020/C036): none unless the case gives some
     api: async (p, b) => { if (/^\/tron\/takes\?taker=/.test(p)) { if (env.buysList) return env.buysList(p); return { buys: [] }; } if (!env.api) throw new Error('no api in this test'); return env.api(p, b); }, consent: env.consent || (async () => null), say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
     needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
-    PAUSED_MSG: '', LABS: false, clockProblem: env.clockProblem || (async () => ''), feeFor: async () => null, feeLine: () => [],
+    PAUSED_MSG: '', burnTaxPause: w => /burn tax/i.test(w || ''), LABS: false, clockProblem: env.clockProblem || (async () => ''), feeFor: async () => null, feeLine: () => [],
     pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, solidLockState: env.solidLockState || env.lockState, tronLockIdOf: env.lockIdOf || REAL_HTLC.lockIdOf, tronTakeRefOf: REAL_HTLC.takeRefOf, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
     localStorage, document: { addEventListener(n, f){ (env.heard = env.heard || {})[n] = f; }, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: f => { (env.later = env.later || []).push(f); return 0; },
@@ -1604,7 +1604,7 @@ group('#123 review 2: another language on an open offer keeps the amount and wha
   {
     const w = await mk({}), tr = await translator(SRC), en = w.E.el('tr-bb-range').textContent;
     const line = l => { const d = parse('<p>x</p>'); d.texts[0].nodeValue = en; return tr(d, l).all()[0]; };
-    ok('the limits, in English', /^From [\d.,]+ to [\d.,]+ LUNC$/.test(en) && /'From ' \+ human\(o\.min_lunc, 6\) \+ ' to ' \+ human\(o\.max_lunc, 6\) \+ ' LUNC'/.test(fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8')), en);
+    ok('the limits, in English', /^From [\d.,]+ to [\d.,]+ LUNC$/.test(en) && /'From ' \+ amt\(o\.min_lunc, 6\) \+ ' to ' \+ amt\(o\.max_lunc, 6\) \+ ' LUNC'/.test(fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8')), en);
     const nums = en.match(/[\d][\d.,]*/g);
     ok('and in the five others, with both numbers', ['ru', 'fr', 'it', 'es', 'tr'].every(l => line(l) !== en && nums.every(n => line(l).includes(n))) && line('fr') === 'De ' + nums[0] + ' \u00e0 ' + nums[1] + ' LUNC', line('fr'));
   }

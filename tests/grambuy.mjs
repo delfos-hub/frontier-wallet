@@ -97,7 +97,7 @@ async function pay(storageWorks, serverTime, holdUntil){
   const LOCK = { raw: ID, address: 'EQlock', value: '1', stateInit: '', payload: '', codeHash: 'AB' };
   const env = {
     buyTerms: () => ({ o: { id: 'o1', price: '1', maker_ton: 'EQmaker' }, lunc: 100000000n, gram: 1n, tip: 1n }),
-    addrOf: () => ME, say: (_, m) => msgs.push(m), needTerms: async () => true,
+    addrOf: () => ME, say: (_, m) => msgs.push(m), bbSay: m => msgs.push(m), PAYING: false, relangForm: () => {}, amt: x => String(x), pausedMsg: x => String(x), needTerms: async () => true,
     loadTonConnect: async () => ({ wallet: {}, sendTransaction: async t => { sent.push(t); } }),
     tonAccount: () => ({ chain: '-3', address: 'EQme' }),
     NET: { tonChain: '-3', tonCode: '', tonCodeHash: 'ab', name: 'testnet' },

@@ -1427,6 +1427,12 @@ Object.assign(EXTRA, {
 Object.assign(EXTRA, {
   'From {a} to {b} LUNC': ['От {a} до {b} LUNC', 'De {a} à {b} LUNC', 'Da {a} a {b} LUNC', 'De {a} a {b} LUNC', '{a} ile {b} LUNC arasında'],
 });
+// Why new GRAM swaps are paused (widgets#119).
+Object.assign(EXTRA, {
+  'New GRAM swaps are paused for now.': ['Новые обмены GRAM пока приостановлены.', 'Les nouveaux échanges de GRAM sont suspendus pour le moment.', 'I nuovi scambi di GRAM sono sospesi per ora.', 'Los nuevos intercambios de GRAM están en pausa por ahora.', 'Yeni GRAM takasları şimdilik duraklatıldı.'],
+  'Swaps already started finish as usual.': ['Уже начатые обмены завершатся как обычно.', 'Les échanges déjà commencés se terminent normalement.', 'Gli scambi già iniziati si concludono normalmente.', 'Los intercambios ya iniciados terminan con normalidad.', 'Başlamış takaslar her zamanki gibi tamamlanır.'],
+  'New GRAM swaps are paused: {a}.': ['Новые обмены GRAM приостановлены ({a}).', 'Les nouveaux échanges de GRAM sont suspendus ({a}).', 'I nuovi scambi di GRAM sono sospesi ({a}).', 'Los nuevos intercambios de GRAM están en pausa ({a}).', 'Yeni GRAM takasları duraklatıldı ({a}).'],
+});
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 
