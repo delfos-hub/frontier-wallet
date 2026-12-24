@@ -141,6 +141,9 @@ export function relayState(status, body){
 // before signing. The relayer gets SELF_CLAIM_AFTER s first, unless it said
 // it holds back.
 export const SELF_CLAIM_AFTER = 180;
+// time left for the buyer's own claim: more than half the margin. The button
+// and the messages use this one test (DEC13).
+export const selfClaimLeft = (timeout, now, claimMargin) => Number(timeout) - now > claimMargin / 2;
 export function selfClaimProblems({ l, b, me, now, claimMargin, canSign }){
   const p = [];
   if (!canSign) p.push('this wallet is watch-only here');
@@ -156,7 +159,7 @@ export function selfClaimProblems({ l, b, me, now, claimMargin, canSign }){
   // A claim by both is harmless: the lock pays once.
   const waiting = !(now - (b.since || now) > SELF_CLAIM_AFTER) && Number(l.timeout) - now > claimMargin;
   if (b.relay !== 'held' && b.relay !== 'late' && waiting) p.push('the relayer is still claiming');
-  if (!(Number(l.timeout) - now > claimMargin / 2)) p.push('too close to the end of the seller’s lock to claim safely');
+  if (!selfClaimLeft(l.timeout, now, claimMargin)) p.push('too close to the end of the seller’s lock to claim safely');
   return p;
 }
 

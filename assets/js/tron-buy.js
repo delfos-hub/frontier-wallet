@@ -564,11 +564,25 @@ async function terraLock(id){
 // The relayer's answer is read, not only its HTTP status: a 200 that holds the
 // secret back is shown as such, with the deadline and the buyer's own claim,
 // never as the relayer claiming (audit C022)
+// What the buyer reads when the relayer cannot take the claim: "claim it
+// yourself" only while the button is there. The same two conditions as the
+// button (selfClaimOk): time left (TX.selfClaimLeft) and a wallet that can
+// sign here. Otherwise what to do instead, and when the USDT comes back
+// (DEC13, the same rule as on GRAM). Recomputed on each round, so a saved
+// "claim yourself" goes when the button does.
+const claimLeft = b => TX.selfClaimLeft(b.terraTimeout, now(), CLAIM_MARGIN);
+const dateOf = t => new Date(Number(t) * 1000).toLocaleString();
+const usdtBackText = b => ' after the Tron lock ends (' + dateOf(b.terms.timeout) + ')';
+const watchClaimText = b => 'This wallet is watch-only here and cannot sign the claim. To claim the LUNC, import its recovery phrase on this device before ' + dateOf(Number(b.terraTimeout) - CLAIM_MARGIN / 2) + '.';
+const lateClaimText = b => !claimLeft(b)
+  ? 'The seller’s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here. Your USDT comes back' + usdtBackText(b) + ': Frontier then shows “Get my USDT back”.'
+  : canSign() ? 'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.'
+  : watchClaimText(b) + ' Otherwise your USDT comes back' + usdtBackText(b) + '.';
 async function handToRelayer(me, id, b){
   // the first handoff only with time for the relayer to take it (audit C027);
   // once the relayer holds the pair, a repeat is answered from its store
   if (!['accepted', 'retrying', 'held'].includes(b.relay) && b.terraTimeout && !TX.handoffLeft(b.terraTimeout, now(), CLAIM_MARGIN)) {
-    const late = 'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
+    const late = lateClaimText(b);
     if (b.relay !== 'late' || b.problem !== late) saveBuyOf(me, id, { relay: 'late', problem: late });
     return;
   }
@@ -580,7 +594,9 @@ async function handToRelayer(me, id, b){
     try { body = await r.json(); } catch (e) {}
     relay = TX.relayState(r.status, body);
     if (!r.ok) problem = r.status >= 500 || r.status === 429 ? 'The relayer is busy (' + r.status + '), trying again.' : 'The relayer refused: ' + ((body && body.error) || r.status);
-  } catch (e) { problem = 'The relayer is not reachable; Frontier keeps trying. If it stays down, claim the LUNC yourself when the button appears.'; }
+  } catch (e) { problem = 'The relayer is not reachable; Frontier keeps trying.' + (b.terraTimeout && !claimLeft(b) ? ' It is too late to claim the LUNC yourself safely. If it is not claimed, your USDT comes back' + usdtBackText(b) + '.'
+    : canSign() ? ' If it stays down, claim the LUNC yourself when the button appears.'
+    : b.terraTimeout ? ' ' + watchClaimText(b) + ' If it is not claimed, your USDT comes back' + usdtBackText(b) + '.' : ''); }
   const patch = {};
   if (problem !== (b.problem || null)) patch.problem = problem;
   if (relay !== b.relay) patch.relay = relay;
@@ -778,6 +794,7 @@ function line(b){
       (selfClaimOk(b) ? ' Claim it yourself below before then.' : ' If it is not claimed, your USDT comes back after the Tron lock’s timeout (' + clock(Number(b.terms.timeout)) + ').');
     if (b.relay === 'accepted') return head + ' The relayer accepted the claim and is sending it.' + ends;
     if (b.relay === 'retrying') return head + ' The relayer accepted the claim; its first try did not go through and it tries again.' + ends;
+    if (b.relay === 'late') return head + ' It was not handed to the relayer: too little time was left.' + ends;
     return head + ' Handing the claim to the relayer: not confirmed by it yet.' + ends;
   }
   if (b.stage === 'recovered') return (b.unseen ? 'Found on the offers service, not visible on Tron yet: Frontier keeps looking. ' : 'Found on the offers service, not on this device. ')

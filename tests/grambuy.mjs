@@ -24,7 +24,7 @@ function lift(s, header){
 const NOW = 1_800_000_000, ID = '0:' + 'cc'.repeat(32), ME = 'terra1me';
 const httpError = (status, msg) => Object.assign(new Error(msg), { status });
 
-async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, relay, receipt }){
+async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, relay, receipt, watchOnly }){
   const store = { [ID]: Object.assign({ offerId: 'o1', lunc: '100000000', gram: '1', timeout: NOW + 30 * 3600, created: NOW - 60 }, buy) };
   const notes = [], savedBy = []; let addrCalls = 0;
   const env = {
@@ -40,12 +40,13 @@ async function run(buy, { lock, takes, takeRecord, clock = NOW, switchTo, lcd, r
     notify: n => notes.push(n), drawBuys: () => {}, sellerLockOk: async () => [], chime: () => {}, buzz: () => {}, load: () => {},
     // the claim's transaction (audit C015): given by the case, else not found
     getJSON: async u => (/\/cosmos\/tx\/v1beta1\/txs\?/.test(u) ? (receipt instanceof Error ? (() => { throw receipt; })() : { tx_responses: receipt ? [receipt] : [] }) : lcd ? { data: lcd } : {}),
-    relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600, HANDOFF_ALLOWANCE: 60, CHAIN_SKEW: 0, RECEIPT_EVERY: 300, RECEIPT_TRIES: 24, encodeURIComponent,
+    relayerUrl: () => '', human: x => String(x), CLAIM_MARGIN: 600, HANDOFF_ALLOWANCE: 60, CHAIN_SKEW: 0, canSign: () => !watchOnly, RECEIPT_EVERY: 300, RECEIPT_TRIES: 24, encodeURIComponent,
     NET: { tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, fetch: relay || (async () => ({ ok: true }))
   };
   const names = Object.keys(env);
   const helpers = ['function handoffLeft(', 'function selfClaimOpen(', 'function lateClaimText(', 'function receiptOf(t){', 'async function claimReceipt(b){', 'function receiptFields(rc, me){', 'function needsReceipt(b){', 'async function readReceipt(me, id, b){'].map(h => lift(src, h)).join('\n');
-  const f = new Function(...names, helpers + '\n' + lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
+  const consts = src.slice(src.indexOf('const watchClaimText = '), src.indexOf('function lateClaimText('));
+  const f = new Function(...names, consts + helpers + '\n' + lift(src, 'async function watchBuys(){') + '\nreturn watchBuys;')(...names.map(k => env[k]));
   await f();
   return { b: store[ID], notes, savedBy };
 }
@@ -198,6 +199,26 @@ ok('the relayer answered: the pair is marked handed', r.b.handed === true);
   ok('DEC13: no secret sent in any of these', posts === 2);
   r = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab', handed: true, timeout: TON_END }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + 200 },
     relay: async () => ({ ok: true, json: async () => ({ withheld: true }) }) });
+  for (const [left, self] of [[400, true], [200, false]]) {
+    const u = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab', handed: true, timeout: TON_END }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + left }, relay: async () => { throw new Error('down'); } });
+    const p = u.b.problem || '';
+    ok(`DEC13: the relayer unreachable with ${left} s left: ${self ? 'claim when the button appears' : 'too late to claim, when the GRAM comes back'}`,
+      self ? /when the button appears/.test(p) : !/button appears/.test(p) && /too late to claim/.test(p) && /GRAM comes back/.test(p), p);
+  }
+  // #119 review: a watch-only wallet has no button at any time, so it is never told to press it
+  for (const [what, relay, extra] of [['not handed over', count, {}], ['the relayer unreachable', async () => { throw new Error('down'); }, { handed: true }]]) {
+    const u = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab', timeout: TON_END, ...extra }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + 400 }, relay, watchOnly: true });
+    const p = u.b.problem || '';
+    ok(`DEC13: watch-only with 400 s left, ${what}: no "claim yourself", how to claim, by when, and when the GRAM comes back`,
+      !/yourself/.test(p) && /watch-only here/.test(p) && p.includes(new Date((NOW + 100) * 1000).toLocaleString()) && p.includes(new Date(TON_END * 1000).toLocaleString()), p);
+  }
+  // Nans's two cases on mainnet timings (margin 3600)
+  {
+    const mk = (watch, left) => new Function('now', 'CLAIM_MARGIN', 'CHAIN_SKEW', 'canSign', lift(src, 'function selfClaimOpen(') + '\n' + src.slice(src.indexOf('const watchClaimText = '), src.indexOf('function lateClaimText(')) + lift(src, 'function lateClaimText(') +
+      '\nreturn lateClaimText;')(() => NOW, 3600, 0, () => !watch)({ timeout: TON_END }, NOW + left, false);
+    ok('mainnet, 40 min left: a wallet with its key claims, a watch-only one is not told to', /claim the LUNC yourself now/.test(mk(false, 2400)) && !/yourself/.test(mk(true, 2400)));
+    ok('mainnet, 20 min left: nobody is told to', !/yourself/.test(mk(false, 1200)) && !/yourself|import/.test(mk(true, 1200)));
+  }
   ok('DEC13: a secret the relayer kept back with 200 s left: no "claim yourself" either', !/yourself/.test(r.b.problem || '') && /Get my GRAM back/.test(r.b.problem || ''), r.b.problem);
 }
 {

@@ -2108,12 +2108,16 @@ function selfClaimOpen(timeout){
 // team decision DEC13 of 21 Dec 2026): "claim yourself" only while the
 // button is there; past it, that the LUNC can no longer be claimed safely and
 // when the GRAM comes back, with the next action.
+// a wallet that cannot sign here has no button either: it is told how to get one, and by when (#119 review)
+const watchClaimText = timeout => 'This wallet is watch-only here and cannot sign the claim. To claim the LUNC, import its recovery phrase on this device before ' +
+  new Date((Number(timeout) - CLAIM_MARGIN / 2) * 1000).toLocaleString() + '.';
+const gramBackText = b => ' after the TON lock ends' + (b && b.timeout ? ' (' + new Date(Number(b.timeout) * 1000).toLocaleString() + ')' : '');
 function lateClaimText(b, timeout, withheld){
+  if (selfClaimOpen(timeout) && !canSign()) return watchClaimText(timeout) + ' Otherwise your GRAM comes back' + gramBackText(b) + '.';
   if (selfClaimOpen(timeout)) return withheld
     ? 'The relayer kept the secret back: a lock is too close to its end to claim safely. Claim the LUNC yourself now.'
     : 'The seller\u2019s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
-  return 'The seller\u2019s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here. Your GRAM comes back after the TON lock ends' +
-    (b && b.timeout ? ' (' + new Date(Number(b.timeout) * 1000).toLocaleString() + ')' : '') + ': Frontier then shows \u201cGet my GRAM back\u201d.';
+  return 'The seller\u2019s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here. Your GRAM comes back' + gramBackText(b) + ': Frontier then shows \u201cGet my GRAM back\u201d.';
 }
 // the relayer is late: the buyer can claim the LUNC with this wallet's own key
 // (it needs a little LUNC for gas), while there is time left
@@ -2458,7 +2462,10 @@ async function watchBuys(){
                 // the relayer holds the pair from here: repeats are answered from its store
                 if (!b.handed) { saveBuyOf(me, id, { handed: true }); b.handed = true; }
               }
-            } catch (e) { problem = 'The relayer is not reachable at ' + relayerUrl() + (NET.name === 'testnet' ? '. Check its address (change relayer).' : '. Frontier keeps trying; if it stays down, claim the LUNC yourself when the button appears.'); }
+            } catch (e) { problem = 'The relayer is not reachable at ' + relayerUrl() + (NET.name === 'testnet' ? '. Check its address (change relayer).' : '. Frontier keeps trying.') +
+              (!selfClaimOpen(l.timeout) ? ' It is too late to claim the LUNC yourself safely. If it is not claimed, your GRAM comes back' + gramBackText(b) + '.'
+                : canSign() ? ' If it stays down, claim the LUNC yourself when the button appears.'
+                : ' ' + watchClaimText(l.timeout) + ' If it is not claimed, your GRAM comes back' + gramBackText(b) + '.'); }
             if (problem !== (b.problem || null) || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: problem, terraTimeout: b.terraTimeout });
           }
         } else if (b.stage === 'refunding') {
