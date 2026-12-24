@@ -93,7 +93,9 @@ function renderSeed(){
   const words = S.MNEMONIC.split(' ');
   const g = $('#seedgrid');
   g.className = 'seed' + (words.length > 12 ? ' long' : '');
-  g.innerHTML = words.map((w,i) => '<div class="word"><i>' + (i+1) + '</i><b>' + w + '</b></div>').join('');
+  // data-no-i18n (W-F01): "cancel", "change" and "close" are both seed words and
+  // dictionary keys; translated, the phrase written down would not import
+  g.innerHTML = words.map((w,i) => '<div class="word"><i>' + (i+1) + '</i><b data-no-i18n>' + w + '</b></div>').join('');
   $('#seed-lede').textContent = 'These ' + words.length +
     ' words ARE your wallet. Write them down in order. Anyone who reads them owns your funds.';
   $('#veil').classList.remove('gone');
@@ -145,7 +147,7 @@ function buildVerify(){
   $('#slots').innerHTML = S.SLOTS.map((s, i) =>
     '<div class="slot" data-slot="' + i + '">' +
       '<span class="slot-n">Word ' + s.pos + '</span>' +
-      '<span class="slot-w"></span>' +
+      '<span class="slot-w" data-no-i18n></span>' +
     '</div>').join('');
 
   // ten chips: the two answers plus eight decoys
@@ -155,7 +157,7 @@ function buildVerify(){
     if (!chips.includes(w) && !words.includes(w)) chips.push(w);
   }
   chips.sort(() => Math.random() - 0.5);
-  $('#tray').innerHTML = chips.map(w => '<div class="chip" data-w="' + w + '">' + w + '</div>').join('');
+  $('#tray').innerHTML = chips.map(w => '<div class="chip" data-no-i18n data-w="' + w + '">' + w + '</div>').join('');
 
   S.SEL = null; S.SLOT = null;
   $('#btn-verify').disabled = true;
@@ -219,6 +221,7 @@ function wireDrag(){
         moved = true;
         ghost = document.createElement('div');
         ghost.className = 'dragghost';
+        ghost.setAttribute('data-no-i18n', '');
         ghost.textContent = chip.dataset.w;
         document.body.appendChild(ghost);
         chip.style.opacity = '.25';
