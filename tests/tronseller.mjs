@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
+import { pauseWords } from './pausewords.mjs';
 import { luncBoundsFor } from '../assets/js/tron-htlc.js';
 
 const src = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
@@ -51,7 +52,7 @@ function load(env){
     consent: env.consent || (async (title, lines, payload, run) => { consented.push(payload); (env.lines || []).push(lines); return run('m', () => {}); }),
     say: env.say ? (sel, text) => { P.el(sel.replace('#', '')).textContent = text; } : () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: env.feeFor || (async () => null), feeLine: () => ['Fee', '-'],
     lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
-    relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
+    relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, pausedMsg: pauseWords().pausedMsg, pairNotice: pauseWords((id, t) => { P.el(id.replace('#', '')).textContent = t || ''; }).pairNotice, LABS: true,
     checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
     pinTronPolicy: env.pinTronPolicy || (() => ({ answer_window_sec: 900, min_deal: null, max_deal: null })), lockState: env.lockState || (async () => 'open'), solidLockState: env.solidLockState || env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
     usdtFor: (l, p) => BigInt(l) * BigInt(p) / 1000000000000n, luncBoundsFor,
@@ -571,6 +572,29 @@ group('the Terra node down (17 Dec 2026) does not take the Tron screen with it')
   await E.M.load(); await flush();
   ok('the node back: the balance shows and the notice goes', E.P.el('tr-bal').textContent === '9,000 LUNC' && E.P.el('tr-status').textContent === '', E.P.el('tr-bal').textContent + ' | ' + E.P.el('tr-status').textContent);
   ok('and the form no longer refuses for it', !E.M.readForm().errs.some(e => /could not be read/.test(e)));
+}
+
+group('#130 review: the USDT pause is said apart from the balance, and decides the publishing');
+{
+  let why = 'new USDT deals are paused for now; deals already started finish as usual', down = true, terra = { tax_bps: '0' };
+  const E = load({ say: true, store: new Map([['fw:tron:addr:testnet:' + A, TA]]), terraPolicy: async () => terra,
+    getJSON: async u => { if (!/\/balances\//.test(u)) return {}; if (down) throw new TypeError('Failed to fetch'); return { balance: { amount: '9000000000' } }; },
+    api: async p => p === '/tron/policy' ? (why ? { paused: why } : {}) : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : Object.assign({ offers: [] }, why ? { paused: why } : {}) });
+  E.P.fire('frontier:wallet', { addr: A }); await flush();
+  const notice = () => E.P.el('tr-notice').textContent, status = () => E.P.el('tr-status').textContent;
+  const publish = async () => { E.P.el('tr-sell').value = '1000'; E.P.el('tr-get').value = '1'; await E.M.post().catch(() => {}); return E.P.el('tr-msg').textContent; };
+  await E.M.load(); await flush();
+  ok('paused with the balance unread: both are said', notice() === 'New USDT swaps are paused for now. Swaps already started finish as usual.' && /balance could not be read/.test(status()), notice() + ' | ' + status());
+  down = false; await E.M.load(); await flush();
+  ok('the balance back: the pause stays', /^New USDT swaps are paused/.test(notice()) && status() === '', notice() + ' | ' + status());
+  ok('publishing stops on it', /^New USDT swaps are paused/.test(await publish()) && !E.consented.length, E.P.el('tr-msg').textContent);
+  why = ''; await E.M.load(); await flush();
+  ok('trading resumed: the notice goes', notice() === '');
+  terra = { tax_bps: '0', paused: 'GRAM maintenance while reviewing burn tax' };
+  const m = await publish();
+  ok('GRAM paused alone, whatever its words: publishing goes on to the confirmation', !/paused/.test(m), m);
+  why = "the chain's burn tax is now 100 bps but this service is set for 150; new offers and takes are paused until it is updated";
+  ok('a real tax change stops it', /burn tax changed/.test(await publish()), E.P.el('tr-msg').textContent);
 }
 
 group('#104 review: the balance is read again right before signing');
