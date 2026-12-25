@@ -141,6 +141,9 @@ export function relayState(status, body){
 // before signing. The relayer gets SELF_CLAIM_AFTER s first, unless it said
 // it holds back.
 export const SELF_CLAIM_AFTER = 180;
+// time left for the buyer's own claim: more than half the margin. The button
+// and the messages use this one test (DEC13).
+export const selfClaimLeft = (timeout, now, claimMargin) => Number(timeout) - now > claimMargin / 2;
 export function selfClaimProblems({ l, b, me, now, claimMargin, canSign }){
   const p = [];
   if (!canSign) p.push('this wallet is watch-only here');
@@ -156,7 +159,7 @@ export function selfClaimProblems({ l, b, me, now, claimMargin, canSign }){
   // A claim by both is harmless: the lock pays once.
   const waiting = !(now - (b.since || now) > SELF_CLAIM_AFTER) && Number(l.timeout) - now > claimMargin;
   if (b.relay !== 'held' && b.relay !== 'late' && waiting) p.push('the relayer is still claiming');
-  if (!(Number(l.timeout) - now > claimMargin / 2)) p.push('too close to the end of the seller’s lock to claim safely');
+  if (!selfClaimLeft(l.timeout, now, claimMargin)) p.push('too close to the end of the seller’s lock to claim safely');
   return p;
 }
 
@@ -301,19 +304,26 @@ export async function waitReceipt(net, txid, { tries = 30, pause = 3000, sleep =
 
 /* ---------- what a buy costs, before anything is signed (#86, Nans) ----------
    The relayer's network fee (the quote for this offer), the buyer's own approve
-   and lock (energy measured on Nile, 10 Dec 2026, at the quote's energy price,
-   plus bandwidth), and, when the TRX price is known, all of it in USD with the
+   and lock (the energy the quote gives for them, which counts what USDT on Tron
+   costs at the moment; without it, the energy measured on Nile, 10 Dec 2026),
+   at the quote's energy price, plus bandwidth, and, when the TRX price is known, all of it in USD with the
    Delfos fee and as a share of the deal. Amounts in sun / micro-USDT. */
 export const LOCK_ENERGY = 87000n, APPROVE_ENERGY = 23000n, BANDWIDTH_SUN = 1000000n;
-export function buyCost({ usdt, fee, networkFee, energyPrice, trxUsd, approve = true }){
-  const own = (LOCK_ENERGY + (approve ? APPROVE_ENERGY : 0n)) * BigInt(energyPrice || 0) + BANDWIDTH_SUN;
+// trxSun is what the buy is expected to cost; holdSun is what the wallet must
+// hold to start it: 20% more for the buyer's own calls, whose energy is only
+// known once they run (DEC05). The 20% is not a fee: what is not used stays.
+export const HOLD_BPS = 2000n;
+export function buyCost({ usdt, fee, networkFee, energyPrice, trxUsd, approve = true, lockEnergy, approveEnergy }){
+  const units = (v, def) => { try { const n = BigInt(v); return n > 0n ? n : def; } catch (e) { return def; } };
+  const own = (units(lockEnergy, LOCK_ENERGY) + (approve ? units(approveEnergy, APPROVE_ENERGY) : 0n)) * BigInt(energyPrice || 0) + BANDWIDTH_SUN;
   const trx = BigInt(networkFee) + own;
+  const hold = trx + (own * HOLD_BPS + 9999n) / 10000n;
   const px = Number(trxUsd);
-  if (!(px > 0)) return { ownSun: own, trxSun: trx, approve: !!approve, trxUsd: null, feesUsd: null, pct: null };
+  if (!(px > 0)) return { ownSun: own, trxSun: trx, holdSun: hold, approve: !!approve, trxUsd: null, feesUsd: null, pct: null };
   const trxUsdMicro = BigInt(Math.round(Number(trx) * px));
   const feesUsd = BigInt(fee) + trxUsdMicro;
   // the share, rounded once to a hundredth of a percent (half up), as shown
-  return { ownSun: own, trxSun: trx, approve: !!approve, trxUsd: trxUsdMicro, feesUsd: feesUsd,
+  return { ownSun: own, trxSun: trx, holdSun: hold, approve: !!approve, trxUsd: trxUsdMicro, feesUsd: feesUsd,
     pct: BigInt(usdt) > 0n ? Number((feesUsd * 20000n / BigInt(usdt) + 1n) / 2n) / 100 : null };
 }
 // micro-USD as shown to the buyer: rounded once to cents, half up ("$7.06") (#102, Pablo)

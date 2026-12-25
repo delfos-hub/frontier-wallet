@@ -5,7 +5,7 @@
 // проскальзывания и комиссии. Считать это самому - значит показать одно
 // число, а получить другое.
 import { amt, dbg, DEBUG, esc, fmt, iconHTML, paintIcons, THIN_LUNC, usd } from './chain.js';
-import { $, go, tap } from './shell.js';
+import { $, ask, go, tap } from './shell.js';
 import { assetOf, checkPool, confirmDec, DEC, directPeers, gdInfo, graph, graphPeers, graphReady, knownAsset, learnAsset, mapPrice, midsBetween, poolDex, poolHolds, poolsBetween, reserves, simulateSwap } from './market.js';
 import { fiatOf, heldTokens, refreshBalances, remember, sortHeld } from './tokens.js';
 import { dryRunSwap, sendSwap, toRaw } from './tx.js';
@@ -422,9 +422,10 @@ function paintZones(){
     'linear-gradient(90deg,#00FFB0 0 ' + s + '%,#E8C840 ' + s + '% ' + m + '%,' +
     '#FF6B8A ' + m + '% 100%)');
   hint.innerHTML = c >= bal
-    ? 'Asked directly: this pool takes anything you hold for under 1%.'
-    : 'Around <b>' + fmt(c) + ' ' + FROM.sym + '</b> is where this pool starts ' +
-      'costing you more than 1%.';
+    ? 'Estimated price impact for swapping your entire balance of this asset in this pool is at most 1%.'
+    // one sentence for the translation, the amount put in bold afterwards
+    : ask('Above about {a}, the estimated price impact in this pool exceeds 1%.', { a: '\u0001' })
+      .replace('\u0001', () => '<b>' + fmt(c) + ' ' + FROM.sym + '</b>');
 }
 
 /* Built here rather than in the markup, like the search field: it belongs to
@@ -946,7 +947,7 @@ async function quote(){
     paintUsd();
     // an expensive trade should not be one tap away from an ordinary one
     armGo(!S.MNEMONIC ? 'Watch only, nothing can be signed'
-          : pct >= 5 ? 'This costs ' + pct.toFixed(1) + '%, check it'
+          : pct >= 5 ? 'Price impact ' + pct.toFixed(1) + '% \u00b7 Review swap'
           : 'Check what this would cost', !!S.MNEMONIC);
     DETAIL = { pair: pair, sym: FROM.sym, size: v, lines: lines };
     detail(lines);
@@ -1234,7 +1235,7 @@ function openConfirm(est){
   $('#cf-lines').innerHTML = lineHTML(confirmLines(est));
   // the danger is in the amount, so it is the button that carries it
   $('#cf-go').textContent = QUOTE.pct >= 5
-    ? 'Swap anyway, losing ' + QUOTE.pct.toFixed(1) + '%'
+    ? 'Swap anyway \u00b7 ' + QUOTE.pct.toFixed(1) + '% price impact'
     : 'Swap ' + FROM.sym + ' for ' + TO.sym;
   $('#cf-go').classList.toggle('risky', QUOTE.pct >= 5);
   $('#sw-confirm').hidden = false;

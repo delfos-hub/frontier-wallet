@@ -7,10 +7,13 @@
 */
 import fs from 'fs';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
+import { pauseWords } from './pausewords.mjs';
 import { luncBoundsFor } from '../assets/js/tron-htlc.js';
 
 const src = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
+const { formatRaw: REAL_FORMAT } = await import(pathToFileURL(path.resolve('assets/js/amount.js')).href);
 const A = 'terra1' + 'a'.repeat(38), B = 'terra1' + 'b'.repeat(38);
 const TA = 'T' + 'A'.repeat(33), TB = 'T' + 'B'.repeat(33);
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
@@ -44,12 +47,12 @@ function load(env){
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
     S, sendSwap: env.sendSwap || (async () => ({})), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
     notify: env.notify || (() => {}), dismiss: () => {},
-    currentLang: () => 'en', formatRaw: (r) => String(r), rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
+    currentLang: () => 'en', formatRaw: REAL_FORMAT, rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
     api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
     consent: env.consent || (async (title, lines, payload, run) => { consented.push(payload); (env.lines || []).push(lines); return run('m', () => {}); }),
     say: env.say ? (sel, text) => { P.el(sel.replace('#', '')).textContent = text; } : () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: env.feeFor || (async () => null), feeLine: () => ['Fee', '-'],
     lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
-    relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, PAUSED_MSG: '', LABS: true,
+    relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, pausedMsg: pauseWords().pausedMsg, pairNotice: pauseWords((id, t) => { P.el(id.replace('#', '')).textContent = t || ''; }).pairNotice, LABS: true,
     checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
     pinTronPolicy: env.pinTronPolicy || (() => ({ answer_window_sec: 900, min_deal: null, max_deal: null })), lockState: env.lockState || (async () => 'open'), solidLockState: env.solidLockState || env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
     usdtFor: (l, p) => BigInt(l) * BigInt(p) / 1000000000000n, luncBoundsFor,
@@ -83,6 +86,12 @@ group('audit C026: the offer form at the USDT deal bounds, as the Worker admits 
   ok('a smallest part one uluna less (99.999999 USDT): refused', /smallest part must be worth at least/.test(dealErr(f) || ''), JSON.stringify(f.errs));
   f = form('6000000', '600');
   ok('the largest take is held to the most LUNC within 500 USDT', f.max === 5000000000000n, String(f.max));
+  // the same cases as the Worker's test/tron-intents.test.mjs "audit C026 (as Frontier)" and
+  // "(Nans, 21 Dec)": at 99.999999 micro-USDT per LUNC, 100 USDT needs 1,000,000.000001 LUNC
+  f = form('1000000', '99.999999');
+  ok('Nans, 21 Dec: 1,000,000 LUNC for 99.999999 USDT cannot make one 100 USDT deal: refused, as the Worker refuses it', f.price === 99999999n && /An offer must be worth at least 100 USDT/.test(dealErr(f) || ''), f.price + ' ' + JSON.stringify(f.errs));
+  f = form('1000000.000001', '100');
+  ok('one uluna more, 1,000,000.000001 LUNC for 100 USDT: an offer', !dealErr(f), JSON.stringify(f.errs));
 }
 
 group('the Tron payout address follows the wallet');
@@ -561,8 +570,31 @@ group('the Terra node down (17 Dec 2026) does not take the Tron screen with it')
   ok('nothing signed for it', !E.consented.some(x => /htlc-offer-tron/.test(x)));
   down = false;
   await E.M.load(); await flush();
-  ok('the node back: the balance shows and the notice goes', E.P.el('tr-bal').textContent === '9000 LUNC' && E.P.el('tr-status').textContent === '', E.P.el('tr-bal').textContent + ' | ' + E.P.el('tr-status').textContent);
+  ok('the node back: the balance shows and the notice goes', E.P.el('tr-bal').textContent === '9,000 LUNC' && E.P.el('tr-status').textContent === '', E.P.el('tr-bal').textContent + ' | ' + E.P.el('tr-status').textContent);
   ok('and the form no longer refuses for it', !E.M.readForm().errs.some(e => /could not be read/.test(e)));
+}
+
+group('#130 review: the USDT pause is said apart from the balance, and decides the publishing');
+{
+  let why = 'new USDT deals are paused for now; deals already started finish as usual', down = true, terra = { tax_bps: '0' };
+  const E = load({ say: true, store: new Map([['fw:tron:addr:testnet:' + A, TA]]), terraPolicy: async () => terra,
+    getJSON: async u => { if (!/\/balances\//.test(u)) return {}; if (down) throw new TypeError('Failed to fetch'); return { balance: { amount: '9000000000' } }; },
+    api: async p => p === '/tron/policy' ? (why ? { paused: why } : {}) : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : Object.assign({ offers: [] }, why ? { paused: why } : {}) });
+  E.P.fire('frontier:wallet', { addr: A }); await flush();
+  const notice = () => E.P.el('tr-notice').textContent, status = () => E.P.el('tr-status').textContent;
+  const publish = async () => { E.P.el('tr-sell').value = '1000'; E.P.el('tr-get').value = '1'; await E.M.post().catch(() => {}); return E.P.el('tr-msg').textContent; };
+  await E.M.load(); await flush();
+  ok('paused with the balance unread: both are said', notice() === 'New USDT swaps are paused for now. Swaps already started finish as usual.' && /balance could not be read/.test(status()), notice() + ' | ' + status());
+  down = false; await E.M.load(); await flush();
+  ok('the balance back: the pause stays', /^New USDT swaps are paused/.test(notice()) && status() === '', notice() + ' | ' + status());
+  ok('publishing stops on it', /^New USDT swaps are paused/.test(await publish()) && !E.consented.length, E.P.el('tr-msg').textContent);
+  why = ''; await E.M.load(); await flush();
+  ok('trading resumed: the notice goes', notice() === '');
+  terra = { tax_bps: '0', paused: 'GRAM maintenance while reviewing burn tax' };
+  const m = await publish();
+  ok('GRAM paused alone, whatever its words: publishing goes on to the confirmation', !/paused/.test(m), m);
+  why = "the chain's burn tax is now 100 bps but this service is set for 150; new offers and takes are paused until it is updated";
+  ok('a real tax change stops it', /burn tax changed/.test(await publish()), E.P.el('tr-msg').textContent);
 }
 
 group('#104 review: the balance is read again right before signing');
@@ -640,7 +672,7 @@ group('#104 review: another wallet opened while the policy loads');
   ok('B gets its own balance read', reads.join(',') === 'A,B', reads.join(','));
   ok('B\u2019s address replaces A\u2019s', E.P.el('tr-me').textContent === B.slice(0, 8) + '\u2026' + B.slice(-6), E.P.el('tr-me').textContent);
   ok('B\u2019s offers replace A\u2019s', /data-offer="ofB"/.test(E.P.el('tr-offers').innerHTML) && !/data-offer="ofA"/.test(E.P.el('tr-offers').innerHTML), E.P.el('tr-offers').innerHTML.slice(0, 80));
-  ok('B\u2019s balance shows', E.P.el('tr-bal').textContent === '7000 LUNC', E.P.el('tr-bal').textContent);
+  ok('B\u2019s balance shows', E.P.el('tr-bal').textContent === '7,000 LUNC', E.P.el('tr-bal').textContent);
 }
 
 group('#104: an incomplete refresh cannot leave a previous balance available for signing');
@@ -674,12 +706,12 @@ group('#104: an incomplete refresh cannot leave a previous balance available for
   let release;
   confirm = new Promise(r => { release = r; });
   const posting = E.M.post(); await flush();
-  ok('the review opened with 9000 LUNC and A’s offer', sheets.length === 1 && el('tr-bal').textContent === '9000 LUNC' && el('tr-offers').innerHTML.includes(A));
+  ok('the review opened with 9,000 LUNC and A’s offer', sheets.length === 1 && el('tr-bal').textContent === '9,000 LUNC' && el('tr-offers').innerHTML.includes(A));
   // The balance read succeeds with 1 LUNC. Only the takes endpoint is down.
   amount = '1000000'; fail = '/tron/takes';
   await E.M.load(); await flush();
   const blocked = () => el('tr-post').disabled && el('tr-max-btn').disabled;
-  ok('the incomplete read clears the old balance and disables Max and Publish', el('tr-bal').textContent !== '9000 LUNC' && blocked());
+  ok('the incomplete read clears the old balance and disables Max and Publish', el('tr-bal').textContent !== '9,000 LUNC' && blocked());
   release(); await posting; confirm = null;
   ok('the open review cannot sign or submit against the old balance', !sigs.length && !posts.length);
   const attempts = () => [sheets.length, sigs.length, posts.length].join('/');
@@ -694,7 +726,7 @@ group('#104: an incomplete refresh cannot leave a previous balance available for
   hold = new Promise(r => { release = r; });
   const pending = E.M.load(); await flush();
   E.S.ADDR = B; E.S.SAVED.addr = B; E.P.fire('frontier:wallet', { addr: B }); await flush();
-  const noA = () => el('tr-bal').textContent !== '9000 LUNC' && !el('tr-offers').innerHTML.includes(A) && !el('tr-book').innerHTML && blocked();
+  const noA = () => el('tr-bal').textContent !== '9,000 LUNC' && !el('tr-offers').innerHTML.includes(A) && !el('tr-book').innerHTML && blocked();
   ok('B sees nothing of A while A’s balance is still pending', noA());
   fail = '/tron/offers'; hold = null; release(); await pending; await flush();
   ok('B’s failed read cannot bring back A’s offer or balance', reads.slice(-2).join(',') === 'A,B' && noA());
@@ -702,7 +734,7 @@ group('#104: an incomplete refresh cannot leave a previous balance available for
   fill(); await E.M.post();
   ok('B cannot sign against A’s balance', attempts() === beforeB);
   fail = ''; amount = '7000000000'; await E.M.load(); await flush();
-  ok('a full refresh gives B its own balance and offers', el('tr-bal').textContent === '7000 LUNC' && el('tr-offers').innerHTML.includes(B) && !el('tr-post').disabled && !el('tr-max-btn').disabled);
+  ok('a full refresh gives B its own balance and offers', el('tr-bal').textContent === '7,000 LUNC' && el('tr-offers').innerHTML.includes(B) && !el('tr-post').disabled && !el('tr-max-btn').disabled);
   const nSigned = sigs.length, nPosted = posts.length;
   await E.M.post();
   ok('B can now sign and submit once', sigs.length === nSigned + 1 && sigs[nSigned] === B && posts.length === nPosted + 1);

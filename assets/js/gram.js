@@ -15,7 +15,7 @@
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
-import { $, buzz, go, libs, report as report_ } from './shell.js';
+import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
 import { S } from './state.js';
 import { decryptSeed } from './storage.js';
 import { dryRunSwap, sendSwap, signArbitrary, toRaw } from './tx.js';
@@ -90,6 +90,28 @@ function pinPolicy(p){
     intent_ttl_sec: Number(p.intent_ttl_sec) > 0 ? Number(p.intent_ttl_sec) : 0 });
 }
 const PAUSED_MSG = 'Swaps are paused for now: the network\u2019s burn tax changed and the service is being updated. Nothing was paid. Try again later.';
+// Why new swaps are paused, in the words for this screen. The Worker decides
+// what is paused: each pair asks its own routes (the burn tax stops both,
+// GRAM_PAUSED and TRON_PAUSED one each) and stops on any reason. The text only
+// picks the message: the Worker's own two sentences are known here, and any
+// other is the operator's, shown as written (#128 and #130 reviews).
+const PAUSED_STD = {
+  GRAM: ['new GRAM deals are paused for now; deals already started finish as usual', 'New GRAM swaps are paused for now.', 'New GRAM swaps are paused: '],
+  USDT: ['new USDT deals are paused for now; deals already started finish as usual', 'New USDT swaps are paused for now.', 'New USDT buys are paused: ']
+};
+function pausedMsg(why, pair){
+  const w = PAUSED_STD[pair || 'GRAM'], t = String(why).trim();
+  if (/^the chain's burn tax is now \d+ bps but this service is set for \d+; /.test(t)) return PAUSED_MSG;
+  if (t === w[0]) return w[1] + ' Swaps already started finish as usual. Nothing was paid.';
+  return w[2] + t.replace(/[.\s]+$/, '') + '. Nothing was paid.';
+}
+// The notice above a pair's status line: rules this wallet refuses, a pause, or
+// nothing. Only a read of the rules writes it, so no message about a wallet, a
+// balance or a step can wipe it (#130 review).
+function pairNotice(sel, err, why, pair){
+  const t = err || (why ? pausedMsg(why, pair).replace(' Nothing was paid.', '') : '');
+  say(sel, t, !!t);
+}
 // GRAM per deal, from the pinned rules: { min, max } in nanoGRAM (0n = none)
 // The burn tax for a seller's lock and the buyer's check of it: the higher of
 // the rate the Worker publishes and the chain's own (audit round 4, E2). A
@@ -144,6 +166,7 @@ function dealErr(gram){
 function setPolicy(p){
   try { POLICY = pinPolicy(p); POLICY_ERR = ''; }
   catch (e) { POLICY = null; POLICY_ERR = e.message; }
+  pairNotice('#gx-notice', POLICY_ERR, POLICY && POLICY.paused);
   return POLICY;
 }
 
@@ -537,8 +560,6 @@ async function load(){
     // nothing of it is drawn on the screen of the wallet open now
     if (!live()) { if (me) takeTakes(me, ask, takes); return; }
     setPolicy(book.policy);
-    if (POLICY_ERR) say('#gx-status', POLICY_ERR, true);
-    else if (POLICY && POLICY.paused) say('#gx-status', PAUSED_MSG, true);
     BAL = BigInt((bal.balance && bal.balance.amount) || '0');
     $('#gx-bal').textContent = human(BAL, 6) + ' LUNC';
     const mine = (book.offers || []).filter(o => o.maker === me);
@@ -1043,7 +1064,7 @@ $('#gx-post').addEventListener('click', async function(){
   if (f.errs.length) { say('#gx-msg', f.errs[0], true); buzz('error'); return; }
   if (!(await needTerms())) { say('#gx-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
   // refused on the cached book: read it again, so the next try sees the pause end
-  if (POLICY && POLICY.paused) { say('#gx-msg', PAUSED_MSG, true); load(); return; }
+  if (POLICY && POLICY.paused) { say('#gx-msg', pausedMsg(POLICY.paused), true); load(); return; }
   try { localStorage.setItem(tonKey(), f.ton); } catch (e) {}
   const expires = now() + f.hours * 3600 - 120;     // 2 min under the limit: a phone clock may run ahead
   const payload = JSON.stringify({
@@ -1069,7 +1090,7 @@ $('#gx-post').addEventListener('click', async function(){
       // left that this device cannot answer (audit D7)
       const oid = await sha256hex(new TextEncoder().encode(payload));
       keepSigned(oid, payload);
-      if (signedAll()[oid] !== payload) throw new Error('this browser did not keep the signed offer, so it was not published. Allow this site to store data (not a private window) and try again.');
+      if (signedAll()[oid] !== payload) throw new Error('Frontier could not save the signed offer on this device. The offer was not published. Try again. A private browser window does not keep data.');
       step(1);
       const r = await api('/offers', signed);
       if (r && r.id && r.id !== oid) keepSigned(r.id, payload);
@@ -1884,45 +1905,93 @@ $('#gx-book').addEventListener('click', function(e){
 });
 
 /* ---------- the buy box ---------- */
-let BUYING = null;
+// Its figures are in the separators of the language, like the amount typed in
+// it; another language writes them again from base units (#125 follow-up, as
+// the USDT form does since #123).
+let BUYING = null, PAYING = false;
+const amt = (raw, d) => formatRaw(String(raw), d, currentLang());
+let FORM_LANG = '', TYPED = null, UNCLEAR = '';
+// BB_MSG: the message under Pay as written here, in English (the page may show
+// its translation); FORM_MSG: the one the form itself last gave (quote())
+let BB_MSG = { text: '', bad: false }, FORM_MSG = '';
+function bbSay(text, bad){ BB_MSG = { text: text || '', bad: !!bad }; say('#gx-bb-msg', text, bad); }
+function offerHead(o){
+  FORM_LANG = currentLang();
+  $('#gx-bb-rate').textContent = '1 GRAM = ' + amt(Math.round(1e15 / Number(o.price)), 0) + ' LUNC';
+  $('#gx-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
+}
+function relangForm(){
+  // during a payment the form shows what is being paid; it follows afterwards
+  if (!BUYING || PAYING || FORM_LANG === currentLang()) return;
+  redrawForm();
+}
+// The limits, the amount, the total, Pay and the message, all from the amount
+// in the field now: after another language, and after every payment that ended
+// without paying (#128 review: Pay came back on over an older total)
+function redrawForm(){
+  const f = $('#gx-bb-lunc'), t = TYPED && TYPED.text === f.value.trim() ? TYPED : null;
+  offerHead(BUYING);
+  if (t && t.raw !== null) f.value = formatRaw(t.raw, 6, currentLang(), { group: false });
+  // a text that could mean two numbers stays a question until it is edited
+  else if (t && t.unclear) UNCLEAR = t.text;
+  const was = BB_MSG, own = was.text === FORM_MSG;
+  quote();
+  // a message about a payment stays
+  if (was.text && !own && !BB_MSG.text) bbSay(was.text, was.bad);
+}
+document.addEventListener('frontier:lang', relangForm);
 function openBuy(o){
+  if (PAYING) return;
   BUYING = o;
-  $('#gx-bb-rate').textContent = '1 GRAM = ' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + ' LUNC';
-  $('#gx-bb-range').textContent = 'From ' + human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' LUNC';
+  TYPED = null; UNCLEAR = '';
+  offerHead(o);
   $('#gx-bb-lunc').value = formatRaw(String(o.min_lunc), 6, currentLang(), { group: false });
   $('#gx-buybox').hidden = false;
   quote();
   $('#gx-buybox').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 $('#gx-bb-x').addEventListener('click', () => { $('#gx-buybox').hidden = true; BUYING = null; });
-$('#gx-bb-max').addEventListener('click', () => { if (BUYING) { $('#gx-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
-$('#gx-bb-lunc').addEventListener('input', quote);
+$('#gx-bb-max').addEventListener('click', () => { if (BUYING && !PAYING) { UNCLEAR = ''; $('#gx-bb-lunc').value = formatRaw(String(BUYING.max_lunc), 6, currentLang(), { group: false }); quote(); } });
+$('#gx-bb-lunc').addEventListener('input', () => { UNCLEAR = ''; quote(); });
 function buyTerms(){
   const o = BUYING;
   if (!o) return null;
-  let lunc, bad = ''; try { lunc = BigInt(toRaw($('#gx-bb-lunc').value.trim(), 6)); } catch (e) { lunc = 0n; if (e.code && e.code !== 'empty') bad = e.message; }
+  let lunc, bad = '';
+  const text = $('#gx-bb-lunc').value.trim();
+  if (UNCLEAR && UNCLEAR === text) {
+    // the same question as amount.js asks, with this language's decimal
+    const whole = text.replace(/[^0-9]/g, ''), part = formatRaw(whole, 3, currentLang(), { group: false });
+    lunc = 0n; bad = 'This could mean ' + whole + ' or ' + part + '. Enter ' + whole + ' for the whole number or ' + part + ' for the decimal amount.';
+  } else if (TYPED && TYPED.raw !== null && TYPED.text === text && FORM_LANG && FORM_LANG !== currentLang()) {
+    lunc = BigInt(TYPED.raw);                // still written in the form's own language
+  } else {
+    UNCLEAR = '';
+    try { lunc = BigInt(toRaw(text, 6)); TYPED = { text: text, raw: String(lunc) }; }
+    catch (e) { lunc = 0n; TYPED = { text: text, raw: null, unclear: e.code === 'ambiguous' }; if (e.code && e.code !== 'empty') bad = e.message; }
+  }
   const gram = gramFor(lunc, BigInt(o.price));
   const tip = tipOf(gram);
   const err = bad ? bad : !(lunc > 0n) ? 'Enter how much LUNC you want.'
-    : lunc < BigInt(o.min_lunc) ? 'This seller sells from ' + human(o.min_lunc, 6) + ' LUNC.'
-    : lunc > BigInt(o.max_lunc) ? 'This seller has ' + human(o.max_lunc, 6) + ' LUNC available.'
+    : lunc < BigInt(o.min_lunc) ? 'This seller sells from ' + amt(o.min_lunc, 6) + ' LUNC.'
+    : lunc > BigInt(o.max_lunc) ? 'This seller has ' + amt(o.max_lunc, 6) + ' LUNC available.'
     : dealErr(gram) || openErr();
   return { o: o, lunc: lunc, gram: gram, tip: tip, err: err };
 }
 function quote(){
+  if (PAYING) return;
   const q = buyTerms();
   if (!q) return;
   $('#gx-bb-sum').innerHTML =
-    '<div><span>You pay</span><b>' + human(q.gram + q.tip + RESERVE_NANO, 9) + ' GRAM</b></div>' +
-    '<div><span>Price</span><b>' + human(q.gram, 9) + ' GRAM</b></div>' +
+    '<div><span>You pay</span><b>' + amt(q.gram + q.tip + RESERVE_NANO, 9) + ' GRAM</b></div>' +
+    '<div><span>Price</span><b>' + amt(q.gram, 9) + ' GRAM</b></div>' +
     // the Terms (section 5) call it the service fee and promise its
     // recipient is shown: the treasury address pinned in gram-net.js
-    '<div><span>Service fee</span><b>' + human(q.tip, 9) + ' GRAM</b></div>' +
+    '<div><span>Service fee</span><b>' + amt(q.tip, 9) + ' GRAM</b></div>' +
     '<div><span>Fee goes to</span><b title="' + esc(feeTo()) + '">Delfos Hub treasury ' + esc(shortAddr(feeTo())) + '</b></div>' +
-    '<div><span>TON network reserve</span><b>' + human(RESERVE_NANO, 9) + ' GRAM</b></div>' +
-    '<div><span>You receive</span><b>' + (q.lunc > 0n ? human(q.lunc, 6) : '0') + ' LUNC, no gas needed when the relayer claims</b></div>';
-  $('#gx-bb-msg').textContent = q.err || (relayerUrl() ? '' : 'No relayer address is set (bottom of the Buy tab).');
-  $('#gx-bb-msg').classList.toggle('bad', !!q.err);
+    '<div><span>TON network reserve</span><b>' + amt(RESERVE_NANO, 9) + ' GRAM</b></div>' +
+    '<div><span>You receive</span><b>' + (q.lunc > 0n ? amt(q.lunc, 6) : '0') + ' LUNC, no gas needed when the relayer claims</b></div>';
+  FORM_MSG = q.err || (relayerUrl() ? '' : 'No relayer address is set (bottom of the Buy tab).');
+  bbSay(FORM_MSG, !!q.err);
   $('#gx-bb-pay').disabled = !!q.err || !relayerUrl();
 }
 
@@ -1933,35 +2002,37 @@ $('#gx-bb-pay').addEventListener('click', async function(){
   const q = buyTerms();
   if (!q || q.err) return;
   const me = addrOf();
-  if (!me) { say('#gx-bb-msg', 'Open a wallet first.', true); return; }
-  if (!(await needTerms())) { say('#gx-bb-msg', 'Accept the Terms of Use to buy.', true); return; }
-  const btn = this; btn.disabled = true;
+  if (!me) { bbSay('Open a wallet first.', true); return; }
+  if (PAYING) return;
+  // the amount in the field is the one being paid until this ends
+  const btn = this, field = $('#gx-bb-lunc'); btn.disabled = true; PAYING = true; field.readOnly = true;
   let id = null;
   try {
+    if (!(await needTerms())) { bbSay('Accept the Terms of Use to buy.', true); return; }
     const tc = await loadTonConnect();
-    if (!tc.wallet) { await tc.openModal(); say('#gx-bb-msg', 'Connect your TON wallet, then press Pay again.'); return; }
+    if (!tc.wallet) { await tc.openModal(); bbSay('Connect your TON wallet, then press Pay again.'); return; }
     const acc = tonAccount();
-    if (acc.chain !== NET.tonChain) { say('#gx-bb-msg', 'Your TON wallet is on the wrong network: switch it to ' + (NET.tonChain === '-3' ? 'testnet' : 'mainnet') + '.', true); return; }
+    if (acc.chain !== NET.tonChain) { bbSay('Your TON wallet is on the wrong network: switch it to ' + (NET.tonChain === '-3' ? 'testnet' : 'mainnet') + '.', true); return; }
     const policy = POLICY || setPolicy((await api('/offers')).policy);
-    if (!policy) { say('#gx-bb-msg', POLICY_ERR || 'The swap rules could not be loaded. Try again in a minute.', true); return; }
-    if (policy.paused) { say('#gx-bb-msg', PAUSED_MSG, true); load(); return; }
+    if (!policy) { bbSay(POLICY_ERR || 'The swap rules could not be loaded. Try again in a minute.', true); return; }
+    if (policy.paused) { bbSay(pausedMsg(policy.paused), true); load(); return; }
     // the fee from the rules just loaded, not from the quote drawn before them (audit C6)
     const tip = tipOf(q.gram, policy);
     // the offer as it stands now, not as the book showed it (audit round 3, D2)
     let fresh;
     try { fresh = await api('/offers/' + encodeURIComponent(q.o.id)); }
     catch (e) {
-      if (e.status === 404) { say('#gx-bb-msg', 'This offer is no longer available. Pick another one.', true); load(); }
-      else say('#gx-bb-msg', 'The offer could not be checked just now. Try again in a moment.', true);
+      if (e.status === 404) { bbSay('This offer is no longer available. Pick another one.', true); load(); }
+      else bbSay('The offer could not be checked just now. Try again in a moment.', true);
       return;
     }
-    if (fresh.paused) { say('#gx-bb-msg', PAUSED_MSG, true); load(); return; }
+    if (fresh.paused) { bbSay(pausedMsg(fresh.paused), true); load(); return; }
     // the lock's timeout is worked out from this device's clock: one far off
     // would pay a lock the offers service refuses (audit C4)
     // 5 min: the TON wallet takes the payment for 6 min (validUntil), so a
     // clock further off could never pay (audit E, info)
     if (fresh.server_time && Math.abs(now() - Number(fresh.server_time)) > 300) {
-      say('#gx-bb-msg', 'This device\u2019s clock is ' + Math.round(Math.abs(now() - Number(fresh.server_time)) / 60) + ' min off. Set the time to automatic and try again.', true);
+      bbSay('This device\u2019s clock is ' + Math.round(Math.abs(now() - Number(fresh.server_time)) / 60) + ' min off. Set the time to automatic and try again.', true);
       return;
     }
     // held after an unclaimed answer (E1): told here, before anything is paid,
@@ -1969,17 +2040,17 @@ $('#gx-bb-pay').addEventListener('click', async function(){
     // announcement with the GRAM already locked (Pablo, #73)
     let hold;
     try { hold = await api('/holds/' + encodeURIComponent(me)); }
-    catch (e) { say('#gx-bb-msg', 'The offers service could not be reached just now. Try again in a moment.', true); return; }
+    catch (e) { bbSay('The offers service could not be reached just now. Try again in a moment.', true); return; }
     if (Number(hold && hold.hold_until) > now()) {
-      say('#gx-bb-msg', 'This address left a seller\u2019s LUNC unclaimed after an answer, so it can buy again from ' +
+      bbSay('This address left a seller\u2019s LUNC unclaimed after an answer, so it can buy again from ' +
         new Date(Number(hold.hold_until) * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) +
         '. If that was outside your control, contact support (Terms, section 11).', true);
       return;
     }
-    if (!fresh.live) { say('#gx-bb-msg', 'This offer was cancelled or is no longer shown to buyers. Pick another one.', true); load(); return; }
-    if (fresh.price !== q.o.price || fresh.maker_ton !== q.o.maker_ton) { say('#gx-bb-msg', 'The seller changed this offer. Check it again before paying.', true); load(); return; }
+    if (!fresh.live) { bbSay('This offer was cancelled or is no longer shown to buyers. Pick another one.', true); load(); return; }
+    if (fresh.price !== q.o.price || fresh.maker_ton !== q.o.maker_ton) { bbSay('The seller changed this offer. Check it again before paying.', true); load(); return; }
     if (BigInt(fresh.remaining_lunc) < q.lunc || BigInt(fresh.min_lunc) > q.lunc || Number(fresh.expires) < now() + policy.answer_window_sec) {
-      say('#gx-bb-msg', 'This offer cannot take ' + human(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); load(); return;
+      bbSay('This offer cannot take ' + amt(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); load(); return;
     }
     const secret = crypto.getRandomValues(new Uint8Array(32));
     const hash = await sha256hex(secret);
@@ -1999,7 +2070,7 @@ $('#gx-bb-pay').addEventListener('click', async function(){
     // full or blocked) would otherwise lose the secret when the page closes
     const kept = buysOf(me)[id];
     if (!kept || kept.secret !== toHex(secret) || kept.address !== lock.address) {
-      say('#gx-bb-msg', 'This browser did not keep the swap\u2019s data, so nothing was paid. Allow this site to store data (not a private window) and try again.', true);
+      bbSay('Frontier could not save the swap details on this device. No payment was made. Try again. A private browser window does not keep data.', true);
       return;
     }
     // R4-B1: register the take before paying, so the Worker announces it when
@@ -2009,7 +2080,7 @@ $('#gx-bb-pay').addEventListener('click', async function(){
     // flow: pay, then announce on return. Any other refusal stops here, before
     // any GRAM moves (Pablo, #67).
     if (policy.intent_ttl_sec && S.MNEMONIC) {
-      say('#gx-bb-msg', 'Registering your buy');
+      bbSay('Registering your buy');
       try {
         const intent = JSON.stringify({ type: 'htlc-take-intent', v: 1, network: NET.name, offer_id: q.o.id,
           ton_lock: id, taker_terra: me, lunc: String(q.lunc), ts: now() });
@@ -2020,14 +2091,14 @@ $('#gx-bb-pay').addEventListener('click', async function(){
         // pending-takes limit), would also refuse the take after paying
         if (!(e && (e.code === 'intents_full' || e.code === 'rate_limited'))) {
           saveBuyOf(me, id, { stage: 'cancelled' });
-          say('#gx-bb-msg', (e && e.message ? e.message : String(e)) + ' Nothing was paid.', true);
+          bbSay(e && (e.code === 'gram_paused' || /^the chain's burn tax is now /.test(e.message)) ? pausedMsg(e.message) : (e && e.message ? e.message : String(e)) + ' Nothing was paid.', true);
           load();
           return;
         }
         // the old flow: nothing to do now, the take is announced on return
       }
     }
-    say('#gx-bb-msg', 'Confirm the payment in your TON wallet');
+    bbSay('Confirm the payment in your TON wallet');
     // after validUntil the payment can no longer land, so the chain gives a
     // sure answer then even if the wallet's answer is lost (audit round 3, D1)
     const validUntil = now() + 360;
@@ -2051,9 +2122,12 @@ $('#gx-bb-pay').addEventListener('click', async function(){
       if (rejected) saveBuyOf(me, id, { stage: 'cancelled' });
       else { drawBuys(); watchBuys(); }
     }
-    say('#gx-bb-msg', rejected ? 'Payment cancelled in the TON wallet. Nothing was sent.'
+    bbSay(rejected ? 'Payment cancelled in the TON wallet. Nothing was sent.'
       : 'No clear answer from the TON wallet. This wallet is checking on TON whether the payment went through.', !rejected);
-  } finally { btn.disabled = false; }
+  } finally {
+    btn.disabled = false; PAYING = false; field.readOnly = false;
+    if (BUYING) redrawForm();                // also in a language chosen meanwhile
+  }
 });
 
 /* ---------- my buys ----------
@@ -2091,11 +2165,54 @@ function stepsHtml(step, big){
   return '<div class="gx-steps' + (big ? ' big' : '') + '">' + STEP_NAMES.map((n, k) =>
     '<span class="' + (k < step ? 'ok' : k === step ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
 }
-function problemHtml(b){
-  if (!b.problem) return '';
+function problemHtml(id, b){
+  const text = problemOf(id, b);
+  if (!text) return '';
   // only on testnet can the relayer address be changed (Pablo, first mainnet buy)
-  const fix = NET.name === 'testnet' && b.problem.indexOf('relayer') >= 0 ? ' <button class="gx-link gx-relay-fix" type="button">change relayer</button>' : '';
-  return '<div class="gx-problem">' + esc(b.problem) + fix + '</div>';
+  const fix = NET.name === 'testnet' && text.indexOf('relayer') >= 0 ? ' <button class="gx-link gx-relay-fix" type="button">change relayer</button>' : '';
+  return '<div class="gx-problem">' + esc(text) + fix + '</div>';
+}
+// Whether the buyer's own claim is still offered: a claim too close to the
+// end can land late and still publish the secret, so the button goes at half
+// the claim margin (30 min on mainnet, 2 min 30 s on testnet), on the
+// chain's clock once known (audit E8). The messages use the same cut (DEC13).
+function selfClaimOpen(timeout){
+  return Number(timeout) - (now() - (CHAIN_SKEW || 0)) >= CLAIM_MARGIN / 2;
+}
+// What the buyer reads when the relayer cannot take the claim (audit C011,
+// team decision DEC13 of 21 Dec 2026): "claim yourself" only while the
+// button is there; past it, that the LUNC can no longer be claimed safely and
+// when the GRAM comes back, with the next action.
+// a wallet that cannot sign here has no button either: it is told how to get one, and by when (#119 review)
+const watchClaimText = timeout => 'This wallet is watch-only here and cannot sign the claim. To claim the LUNC, import its recovery phrase on this device before ' +
+  new Date((Number(timeout) - CLAIM_MARGIN / 2) * 1000).toLocaleString() + '.';
+const gramBackText = b => ' after the TON lock ends' + (b && b.timeout ? ' (' + new Date(Number(b.timeout) * 1000).toLocaleString() + ')' : '');
+// buys whose seller's lock could not be read on the last round (this session only)
+const UNREAD = new Set();
+const UNREAD_TEXT = 'The seller\u2019s lock could not be read just now, so this still needs confirmation. Frontier reads it again in a few seconds.';
+function lateClaimText(b, timeout, withheld){
+  if (selfClaimOpen(timeout) && !canSign()) return watchClaimText(timeout) + ' Otherwise your GRAM comes back' + gramBackText(b) + '.';
+  if (selfClaimOpen(timeout)) return withheld
+    ? 'The relayer kept the secret back: a lock is too close to its end to claim safely. Claim the LUNC yourself now.'
+    : 'The seller\u2019s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
+  return 'The seller\u2019s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here. Your GRAM comes back' + gramBackText(b) + ': Frontier then shows \u201cGet my GRAM back\u201d.';
+}
+function relayerDownText(b, timeout){
+  return 'The relayer is not reachable at ' + relayerUrl() + (NET.name === 'testnet' ? '. Check its address (change relayer).' : '. Frontier keeps trying.') +
+    (!selfClaimOpen(timeout) ? ' It is too late to claim the LUNC yourself safely. If it is not claimed, your GRAM comes back' + gramBackText(b) + '.'
+      : canSign() ? ' If it stays down, claim the LUNC yourself when the button appears.'
+      : ' ' + watchClaimText(timeout) + ' If it is not claimed, your GRAM comes back' + gramBackText(b) + '.');
+}
+// What a card says about a claim in progress is worked out again at every
+// drawing, from the reason kept (claimWhy) and the same check as the button.
+// The saved text alone outlived the button when a round could not read the
+// lock: "claim yourself now" with no button left (#119 review 2). A record
+// saved before claimWhy existed is known by its words.
+function problemOf(id, b){
+  if (b.stage !== 'claiming') return b.problem || '';
+  const why = b.claimWhy || (/claim the LUNC yourself (now|when)/.test(b.problem || '') ? 'late' : '');
+  const text = why && b.terraTimeout ? (why === 'down' ? relayerDownText(b, b.terraTimeout) : lateClaimText(b, b.terraTimeout, why === 'withheld')) : b.problem || '';
+  return UNREAD.has(id) ? (text ? text + ' ' : '') + UNREAD_TEXT : text;
 }
 // the relayer is late: the buyer can claim the LUNC with this wallet's own key
 // (it needs a little LUNC for gas), while there is time left
@@ -2103,8 +2220,7 @@ function selfClaimBtn(id, b){
   if (b.stage !== 'claiming' || !canSign() || !b.terraTimeout) return '';
   const leftSec = b.terraTimeout - (now() - (CHAIN_SKEW || 0));      // on the chain's clock once known (audit E8)
   const late = now() - (b.since || now()) > 180 || leftSec < 2 * CLAIM_MARGIN;
-  // a claim too close to the end can land late and still publish the secret
-  if (!late || leftSec < CLAIM_MARGIN / 2) return '';
+  if (!late || !selfClaimOpen(b.terraTimeout)) return '';
   return '<button class="btn solid gx-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>' +
     '<p class="gx-hint">The relayer has not claimed yet. Claiming yourself costs up to ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC for gas' + (BAL !== null && BAL < BigInt(CLAIM_FEE_MAX) ? ' - you have less than that on ' + NET.chain : '') + '.</p>';
 }
@@ -2191,7 +2307,7 @@ function drawBuys(){
         : b.sellerPaid === false ? 'The seller has not received the GRAM.'
         : b.sellerPaid === 'unconfirmed' ? 'The seller\u2019s GRAM is not confirmed: Frontier stopped checking TON a day after the lock\u2019s timeout without seeing it claimed.'
         : 'The seller\u2019s GRAM: Frontier is checking TON for its claim.') + '</p>' +
-      problemHtml(b) +
+      problemHtml(id, b) +
       stepsHtml(3, true) +
       '<div class="gx-hero-links"><a href="' + NET.tonExplorer + esc(b.address) + '" target="_blank" rel="noopener">GRAM lock on TON</a>' +
       '<a href="' + NET.terraExplorer.replace(/tx\/$/, 'address/') + esc(addrOf()) + '" target="_blank" rel="noopener">Your LUNC on ' + NET.chain + '</a></div>' +
@@ -2205,7 +2321,7 @@ function drawBuys(){
       '<b class="gx-hero-big">' + human(b.lunc, 6) + ' LUNC</b>' +
       '<p class="gx-hero-sub">for ' + human(b.gram, 9) + ' GRAM</p>' +
       stepsHtml(BUY_STEP[b.stage] ?? 1, true) +
-      '<p>' + buyLine(b) + '</p>' + problemHtml(b) + selfClaimBtn(id, b) + refundBtn(id, b);
+      '<p>' + buyLine(b) + '</p>' + problemHtml(id, b) + selfClaimBtn(id, b) + refundBtn(id, b);
     hero.hidden = false;
   } else hero.hidden = true;
   paintIcons(hero);
@@ -2216,7 +2332,7 @@ function drawBuys(){
     '<div class="gx-item gx-deal">' +
       '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'GRAM' }) + iconHTML({ sym: 'LUNC' }) + '</span>' +
       '<div class="gx-l"><b>' + human(b.lunc, 6) + ' LUNC</b> for ' + human(b.gram, 9) + ' GRAM<span>' + buyLine(b) + '</span>' +
-        stepsHtml(BUY_STEP[b.stage] ?? 1) + problemHtml(b) + selfClaimBtn(id, b) + '</div>' + refundBtn(id, b) +
+        stepsHtml(BUY_STEP[b.stage] ?? 1) + problemHtml(id, b) + selfClaimBtn(id, b) + '</div>' + refundBtn(id, b) +
     '</div>').join('');
   paintIcons(box);
 }
@@ -2404,7 +2520,10 @@ async function watchBuys(){
         }
         if (b.stage === 'claiming') {
           const q = btoa(JSON.stringify({ lock: { id: b.terraLockId } }));
-          const l = (await getJSON(NET.lcd + '/cosmwasm/wasm/v1/contract/' + NET.htlc + '/smart/' + q, 8000, 1)).data || {};
+          let l;
+          try { l = (await getJSON(NET.lcd + '/cosmwasm/wasm/v1/contract/' + NET.htlc + '/smart/' + q, 8000, 1)).data || {}; }
+          catch (e) { UNREAD.add(id); throw e; }
+          if (l.status) UNREAD.delete(id); else UNREAD.add(id);
           if (l.status === 'refunded' || (l.status === 'open' && now() >= Number(l.timeout))) {
             // the LUNC was not claimed in time: the GRAM comes back after the TON timeout
             saveBuyOf(me, id, { stage: 'unanswered', problem: 'The LUNC was not claimed before the seller\u2019s lock expired. Your GRAM comes back after the TON lock\u2019s timeout.' });
@@ -2423,11 +2542,11 @@ async function watchBuys(){
             load();
           } else if (l.status === 'open' && !b.handed && !handoffLeft(l.timeout)) {
             // not handed over yet and too close to the end for the relayer (audit C011): no first handoff
-            const late = 'The seller\u2019s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.';
-            if (b.problem !== late || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: late, terraTimeout: b.terraTimeout });
+            const late = lateClaimText(b, l.timeout, false);
+            if (b.problem !== late || b.claimWhy !== 'late' || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: late, claimWhy: 'late', terraTimeout: b.terraTimeout });
           } else if (l.status === 'open') {
             // the relayer finishes it; a repeated /claim with the same pair is answered, not doubled
-            let problem = null;
+            let problem = null, why = null;
             try {
               // 15 s at most: a relayer that never answers must not hold the round (audit B13)
               const r = await fetch(relayerUrl() + '/claim', { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -2437,12 +2556,12 @@ async function watchBuys(){
               else {
                 // the relayer kept the secret back: say so (audit B10)
                 let j = null; try { j = await r.json(); } catch (e) {}
-                if (j && j.withheld) problem = 'The relayer kept the secret back: a lock is too close to its end to claim safely. If time is left, claim the LUNC yourself; otherwise both sides go back at their timeouts.';
+                if (j && j.withheld) { problem = lateClaimText(b, l.timeout, true); why = 'withheld'; }
                 // the relayer holds the pair from here: repeats are answered from its store
                 if (!b.handed) { saveBuyOf(me, id, { handed: true }); b.handed = true; }
               }
-            } catch (e) { problem = 'The relayer is not reachable at ' + relayerUrl() + (NET.name === 'testnet' ? '. Check its address (change relayer).' : '. Frontier keeps trying; if it stays down, claim the LUNC yourself when the button appears.'); }
-            if (problem !== (b.problem || null) || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: problem, terraTimeout: b.terraTimeout });
+            } catch (e) { problem = relayerDownText(b, l.timeout); why = 'down'; }
+            if (problem !== (b.problem || null) || why !== (b.claimWhy || null) || b.terraTimeout !== all[id].terraTimeout) saveBuyOf(me, id, { problem: problem, claimWhy: why, terraTimeout: b.terraTimeout });
           }
         } else if (b.stage === 'refunding') {
           const n = await readLock(NET.tonApi, id, NET.tonCodeHash);
@@ -2462,7 +2581,7 @@ showRelayer();
 $('#gx-relay-edit').hidden = NET.name !== 'testnet';
 $('#gx-relay-edit').addEventListener('click', function(){
   if (NET.name !== 'testnet') return;
-  const v = prompt('Relayer address (https://...)', relayerUrl());
+  const v = prompt(ask('Relayer address (https://...)'), relayerUrl());
   if (v === null) return;
   try {
     // an empty answer goes back to the pinned address
@@ -2678,4 +2797,4 @@ async function terraPolicy(){
   return POLICY;
 }
 export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
-  relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, LABS };
+  relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS };

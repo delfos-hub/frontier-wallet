@@ -217,6 +217,9 @@ function libs(){
   const A = C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.App;
   if (!A) return;
   A.addListener('backButton', () => {
+    // a page tutorial covers everything: Back only closes it, like Escape (tours.js)
+    const tour = document.querySelector('#page-tour[open]');
+    if (tour) { tour.dispatchEvent(new Event('cancel', { cancelable: true })); return; }
     const sheet = document.querySelector('.sw-sheet:not([hidden]) .sw-x');
     if (sheet) { sheet.click(); return; }
     if (modal()) { closeModal(); return; }
@@ -229,7 +232,14 @@ function libs(){
   });
 })();
 
-export { $, $$, base, bip32, bip39, buzz, dropKeyboard, go, libs, report, ripe, sha, tap, tg };
+// The text of a native confirm() or prompt(), in the interface's language.
+// They are not in the page, so i18n.js cannot translate them after the fact;
+// it sets ask.in when it loads, last (app.js). Values ({a}) go in as they
+// are: a wallet named "Send" keeps its name.
+// scope: its "scope|text" key first, the plain key when there is none.
+const ask = (text, values = {}, scope = '') => (ask.in ? ask.in(text, scope) : text).replace(/\{(\w+)\}/g, (x, n) => (n in values ? String(values[n]) : x));
+
+export { ask, $, $$, base, bip32, bip39, buzz, dropKeyboard, go, libs, report, ripe, sha, tap, tg };
 
 // A sheet open anywhere hides the tab bar. Most sheets live inside a screen,
 // and a screen is its own layer under the bar, so the bar covered the bottom

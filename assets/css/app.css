@@ -2381,6 +2381,7 @@ html.dk #home-acts .act-p2p:hover .ai-c2{animation:ai-passL 1.6s ease-in-out inf
 @keyframes ai-passR{0%{transform:translateX(-4px);opacity:0}20%,80%{opacity:1}100%{transform:translateX(4px);opacity:0}}
 @keyframes ai-passL{0%{transform:translateX(4px);opacity:0}20%,80%{opacity:1}100%{transform:translateX(-4px);opacity:0}}
 html.dk #home-acts .p2p-w{display:inline}
+html.dk #home-acts .p2p-s{display:none}
 html.dk #home-acts .p2p-t{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 html.dk #home-acts .p2p-t b{font-size:16px;font-weight:700}
 html.dk #home-acts .p2p-t small{display:block;font-size:12px;color:rgba(255,255,255,.78);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -3797,12 +3798,21 @@ html.dk .br-net{width:66px;flex:none}
 .br-h2 span{font-size:22px;font-weight:700}
 .br-h2 em{font-style:normal;font-size:11px;padding:2px 8px;border-radius:999px;background:#1a2140;color:#AAB3CF}
 #br-routes{display:flex;flex-direction:column;gap:10px}
-.br-rt{display:flex;align-items:center;gap:12px;height:66px;padding:0 14px;border-radius:12px;background:#12182A;border:1px solid rgba(90,115,170,.25)}
+.br-rt{display:flex;align-items:center;gap:12px;min-height:66px;padding:9px 14px;border-radius:12px;background:#12182A;border:1px solid rgba(90,115,170,.25)}
 .br-rt>img{width:40px;height:40px;border-radius:50%}
 .br-rt div{flex:1;min-width:0}.br-rt b{display:block}.br-rt div span{display:block;font-size:12px;color:#7F93B8;margin-top:2px}
+.br-rt div .br-rt-at{font-size:11px;color:#6F84A8}.br-rt div .br-rt-at:empty{display:none}
 .br-rt-n{display:flex;gap:4px}.br-rt-n .br-chain{width:22px;height:22px}
 .br-chain{display:block;border-radius:50%;flex:none}
 .br-net .br-chain{filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
+.br-off .br-seg,.br-off .br-row2,.br-off .br-rcpt,.br-off .br-tiles,.br-off .br-cost,.br-off .br-go{display:none}
+.br-off .br-acts{grid-template-columns:minmax(0,1fr)}
+.br-off .br-form-t{flex:1;min-width:0}.br-off .br-form-t b{white-space:normal;overflow-wrap:anywhere}
+@media (max-width:600px){.br-off .br-form-top{flex-wrap:nowrap}}
+@media (max-width:360px){.br-off .br-form-t b{font-size:16.5px}}
+@media (max-width:600px){.br-off .br-form-top .br-pill,.br-off .br-rt .br-pill{display:none}}
+.br-stop{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:12px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.4)}
+.br-stop p{margin:0;font-size:13.5px;line-height:1.55;color:#FDE7C2}
 .br-foot{font-size:11.5px;line-height:1.55;color:#6F84A8;margin:0 4px}
 @media (max-width:600px){.br-tiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.br-acts,.br-row2{grid-template-columns:minmax(0,1fr)}
   .br-route{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;width:100%}
@@ -3870,3 +3880,78 @@ html.dk .br-net{width:66px;flex:none}
 .pinbox:focus-within{border-color:rgba(123,92,255,.75);box-shadow:0 0 0 3px rgba(123,92,255,.16)}
 .pinbox:focus-within .pindot:not(.on):first-child,
 .pinbox:focus-within .pindot.on+.pindot:not(.on){border-color:var(--accent);box-shadow:0 0 0 3px rgba(123,92,255,.18)}
+
+/* Page tutorials. The invitation is part of the layout, not a layer over
+   the wallet. Narrow windows and phones get a separate row for the choices. */
+.tour-invite:not([hidden]){display:flex;align-items:center;gap:8px;flex:none;margin:0 0 16px;
+  padding:7px 12px 7px 7px;border-radius:16px;border:1px solid rgba(123,135,255,.32);
+  background:linear-gradient(110deg,rgba(123,92,255,.18),rgba(22,35,67,.85))}
+.tour-invite button,#page-tour button{min-width:0;min-height:42px;padding:6px 10px;
+  background:transparent;border:0;border-radius:11px;color:#cad7f6;
+  font-family:inherit;font-weight:600;font-size:13px;line-height:1.35;cursor:pointer;overflow-wrap:anywhere}
+.tour-invite .tour-start,#page-tour #tour-next{color:white;background:linear-gradient(115deg,#4932bf,#6642e9);
+  font-size:14px;font-weight:700}
+.tour-invite .tour-start{display:flex;align-items:center;justify-content:center;gap:10px;margin-right:auto;padding:8px 16px}
+.tour-start svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;
+  stroke-linejoin:round;flex:none}
+.tour-start svg:last-child{width:17px}
+.tour-invite .tour-off,#page-tour .tour-off{color:#adbddd}
+.tour-invite button:focus-visible,#page-tour button:focus-visible,#set-tours:focus-visible{outline:2px solid #65ecff;outline-offset:-2px}
+@media (hover:hover){
+  :is(.tour-invite,#page-tour) button:enabled:hover{background-color:rgba(160,170,255,.13);color:#fff;filter:brightness(1.15)}
+}
+@media (max-width:1099px){
+  .tour-invite:not([hidden]){display:grid;grid-template-columns:2fr 3fr;padding:7px 7px 2px;gap:2px}
+  .tour-invite .tour-start{grid-column:1/-1;width:100%}
+  .tour-invite :is(.tour-skip,.tour-off){padding-inline:3px}
+}
+html.dk :is(#st-receive,#st-swap,#st-send,#st-tsend,#st-p2p,.br-form) .tour-invite:not([hidden]){
+  flex-wrap:wrap;justify-content:center;gap:2px;padding:7px 7px 2px}
+html.dk :is(#st-receive,#st-swap,#st-send,#st-tsend,#st-p2p,.br-form) .tour-start{flex:1 0 100%}
+.br-form .tour-invite{margin-bottom:0}
+#set-tours[aria-checked="true"] .st-val{color:#79eaff}
+
+body.touring{overflow:hidden}
+body.touring .to-top,html:not(.dk) body.touring #tabs{visibility:hidden}
+#page-tour{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;overflow:hidden;
+  overscroll-behavior:contain;border:0;background:transparent;color:var(--text);--shade:0 0 0 160vmax rgba(3,6,20,.76)}
+#page-tour:not([open]){display:none}
+#page-tour::backdrop{background:transparent}
+.tour-area{position:absolute;inset:calc(12px + var(--pad-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px))}
+.tour-spot{position:absolute;pointer-events:none;border-radius:16px;border:2px solid #69eaff;
+  box-shadow:0 0 18px rgba(0,212,255,.35),var(--shade)}
+.tour-card{position:absolute;width:min(100%,372px);max-height:100%;overflow:auto;overscroll-behavior:contain;
+  padding:18px 18px 6px;border-radius:20px;border:1px solid rgba(154,154,255,.56);overflow-wrap:anywhere;
+  background:radial-gradient(90% 80% at 0% 0%,rgba(124,92,255,.18),transparent),linear-gradient(145deg,#191f48,#0e132b);
+  box-shadow:0 16px 50px -12px rgba(0,0,0,.7)}
+.tour-spot[hidden]+.tour-card{box-shadow:var(--shade)}
+.tour-count,.tour-actions,.tour-options{display:flex;align-items:center;gap:10px}
+.tour-count{color:#9df1ff;font-size:12px;font-weight:700;letter-spacing:.03em}
+#tour-progress{appearance:none;flex:1;min-width:0;height:4px;border:0;border-radius:4px;overflow:hidden;
+  background:#394064;color:#65ecff}
+#tour-progress::-webkit-progress-bar{background:transparent}
+#tour-progress::-webkit-progress-value{background:linear-gradient(90deg,#937cff,#65ecff)}
+#tour-progress::-moz-progress-bar{background:#65ecff}
+#tour-title{font-size:20px;line-height:1.2;color:#fff;margin:12px 0 6px}
+#tour-text{font-size:15px;line-height:1.5;color:#d4def8}
+.tour-actions{margin-top:16px}
+.tour-actions button{flex:1}
+#page-tour #tour-back{border:1px solid #59608a}
+#tour-back:disabled{opacity:.42;cursor:default}
+.tour-options{justify-content:space-between;margin:4px -6px 0;gap:2px}
+#page-tour .tour-options button{padding-inline:6px;font-size:12px}
+@media (max-height:480px),(max-width:350px){
+  .tour-card{padding:12px 14px 4px}
+  #tour-title{margin:6px 0 4px;font-size:18px}
+  #tour-text{font-size:14px;line-height:1.4}
+  .tour-actions{margin-top:10px}
+}
+@media (max-height:480px) and (min-width:540px){
+  .tour-area{inset-block:calc(8px + var(--pad-top,0px)) calc(8px + env(safe-area-inset-bottom,0px))}
+  .tour-card{display:grid;grid-template-columns:2fr 3fr;gap:5px 14px;width:min(100%,600px);padding-block:7px}
+  .tour-card [aria-live]{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:3px 14px}
+  .tour-count{flex:1;min-width:150px}
+  #tour-title{order:-1;margin:0}
+  #tour-text{width:100%}
+  .tour-actions,.tour-options{margin:0}
+}
