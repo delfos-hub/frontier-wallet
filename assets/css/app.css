@@ -3799,6 +3799,9 @@ html.dk .br-net{width:66px;flex:none}
 .br-net .br-chain{filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
 .br-off .br-seg,.br-off .br-row2,.br-off .br-rcpt,.br-off .br-tiles,.br-off .br-cost,.br-off .br-go{display:none}
 .br-off .br-acts{grid-template-columns:minmax(0,1fr)}
+.br-off .br-form-t{flex:1;min-width:0}.br-off .br-form-t b{white-space:normal;overflow-wrap:anywhere}
+@media (max-width:600px){.br-off .br-form-top{flex-wrap:nowrap}}
+@media (max-width:360px){.br-off .br-form-t b{font-size:16.5px}}
 @media (max-width:600px){.br-off .br-form-top .br-pill,.br-off .br-rt .br-pill{display:none}}
 .br-stop{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:12px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.4)}
 .br-stop p{margin:0;font-size:13.5px;line-height:1.55;color:#FDE7C2}

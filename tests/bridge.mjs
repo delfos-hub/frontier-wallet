@@ -291,6 +291,26 @@ ok('MAX is drawn through maxOff', /mx\.disabled = maxOff\(F, quoteKey\(\), balRe
   ok('the next day the time has its date', /Dec 24/.test(w.at()[0]), w.at()[0]);
   w = run(); w.readRoutes(); w.readRoutes(); const old = w.asked.splice(0, 2); await w.answer(5000000n, 6000000n); old[0].yes(1000000n); old[1].yes(1000000n); await new Promise(z => setTimeout(z));
   ok('a late answer of an older read is dropped', /^5 LUNC/.test(w.text()[0]) && /^6 USTC/.test(w.text()[1]), w.text().join());
+  // one read per coin at a time, bounded; closing ends it without a false "Unavailable" (#129 review)
+  {
+    const bankOf = lift('async function bankOf('), reqs = [], limits = [];
+    const rows = ['LUNC', 'USTC'].map(tok => { const v = {}, at = {}; return { dataset: { tok }, v, querySelector: q => (q === '.br-rt-v' ? v : at) }; });
+    const box = { children: rows, querySelectorAll: () => rows };
+    const fetchStub = (u, o) => new Promise((yes, no) => { const q = { luna: /uluna/.test(u), live: true, yes: v => { q.live = false; yes({ ok: true, json: async () => ({ balance: { denom: q.luna ? 'uluna' : 'uusd', amount: v } }) }); } }; o.signal.addEventListener('abort', () => { q.live = false; no(new Error('aborted')); }); reqs.push(q); });
+    const M = new Function('$', 'fetch', 'LCD', 'formatRaw', 'currentLang', 'ROUTES', 'CHAINS', 'PAUSED', 'document', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
+      [bankOf, lift('const DEC ='), lift('const showRaw ='), lift('const fromMicroWhole ='), lift('function gate('), src.slice(src.indexOf('const RES = {'), src.indexOf('/* ---------- the banner carousel'))].join('\n') + '\nreturn { watchRoutes, readRoutes };')(
+      () => box, fetchStub, 'L', formatRaw, () => 'en', { LUNC: { denom: 'uluna' }, USTC: { denom: 'uusd' } }, {}, true, { hidden: false }, () => 1, () => {}, f => { limits.push(f); return limits.length; }, () => {});
+    const settle = () => new Promise(z => setTimeout(z, 5)), live = l => reqs.filter(q => q.live && q.luna === l).length;
+    M.watchRoutes(true);
+    for (let i = 0; i < 3; i++) { await settle(); reqs.filter(q => q.live && !q.luna).forEach(q => q.yes('94000000')); await settle(); M.readRoutes(); }
+    ok('LUNC held open over four reads: one is pending, not four', live(true) === 1 && live(false) === 1, live(true) + ' ' + live(false));
+    ok('USTC goes on meanwhile', rows[1].v.textContent === '94 USTC locked on Terra Classic', rows[1].v.textContent);
+    limits.slice(-2).forEach(f => f()); await settle();
+    ok('a read that takes too long is ended: Unavailable', live(true) === 0 && rows[0].v.textContent === 'Unavailable' && rows[1].v.textContent === 'Unavailable', rows[0].v.textContent);
+    M.readRoutes(); await settle(); reqs.filter(q => q.live).forEach(q => q.yes('5000000')); await settle();
+    M.readRoutes(); await settle(); M.watchRoutes(false); await settle();
+    ok('closing ends the reads, and the last figures stay', live(true) + live(false) === 0 && rows[0].v.textContent === '5 LUNC locked on Terra Classic', rows[0].v.textContent);
+  }
   ok('read when the section opens, stopped when it closes', /railH\(\); watchRoutes\(true\);/.test(src) && /adsOut\(\); watchRoutes\(false\);/.test(src));
 }
 

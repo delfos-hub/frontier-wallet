@@ -64,8 +64,8 @@ async function smartQ(contract, msg){
   if (!r.ok) throw new Error('query ' + r.status);
   return (await r.json()).data;
 }
-async function bankOf(addr, denom){
-  const r = await fetch(LCD + '/cosmos/bank/v1beta1/balances/' + addr + '/by_denom?denom=' + denom);
+async function bankOf(addr, denom, signal){
+  const r = await fetch(LCD + '/cosmos/bank/v1beta1/balances/' + addr + '/by_denom?denom=' + denom, signal ? { signal } : undefined);
   if (!r.ok) throw new Error('bank ' + r.status);
   // an account with none is answered with an explicit "0": anything else that
   // is not an amount of this coin is no reading, never a zero (#127 review)
@@ -377,11 +377,18 @@ function drawRoutes(){
     el.querySelector('.br-rt-at').textContent = readText(r, Date.now(), currentLang());
   });
 }
+// One read per coin at a time, for at most RES_WAIT, answer body included: a
+// newer one ends the older, and so does closing the section (#129 review)
+const RES_WAIT = 15000, RES_CTL = {};
 async function readRoutes(){
   const t = RES_READ.take('routes');
   await Promise.all(Object.keys(RES).map(async tok => {
     let raw = null;
-    try { raw = await bankOf(ROUTES[tok].warp, ROUTES[tok].denom); } catch (e) {}
+    if (RES_CTL[tok]) RES_CTL[tok].abort();
+    const c = RES_CTL[tok] = new AbortController(), stop = setTimeout(() => c.abort(), RES_WAIT);
+    try { raw = await bankOf(ROUTES[tok].warp, ROUTES[tok].denom, c.signal); } catch (e) {}
+    clearTimeout(stop);
+    if (RES_CTL[tok] === c) delete RES_CTL[tok];
     if (!RES_READ.ok(t, 'routes')) return;                  // a newer read is under way
     const r = RES[tok];
     if (raw === null) r.state = 'error';
@@ -392,7 +399,12 @@ async function readRoutes(){
 let resTimer = null;
 function watchRoutes(on){
   clearInterval(resTimer); resTimer = null;
-  if (!on) return;
+  if (!on) {
+    // a read cut off by closing says nothing about the reserve: its answer is dropped
+    RES_READ.take('closed');
+    Object.values(RES_CTL).forEach(c => c.abort());
+    return;
+  }
   readRoutes();
   resTimer = setInterval(() => { if (!document.hidden) readRoutes(); }, 60000);
 }
