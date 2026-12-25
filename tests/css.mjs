@@ -37,5 +37,7 @@ for (let i = 1; i < L.length; i++) {
   if (/^\s*(html|body|@|\.|#|:)/.test(L[i]) && /[;:]\s*$/.test(L[i - 1]) && !/[{}]\s*$/.test(L[i - 1])) cut.push(i + 1);
 }
 ok('no rule cut in half (a selector right after an unfinished declaration line)', cut.length === 0, 'at line ' + cut.join(', '));
+// .btn sets display, so the hidden attribute needs its own rule
+ok('a hidden .btn is not shown', /^\.btn\[hidden\]\{display:none\}/m.test(t));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
