@@ -1275,6 +1275,11 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
       <b class="st-val" id="lang-cur" data-no-i18n>English</b>
       <svg class="st-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
     </button>
+    <button class="st-row" id="set-tours" type="button" role="switch" aria-checked="true" aria-labelledby="tour-label" aria-describedby="tour-hint" data-i18n-scope="tour" hidden>
+      <svg class="st-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14M6 9h2m8 0h2M6 13h2m8 0h2"/></svg>
+      <span class="st-txt"><b id="tour-label">Page tutorials</b><small id="tour-hint"></small></span>
+      <b class="st-val" id="tour-state" aria-hidden="true">On</b>
+    </button>
     <button class="st-row" id="set-sync" type="button">
       <svg class="st-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 0 1 12.8-5.3L19.5 9"/><path d="M19.5 4.5V9H15"/><path d="M19.5 12a7.5 7.5 0 0 1-12.8 5.3L4.5 15"/><path d="M4.5 19.5V15H9"/></svg>
       <span class="st-txt"><b>Sync favorites</b><small>Encrypted, between your devices</small></span>
@@ -1397,6 +1402,39 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
   <button class="btn solid" data-go="welcome">Start over</button>
 </section>
 
+<!-- Only accepting the inline invitation opens a dialog. Its controls never
+     activate the wallet underneath, including a desktop window or P2P frame. -->
+<template id="tour-invite">
+  <div class="tour-invite" data-i18n-scope="tour" data-no-swipe hidden>
+    <button type="button" class="tour-start">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14M6 9h2m8 0h2M6 13h2m8 0h2"/></svg>
+      <span>Start tutorial</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+    </button>
+    <button type="button" class="tour-skip">Skip this page</button>
+    <button type="button" class="tour-off">Turn off all tutorials</button>
+  </div>
+</template>
+<dialog id="page-tour" aria-labelledby="tour-title" aria-describedby="tour-count tour-text" data-i18n-scope="tour" data-no-swipe>
+  <div class="tour-area">
+    <div class="tour-spot" aria-hidden="true" hidden></div>
+    <div class="tour-card">
+      <div aria-live="polite" aria-atomic="true">
+        <div class="tour-count"><span id="tour-count"></span><progress id="tour-progress" aria-hidden="true"></progress></div>
+        <h2 id="tour-title"></h2>
+        <p id="tour-text"></p>
+      </div>
+      <div class="tour-actions">
+        <button type="button" id="tour-back">Back</button>
+        <button type="button" id="tour-next" autofocus>Next</button>
+      </div>
+      <div class="tour-options">
+        <button type="button" class="tour-skip">Skip this page</button>
+        <button type="button" class="tour-off">Turn off all tutorials</button>
+      </div>
+    </div>
+  </div>
+</dialog>
 <script src="vendor/telegram-web-app.js"></script>
 <!-- Wallet-wide notification card (notify.js) -->
 <div class="nt-card" id="nt-card" hidden>
@@ -1428,6 +1466,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 <script type="module" src="assets/js/bridge.js"></script>
 <script type="module" src="assets/js/stake.js"></script>
 <script type="module" src="assets/js/fav.js"></script>
+<script type="module" src="assets/js/tours.js"></script>
 <script type="module" src="assets/js/desktop.js"></script>
 </body>
 </html>
