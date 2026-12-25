@@ -145,6 +145,57 @@ try {
   await page.waitForSelector('#st-receive.on:not(.as-modal)');
   await click('#st-receive .back');
   ok('Home does not repeat after the window becomes a full page', !await shown('#st-home .tour-invite'));
+
+  group('Android system bars and Back');
+  // Capacitor supplies insets even when the WebView reports zero in env().
+  // Exercise the real Back listener in shell.js, including after a rotation.
+  await page.addInitScript(() => {
+    window.Capacitor = { isNativePlatform: () => true, Plugins: { App: {
+      addListener(name, fn){ if (name === 'backButton') window.androidBack = fn; },
+      minimizeApp(){ window.minimized = true; },
+    } } };
+  });
+  const insets = values => page.evaluate(values => {
+    for (const [edge, px] of Object.entries(values)) {
+      document.documentElement.style.setProperty('--safe-area-inset-' + edge, px + 'px');
+    }
+  }, values);
+  const inside = values => page.evaluate(({ top, right, bottom, left }) =>
+    ['.tour-area', '.tour-card', '.tour-spot'].every(sel => {
+      const r = document.querySelector(sel).getBoundingClientRect();
+      return r.width > 0 && r.left >= left && r.top >= top &&
+        r.right <= innerWidth - right && r.bottom <= innerHeight - bottom;
+    }), values);
+  const androidBack = () => page.evaluate(() => window.androidBack({ canGoBack: false }));
+  const portrait = { top: 24, right: 0, bottom: 48, left: 0 };
+  const landscape = { top: 24, right: 48, bottom: 0, left: 28 };
+  await page.evaluate(() => localStorage.removeItem('fw:tours'));
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await ready();
+  await insets(portrait);
+  await start('home');
+  for (let i = 0; i < 3; i++) await click('#tour-next');
+  await aligned('#hm-seg');
+  ok('the last step clears the Android navigation bar', await inside(portrait));
+  await page.setViewportSize({ width: 640, height: 360 });
+  await insets(landscape);
+  await aligned('#hm-seg');
+  ok('rotation keeps the card clear of the cutout and side buttons', await inside(landscape));
+  const flipped = { ...landscape, left: landscape.right, right: landscape.left };
+  await insets(flipped);
+  await aligned('#hm-seg');
+  ok('the highlight follows a change of side without a resize', await inside(flipped));
+  await androidBack();
+  ok('Back closes a tutorial on Home without minimizing the app',
+    !await shown('#page-tour') && await shown('#st-home.on') && !await page.evaluate(() => window.minimized));
+  await click('#act-recv');
+  await start('receive');
+  await androidBack();
+  ok('the first Back leaves Receive open', !await shown('#page-tour') && await shown('#st-receive.on'));
+  await androidBack();
+  ok('the next Back returns to Home without repeating its invitation',
+    await shown('#st-home.on') && !await shown('#st-home .tour-invite'));
   ok('no uncaught errors', !errors.length && !await shown('.crash.on'), errors.join(', '));
 } finally { await browser.close(); }
 report();

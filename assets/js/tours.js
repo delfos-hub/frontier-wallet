@@ -158,10 +158,12 @@ function position(area, card, spot, target){
       place(x, start - gap - height);
     }
   }
-  if (end <= start) return center();
+  // A full-width control can extend behind the system buttons in landscape.
+  const x1 = Math.max(a.left, r.left), x2 = Math.min(a.right, r.right);
+  if (end <= start || x2 <= x1) return center();
   Object.assign(spot.style, {
-    top: start - a.top - 5 + 'px', left: r.left - a.left - 5 + 'px',
-    width: r.width + 10 + 'px', height: end - start + 10 + 'px',
+    top: start - a.top - 5 + 'px', left: x1 - a.left - 5 + 'px',
+    width: x2 - x1 + 10 + 'px', height: end - start + 10 + 'px',
   });
   spot.hidden = false;
 }
@@ -310,6 +312,8 @@ function install(){
   });
   function watch(){
     for (const el of [area, card, active]) sizes.observe(el);
+    // Capacitor can swap left and right insets without resizing the viewport.
+    changes.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
     for (const el of document.querySelectorAll(interrupts)) {
       changes.observe(el, { attributes: true, attributeFilter: ['hidden'] });
     }
