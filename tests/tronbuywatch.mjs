@@ -12,6 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
+import { pauseWords } from './pausewords.mjs';
 import { parse, translator } from './minidom.mjs';
 
 const SRC = path.resolve('assets/js');
@@ -61,8 +62,8 @@ function load(env){
     currentLang: () => env.lang || 'en', formatRaw: env.formatRaw || (r => String(r)),
     // the buyer's own buys from the service (audit C020/C036): none unless the case gives some
     api: async (p, b) => { if (/^\/tron\/takes\?taker=/.test(p)) { if (env.buysList) return env.buysList(p); return { buys: [] }; } if (!env.api) throw new Error('no api in this test'); return env.api(p, b); }, consent: env.consent || (async () => null), say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
-    needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => ({}), taxBpsFor: async () => 0,
-    PAUSED_MSG: '', LABS: false, clockProblem: env.clockProblem || (async () => ''), feeFor: async () => null, feeLine: () => [],
+    needTerms: async () => true, relayerUrl: () => 'https://relayer.test', terraPolicy: async () => env.terra || {}, taxBpsFor: async () => 0,
+    pausedMsg: pauseWords().pausedMsg, pairNotice: pauseWords((id, t) => { el(id.replace('#', '')).textContent = t || ''; }).pairNotice, LABS: false, clockProblem: env.clockProblem || (async () => ''), feeFor: async () => null, feeLine: () => [],
     pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, solidLockState: env.solidLockState || env.lockState, tronLockIdOf: env.lockIdOf || REAL_HTLC.lockIdOf, tronTakeRefOf: REAL_HTLC.takeRefOf, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
     localStorage, document: { addEventListener(n, f){ (env.heard = env.heard || {})[n] = f; }, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: f => { (env.later = env.later || []).push(f); return 0; },
@@ -600,7 +601,14 @@ group('#86 item 4: no Tron payment without a registered buy, and the pause read 
   const refuse = (code, message, status = 503) => async () => { throw Object.assign(new Error(message), { code, status }); };
 
   let r = await run({ fresh: offer({ paused: 'new USDT deals are paused for now; deals already started finish as usual' }) });
-  ok('the Tron pause on the offer: stopped before registering or signing', !r.asked.includes('/tron/intents') && !r.signed.length && /New USDT buys are paused: new USDT deals are paused for now/.test(r.msg) && /Nothing was paid/.test(r.msg), r.msg);
+  ok('the Tron pause on the offer: stopped before registering or signing', !r.asked.includes('/tron/intents') && !r.signed.length && r.msg === 'New USDT swaps are paused for now. Swaps already started finish as usual. Nothing was paid.', r.msg);
+  ok('and the notice above the form says it too', r.E.el('tr-notice').textContent === 'New USDT swaps are paused for now. Swaps already started finish as usual.', r.E.el('tr-notice').textContent);
+  r = await run({ fresh: offer({ paused: 'GRAM maintenance while reviewing burn tax' }) });
+  ok('the operator\u2019s own words are kept, a tax they mention is no tax change', r.msg === 'New USDT buys are paused: GRAM maintenance while reviewing burn tax. Nothing was paid.', r.msg);
+  r = await run({ fresh: offer({ paused: "the chain's burn tax is now 100 bps but this service is set for 150; new offers and takes are paused until it is updated" }) });
+  ok('a real tax change stops USDT, from the Tron side\u2019s own answer', !r.signed.length && /burn tax changed and the service is being updated/.test(r.msg), r.msg);
+  r = await run({ terra: { paused: 'GRAM maintenance while reviewing burn tax' } });
+  ok('GRAM paused alone, whatever its words: USDT goes on (#128 review)', r.asked.includes('/tron/intents') && r.signed.length >= 1 && r.E.el('tr-notice').textContent === '', r.msg);
 
   r = await run({ mnemonic: null });
   ok('no recovery phrase open: no buy registered, nothing signed', !r.asked.includes('/tron/intents') && !r.signed.length && /Open the wallet with your PIN first/.test(r.msg), r.msg);
@@ -1604,7 +1612,7 @@ group('#123 review 2: another language on an open offer keeps the amount and wha
   {
     const w = await mk({}), tr = await translator(SRC), en = w.E.el('tr-bb-range').textContent;
     const line = l => { const d = parse('<p>x</p>'); d.texts[0].nodeValue = en; return tr(d, l).all()[0]; };
-    ok('the limits, in English', /^From [\d.,]+ to [\d.,]+ LUNC$/.test(en) && /'From ' \+ human\(o\.min_lunc, 6\) \+ ' to ' \+ human\(o\.max_lunc, 6\) \+ ' LUNC'/.test(fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8')), en);
+    ok('the limits, in English', /^From [\d.,]+ to [\d.,]+ LUNC$/.test(en) && /'From ' \+ amt\(o\.min_lunc, 6\) \+ ' to ' \+ amt\(o\.max_lunc, 6\) \+ ' LUNC'/.test(fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8')), en);
     const nums = en.match(/[\d][\d.,]*/g);
     ok('and in the five others, with both numbers', ['ru', 'fr', 'it', 'es', 'tr'].every(l => line(l) !== en && nums.every(n => line(l).includes(n))) && line('fr') === 'De ' + nums[0] + ' \u00e0 ' + nums[1] + ' LUNC', line('fr'));
   }

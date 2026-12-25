@@ -247,6 +247,8 @@ ok('MAX is drawn through maxOff', /mx\.disabled = maxOff\(F, quoteKey\(\), balRe
   ok('(not paused, both are)', await go(false) === 2);
   ok('the notice says what happened, and that the wallet is not affected', /class="br-stop" role="note"/.test(src) && /reserve behind this bridge on Terra Classic was found empty/.test(src) && /in your own wallet on Terra Classic are not affected/.test(src));
   ok('no fixed text promises the backing any more, paused or not', !/1:1|backed/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')));
+  ok('nor in the dictionary', !/1:1|1 a 1|1 pour 1/.test(fs.readFileSync(path.resolve('assets/js/i18n-dict.js'), 'utf8')));
+  ok('paused: no word of a transfer to come', /PAUSED \? 'No transfers yet from this wallet' : 'A transfer you send/.test(src));
   ok('the form is disabled, not only hidden', /if \(PAUSED\) sec\.querySelectorAll\('\.br-form input, \.br-form button'\)/.test(src));
   const { DICT } = await import('../assets/js/i18n-dict.js');
   const texts = ['Transfers are paused', 'Paused', 'LUNC and USTC, every network', 'Hyperlane routes between Terra Classic and other networks'].concat(

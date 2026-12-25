@@ -1196,7 +1196,7 @@ Object.assign(EXTRA, {
   'bridge|Destination network': ['Сеть назначения', 'Réseau de destination', 'Rete di destinazione', 'Red de destino', 'Hedef ağ'],
   'bridge|Token': ['Токен', 'Jeton', 'Token', 'Token', 'Token'],
   'bridge|MAX': ['МАКС.', 'MAX.', 'MAX', 'MÁX.', 'MAKS.'],
-  'bridge|Hyperlane warp route · arrives as {a} (Hyperlane synthetic, 1:1 backed) on {b}': ['Маршрут Hyperlane · в сети {b} вы получите синтетический {a} с обеспечением 1:1', 'Itinéraire Hyperlane · Vous recevrez sur {b} la version synthétique de {a}, adossée à l’actif d’origine dans un rapport de 1 pour 1.', 'Percorso Hyperlane · Su {b} riceverai la versione sintetica di {a}, coperta 1 a 1 dall’asset originale.', 'Ruta Hyperlane · Recibirás en {b} la versión sintética de {a}, respaldada en proporción 1 a 1 por el activo original.', 'Hyperlane rotası · {b} ağında asıl varlıkla 1:1 desteklenen sentetik {a} alacaksınız.'],
+  'bridge|Hyperlane warp route · arrives as {a} (Hyperlane synthetic) on {b}': ['Маршрут Hyperlane · в сети {b} вы получите синтетический {a}', 'Itinéraire Hyperlane · Vous recevrez sur {b} la version synthétique de {a}.', 'Percorso Hyperlane · Su {b} riceverai la versione sintetica di {a}.', 'Ruta Hyperlane · Recibirás en {b} la versión sintética de {a}.', 'Hyperlane rotası · {b} ağında sentetik {a} alacaksınız.'],
   'bridge|Recipient on {a}': ['Получатель в сети {a}', 'Destinataire sur {a}', 'Destinatario su {a}', 'Destinatario en {a}', '{a} ağındaki alıcı'],
   'bridge|0x… address on {a}': ['Адрес 0x… в сети {a}', 'Adresse 0x… sur {a}', 'Indirizzo 0x… su {a}', 'Dirección 0x… en {a}', '{a} ağında 0x… adresi'],
   'bridge|Solana address': ['Адрес Solana', 'Adresse Solana', 'Indirizzo Solana', 'Dirección de Solana', 'Solana adresi'],
@@ -1428,6 +1428,15 @@ Object.assign(EXTRA, {
 // The limits of an offer, GRAM and USDT (#123 follow-up).
 Object.assign(EXTRA, {
   'From {a} to {b} LUNC': ['От {a} до {b} LUNC', 'De {a} à {b} LUNC', 'Da {a} a {b} LUNC', 'De {a} a {b} LUNC', '{a} ile {b} LUNC arasında'],
+});
+// Why new GRAM swaps are paused (widgets#119).
+Object.assign(EXTRA, {
+  'Swaps are paused for now: the network’s burn tax changed and the service is being updated.': ['Обмены пока приостановлены: налог на сжигание в сети изменился, сервис обновляется.', 'Les échanges sont suspendus pour le moment : la taxe de burn du réseau a changé et le service est en cours de mise à jour.', 'Gli scambi sono sospesi per ora: la tassa di burn della rete è cambiata e il servizio è in aggiornamento.', 'Los intercambios están en pausa por ahora: el impuesto de quema de la red cambió y el servicio se está actualizando.', 'Takaslar şimdilik duraklatıldı: ağın yakım vergisi değişti ve hizmet güncelleniyor.'],
+  'Try again later.': ['Попробуйте позже.', 'Réessayez plus tard.', 'Riprova più tardi.', 'Inténtalo más tarde.', 'Daha sonra tekrar deneyin.'],
+  'New GRAM swaps are paused for now.': ['Новые обмены GRAM пока приостановлены.', 'Les nouveaux échanges de GRAM sont suspendus pour le moment.', 'I nuovi scambi di GRAM sono sospesi per ora.', 'Los nuevos intercambios de GRAM están en pausa por ahora.', 'Yeni GRAM takasları şimdilik duraklatıldı.'],
+  'New USDT swaps are paused for now.': ['Новые обмены USDT пока приостановлены.', 'Les nouveaux échanges en USDT sont suspendus pour le moment.', 'I nuovi scambi in USDT sono sospesi per ora.', 'Los nuevos intercambios con USDT están en pausa por ahora.', 'Yeni USDT takasları şimdilik duraklatıldı.'],
+  'Swaps already started finish as usual.': ['Уже начатые обмены завершатся как обычно.', 'Les échanges déjà commencés se terminent normalement.', 'Gli scambi già iniziati si concludono normalmente.', 'Los intercambios ya iniciados terminan con normalidad.', 'Başlamış takaslar her zamanki gibi tamamlanır.'],
+  'New GRAM swaps are paused: {a}.': ['Новые обмены GRAM приостановлены ({a}).', 'Les nouveaux échanges de GRAM sont suspendus ({a}).', 'I nuovi scambi di GRAM sono sospesi ({a}).', 'Los nuevos intercambios de GRAM están en pausa ({a}).', 'Yeni GRAM takasları duraklatıldı ({a}).'],
 });
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
