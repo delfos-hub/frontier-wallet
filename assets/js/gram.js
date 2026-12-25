@@ -90,23 +90,28 @@ function pinPolicy(p){
     intent_ttl_sec: Number(p.intent_ttl_sec) > 0 ? Number(p.intent_ttl_sec) : 0 });
 }
 const PAUSED_MSG = 'Swaps are paused for now: the network\u2019s burn tax changed and the service is being updated. Nothing was paid. Try again later.';
-// The Worker gives the reason of a pause. The burn tax stops both pairs; the
-// operator's switch (GRAM_PAUSED, widgets#119) only this one, so the USDT
-// screens ask burnTaxPause() here and the Tron routes for the rest.
-const GRAM_PAUSED = 'New GRAM swaps are paused for now. Swaps already started finish as usual. Nothing was paid.';
-const burnTaxPause = why => /burn tax/i.test(why || '');
-function pausedMsg(why){
-  if (burnTaxPause(why)) return PAUSED_MSG;
-  if (/^new GRAM deals are paused for now; deals already started finish as usual$/.test(why)) return GRAM_PAUSED;
-  return 'New GRAM swaps are paused: ' + String(why).replace(/[.\s]+$/, '') + '. Nothing was paid.';
+// Why new swaps are paused, in the words for this screen. The Worker decides
+// what is paused: each pair asks its own routes (the burn tax stops both,
+// GRAM_PAUSED and TRON_PAUSED one each) and stops on any reason. The text only
+// picks the message: the Worker's own two sentences are known here, and any
+// other is the operator's, shown as written (#128 and #130 reviews).
+const PAUSED_STD = {
+  GRAM: ['new GRAM deals are paused for now; deals already started finish as usual', 'New GRAM swaps are paused for now.', 'New GRAM swaps are paused: '],
+  USDT: ['new USDT deals are paused for now; deals already started finish as usual', 'New USDT swaps are paused for now.', 'New USDT buys are paused: ']
+};
+function pausedMsg(why, pair){
+  const w = PAUSED_STD[pair || 'GRAM'], t = String(why).trim();
+  if (/^the chain's burn tax is now \d+ bps but this service is set for \d+; /.test(t)) return PAUSED_MSG;
+  if (t === w[0]) return w[1] + ' Swaps already started finish as usual. Nothing was paid.';
+  return w[2] + t.replace(/[.\s]+$/, '') + '. Nothing was paid.';
 }
-// The line at the top when nothing is under way: what stands for everyone who
-// opens the screen (rules this wallet refuses, a pause), or nothing. Every
-// step that is over comes back to it, so the notice is not wiped (#128 review)
-function idleText(){
-  return POLICY_ERR || (POLICY && POLICY.paused ? pausedMsg(POLICY.paused).replace(' Nothing was paid.', '') : '');
+// The notice above a pair's status line: rules this wallet refuses, a pause, or
+// nothing. Only a read of the rules writes it, so no message about a wallet, a
+// balance or a step can wipe it (#130 review).
+function pairNotice(sel, err, why, pair){
+  const t = err || (why ? pausedMsg(why, pair).replace(' Nothing was paid.', '') : '');
+  say(sel, t, !!t);
 }
-function idleStatus(){ const t = idleText(); say('#gx-status', t, !!t); }
 // GRAM per deal, from the pinned rules: { min, max } in nanoGRAM (0n = none)
 // The burn tax for a seller's lock and the buyer's check of it: the higher of
 // the rate the Worker publishes and the chain's own (audit round 4, E2). A
@@ -161,6 +166,7 @@ function dealErr(gram){
 function setPolicy(p){
   try { POLICY = pinPolicy(p); POLICY_ERR = ''; }
   catch (e) { POLICY = null; POLICY_ERR = e.message; }
+  pairNotice('#gx-notice', POLICY_ERR, POLICY && POLICY.paused);
   return POLICY;
 }
 
@@ -571,7 +577,7 @@ async function load(){
     drawTakes(TAKES, (takes && takes.stats) || {});
     dutyPaint();
     tgStatus();
-    idleStatus();
+    say('#gx-status', '');
     preview();
   } catch (e) {
     report_('gram', e);
@@ -1546,7 +1552,7 @@ async function answerTake(t, b){
     const c = await checkTake(t);
     if (c.problems.length) { say('#gx-status', 'Not answering: ' + c.problems.join('; ') + '.', true); buzz('error'); return; }
     if (BAL !== null && BAL < c.gross) { say('#gx-status', 'You need ' + human(c.gross, 6) + ' LUNC on ' + NET.chain + ' for this lock.', true); return; }
-    idleStatus();
+    say('#gx-status', '');
     const step = { contract: NET.htlc, msg: { lock: { hash: t.hash, recipient: t.taker_terra, refund_to: null, timeout: c.timeout } },
                    funds: [{ denom: 'uluna', amount: String(c.gross) }] };
     const lines = [
@@ -1917,6 +1923,12 @@ function offerHead(o){
 function relangForm(){
   // during a payment the form shows what is being paid; it follows afterwards
   if (!BUYING || PAYING || FORM_LANG === currentLang()) return;
+  redrawForm();
+}
+// The limits, the amount, the total, Pay and the message, all from the amount
+// in the field now: after another language, and after every payment that ended
+// without paying (#128 review: Pay came back on over an older total)
+function redrawForm(){
   const f = $('#gx-bb-lunc'), t = TYPED && TYPED.text === f.value.trim() ? TYPED : null;
   offerHead(BUYING);
   if (t && t.raw !== null) f.value = formatRaw(t.raw, 6, currentLang(), { group: false });
@@ -1991,11 +2003,12 @@ $('#gx-bb-pay').addEventListener('click', async function(){
   if (!q || q.err) return;
   const me = addrOf();
   if (!me) { bbSay('Open a wallet first.', true); return; }
-  if (!(await needTerms())) { bbSay('Accept the Terms of Use to buy.', true); return; }
   if (PAYING) return;
-  const btn = this; btn.disabled = true; PAYING = true;
+  // the amount in the field is the one being paid until this ends
+  const btn = this, field = $('#gx-bb-lunc'); btn.disabled = true; PAYING = true; field.readOnly = true;
   let id = null;
   try {
+    if (!(await needTerms())) { bbSay('Accept the Terms of Use to buy.', true); return; }
     const tc = await loadTonConnect();
     if (!tc.wallet) { await tc.openModal(); bbSay('Connect your TON wallet, then press Pay again.'); return; }
     const acc = tonAccount();
@@ -2078,7 +2091,7 @@ $('#gx-bb-pay').addEventListener('click', async function(){
         // pending-takes limit), would also refuse the take after paying
         if (!(e && (e.code === 'intents_full' || e.code === 'rate_limited'))) {
           saveBuyOf(me, id, { stage: 'cancelled' });
-          bbSay((e && e.message ? e.message : String(e)) + ' Nothing was paid.', true);
+          bbSay(e && (e.code === 'gram_paused' || /^the chain's burn tax is now /.test(e.message)) ? pausedMsg(e.message) : (e && e.message ? e.message : String(e)) + ' Nothing was paid.', true);
           load();
           return;
         }
@@ -2094,7 +2107,7 @@ $('#gx-bb-pay').addEventListener('click', async function(){
       messages: [{ address: lock.address, amount: String(lock.value), stateInit: lock.stateInit, payload: lock.payload }] });
     saveBuyOf(me, id, { stage: 'sent' });
     $('#gx-buybox').hidden = true; BUYING = null;
-    idleStatus();
+    say('#gx-status', '');
     buzz('success');
     drawBuys();
     watchBuys();
@@ -2112,8 +2125,8 @@ $('#gx-bb-pay').addEventListener('click', async function(){
     bbSay(rejected ? 'Payment cancelled in the TON wallet. Nothing was sent.'
       : 'No clear answer from the TON wallet. This wallet is checking on TON whether the payment went through.', !rejected);
   } finally {
-    btn.disabled = false; PAYING = false;
-    relangForm();                            // a language chosen meanwhile
+    btn.disabled = false; PAYING = false; field.readOnly = false;
+    if (BUYING) redrawForm();                // also in a language chosen meanwhile
   }
 });
 
@@ -2784,4 +2797,4 @@ async function terraPolicy(){
   return POLICY;
 }
 export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
-  relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, burnTaxPause, LABS };
+  relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS };

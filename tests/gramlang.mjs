@@ -14,6 +14,7 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
 import { parse, translator } from './minidom.mjs';
+import { pauseWords } from './pausewords.mjs';
 
 const SRC = path.resolve(process.argv[2] || 'assets/js');
 const src = fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8');
@@ -22,14 +23,14 @@ const box = src.slice(src.indexOf("let BUYING = null, PAYING = false;"), src.ind
 const human = src.slice(src.indexOf('function human(raw, dec){'), src.indexOf('\n}', src.indexOf('function human(raw, dec){')) + 2);
 const LANGS = ['fr', 'it', 'ru', 'es', 'tr', 'en'];
 
-function form(o, relayer = 'https://relayer.test'){
+function form(o, relayer = 'https://relayer.test', more = '', extra = {}){
   const els = {}, page = { lang: 'en' };
   const $ = id => els[id] || (els[id] = { value: '', textContent: '', innerHTML: '', disabled: false, hidden: true, on: {},
     addEventListener(n, f){ this.on[n] = f; }, scrollIntoView(){}, classList: { toggle(){} } });
   const env = { $, document: { addEventListener: (n, f) => { page.heard = f; } }, currentLang: () => page.lang, formatRaw,
     toRaw: (t, d) => parseAmount(t, d, page.lang), say: (id, t) => { $(id).textContent = t || ''; }, gramFor: (l, p) => l * p / 1000000n, tipOf: () => 5000000n,
-    dealErr: () => '', openErr: () => '', RESERVE_NANO: 100000000n, esc: x => x, feeTo: () => 'EQfee', shortAddr: x => x, relayerUrl: () => relayer };
-  const M = new Function(...Object.keys(env), human + '\n' + box + '\nreturn { openBuy, quote, buyTerms, bbSay, paying: v => { PAYING = v; }, relangForm };')(...Object.values(env));
+    dealErr: () => '', openErr: () => '', RESERVE_NANO: 100000000n, esc: x => x, feeTo: () => 'EQfee', shortAddr: x => x, relayerUrl: () => relayer, ...extra };
+  const M = new Function(...Object.keys(env), human + '\n' + box + '\n' + more + '\nreturn { openBuy, quote, buyTerms, bbSay, paying: v => { PAYING = v; }, relangForm };')(...Object.values(env));
   M.openBuy(o);
   const f = $('#gx-bb-lunc');
   return { M, $, f, type: t => { f.value = t; f.on.input(); }, max: () => $('#gx-bb-max').on.click(), to: l => { page.lang = l; page.heard(); },
@@ -87,53 +88,62 @@ group('messages and a payment under way');
   ok('afterwards the form follows', p.f.value === '789,123' && p.pay());
   const r = form(OFFER, ''); r.to('fr'); ok('no relayer: said, and Pay off, in any language', !r.pay() && /No relayer address/.test(r.msg()));
 }
-group('why GRAM is paused (GRAM_PAUSED, widgets#119)');
+group('Pay after a payment that did not happen (#128 review, Nans)');
 {
-  const a = src.indexOf("const PAUSED_MSG ="), M = new Function(src.slice(a, src.indexOf('\n}', a) + 2) + '\nreturn { pausedMsg, burnTaxPause };')();
-  const tax = "the chain's burn tax is now 100 bps but this service is set for 150; new offers and takes are paused until it is updated";
-  ok('the burn tax, as before', /burn tax changed/.test(M.pausedMsg(tax)) && M.burnTaxPause(tax));
-  const std = M.pausedMsg('new GRAM deals are paused for now; deals already started finish as usual');
-  ok('the operator\u2019s switch: no word of a tax', std === 'New GRAM swaps are paused for now. Swaps already started finish as usual. Nothing was paid.' && !M.burnTaxPause(std));
-  const own = M.pausedMsg('bridge incident.');
-  ok('or the reason given', own === 'New GRAM swaps are paused: bridge incident. Nothing was paid.', own);
-  const tr = await translator(SRC);
-  for (const l of ['ru', 'fr', 'it', 'es', 'tr']) {
-    const f = t => { const d = parse('<p>x</p>'); d.texts[0].nodeValue = t; return tr(d, l).all()[0]; };
-    ok(l + ': both translated', !/swaps|paused|Nothing/.test(f(std) + f(own)) && f(own).includes('bridge incident'), f(std) + ' | ' + f(own));
+  // the shipped Pay handler over the shipped form, with a TON Connect that takes its time
+  const head = "$('#gx-bb-pay').addEventListener('click', async function(){", a = src.indexOf(head);
+  const handler = src.slice(a, src.indexOf('\n});', a) + 4);
+  const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
+  const cases = { 'no wallet chosen': [async () => ({ wallet: null, openModal: async () => {} }), /^Connect your TON wallet/], 'the library does not load': [async () => { throw new Error('User cancelled'); }, /^Payment cancelled/] };
+  for (const [name, [connect, says]] of Object.entries(cases)) {
+    let go; const gate = new Promise(r => { go = r; });
+    const w = form({ ...OFFER, max_lunc: '1000000000000' }, undefined, handler, { addrOf: () => 'terra1me', needTerms: async () => true, loadTonConnect: async () => { await gate; return connect(); }, buys: () => ({}), saveBuyOf(){}, drawBuys(){}, watchBuys(){}, load(){} });
+    const f = w.f, total = w.sum(), btn = w.$('#gx-bb-pay');
+    btn.on.click.call(btn); await flush();
+    ok(name + ': while it runs the amount cannot be typed over and Pay is off', f.readOnly === true && !w.pay());
+    // even a change that gets past the lock is answered at the end
+    f.value = '1000'; f.on.input();
+    ok('  nothing is redrawn meanwhile', w.sum() === total);
+    go(); await flush();
+    ok('  afterwards the total is the one of the amount in the field', w.sum() !== total && w.sum().includes('1,000 LUNC, no gas') && w.pay() && f.readOnly === false, w.sum());
+    ok('  and the message stays', says.test(w.msg()), w.msg());
+    for (const t of ['', '0', '12,345']) {
+      let go2; const g2 = new Promise(r => { go2 = r; });
+      const x = form(OFFER, undefined, handler, { addrOf: () => 'terra1me', needTerms: async () => true, loadTonConnect: async () => { await g2; return connect(); }, buys: () => ({}), saveBuyOf(){}, drawBuys(){}, watchBuys(){}, load(){} });
+      const b = x.$('#gx-bb-pay'); b.on.click.call(b); await flush(); x.f.value = t; go2(); await flush();
+      ok('  "' + t + '" in the field at the end: Pay off', !x.pay() && !!x.M.buyTerms().err, x.msg());
+    }
   }
-  for (const f of ['tron-buy.js', 'tron-swap.js']) ok(f + ': the GRAM switch does not stop USDT', /if \(burnTaxPause\((terra|p)\.paused\)\)/.test(fs.readFileSync(path.join(SRC, f), 'utf8')));
+  const n = form(OFFER, undefined, handler, { addrOf: () => 'terra1me', needTerms: async () => false, loadTonConnect: async () => ({}), buys: () => ({}), load(){} });
+  const b = n.$('#gx-bb-pay'); b.on.click.call(b); await flush();
+  ok('the Terms not accepted: said, the form usable again', /Accept the Terms/.test(n.msg()) && n.pay() && !n.f.readOnly);
 }
-group('the notice stays on the screen (#128 review, Pablo)');
+group('why a pair is paused, and where it is said (#128 and #130 reviews)');
 {
-  // the shipped load(), on a Worker that is paused or not
   const lift = h => { const i = src.indexOf(h); let d = 0; for (let k = src.indexOf('{', i + h.length - 1); k < src.length; k++) { if (src[k] === '{') d++; else if (src[k] === '}' && !--d) return src.slice(i, k + 1); } };
-  const pause = src.slice(src.indexOf('const PAUSED_MSG ='), src.indexOf('\n}', src.indexOf('const PAUSED_MSG =')) + 2);
-  const open = async (paused, err = '') => {
-    const said = [], el = {}, nop = () => {};
-    const env = { say: (id, t, bad) => { if (id === '#gx-status') said.push([t || '', !!bad]); }, $: id => el[id] || (el[id] = { value: 'x' }), addrOf: () => 'terra1me', drawKnown: nop, showTon: nop, loadMarket: nop,
-      askBook: () => 1, takeBook: nop, api: async p => (p === '/offers' ? { policy: { paused }, offers: [] } : { takes: [], stats: {} }), getJSON: async () => ({ balance: { amount: '5' } }), NET: { lcd: '' },
-      takeTakes: nop, drawOffers: nop, drawBook: nop, drawBuys: nop, knownTakes: () => [], drawTakes: nop, dutyPaint: nop, tgStatus: nop, preview: nop, report_: nop, human: String, localStorage: { getItem: () => '' }, tonKey: () => 'k',
-      TAKES_STATS: new Map(), showWaiting: () => [], alertTake: nop };
-    const M = new Function(...Object.keys(env), 'let LOADING = false, LOAD_FOR = "", LOAD_GEN = 0, TAKES_ASK = 0, POLICY = null, POLICY_ERR = "", BAL, MY_LIVE, BOOK, TAKES; const setPolicy = p => { POLICY = p; POLICY_ERR = ' + JSON.stringify(err) + '; };\n' +
-      pause + '\n' + lift('function idleText(){') + '\n' + lift('function idleStatus(){') + '\n' + lift('async function load(){') + '\nreturn { load, idleStatus };')(...Object.values(env));
-    await M.load();
-    return { last: said[said.length - 1], M, said };
-  };
-  const std = 'new GRAM deals are paused for now; deals already started finish as usual', tax = "the chain's burn tax is now 100 bps but this service is set for 150; new offers and takes are paused until it is updated";
-  const a = await open(std), b = await open(tax), c = await open('bridge incident');
-  ok('the operator\u2019s pause is what stays when the screen has loaded', a.last[0] === 'New GRAM swaps are paused for now. Swaps already started finish as usual.' && a.last[1], a.last[0]);
-  ok('the burn tax too', /^Swaps are paused for now: .*Try again later\.$/.test(b.last[0]) && b.last[1], b.last[0]);
-  ok('or the reason given', c.last[0] === 'New GRAM swaps are paused: bridge incident.', c.last[0]);
-  a.M.idleStatus(); ok('a step that ends brings it back, not an empty line', a.said[a.said.length - 1][0] === a.last[0]);
-  ok('rules this wallet refuses stay as well', (await open('', 'Unknown fee address.')).last.join() === 'Unknown fee address.,true');
-  ok('nothing to say: empty', (await open('')).last.join() === ',false');
-  ok('nothing on the GRAM screen clears the line any more', !/say\('#gx-status', ''/.test(src));
-  const tr = await translator(SRC);
+  const M = pauseWords(), tax = "the chain's burn tax is now 100 bps but this service is set for 150; new offers and takes are paused until it is updated";
+  const std = p => 'new ' + p + ' deals are paused for now; deals already started finish as usual';
+  ok('the burn tax, on both pairs', ['GRAM', 'USDT'].every(p => /burn tax changed/.test(M.pausedMsg(tax, p))));
+  ok('each switch\u2019s standard reason', ['GRAM', 'USDT'].every(p => M.pausedMsg(std(p), p) === 'New ' + p + ' swaps are paused for now. Swaps already started finish as usual. Nothing was paid.'));
+  const own = M.pausedMsg('GRAM maintenance while reviewing burn tax');
+  ok('the operator\u2019s words as written, also when they mention the tax', own === 'New GRAM swaps are paused: GRAM maintenance while reviewing burn tax. Nothing was paid.', own);
+  const tr = await translator(SRC), say = (t, l) => { const d = parse('<p>x</p>'); d.texts[0].nodeValue = t; return tr(d, l).all()[0]; };
   for (const l of ['ru', 'fr', 'it', 'es', 'tr']) {
-    const f = t => { const d = parse('<p>x</p>'); d.texts[0].nodeValue = t; return tr(d, l).all()[0]; };
-    ok(l + ': the notice is translated', ![a, b, c].some(x => /paused|Swaps|Try again/.test(f(x.last[0]))), f(b.last[0]));
+    const known = [tax, std('GRAM')].map(t => say(M.pausedMsg(t), l)).concat(say(M.pausedMsg(std('USDT'), 'USDT'), l));
+    ok(l + ': the known reasons are translated whole', !known.some(t => /paused|Swaps|swaps|deals|Try again|Nothing/.test(t)), known.join(' | '));
+    ok(l + ': the operator\u2019s words are kept inside a translated line', ['GRAM', 'USDT'].every(p => { const t = say(M.pausedMsg('bridge incident', p), l); return t.includes('bridge incident') && !/paused|Nothing/.test(t); }));
   }
-  const ts = fs.readFileSync(path.join(SRC, 'tron-swap.js'), 'utf8');
-  ok('the USDT screen says its pause as it opens too', /: book\.paused \? 'New USDT buys are paused: '/.test(ts) && /\|\| BAL_DOWN \|\| !!book\.paused\)/.test(ts));
+  // the notice: written only by a read of the rules
+  const said = {}, N = pauseWords((id, t, bad) => { said[id] = [t || '', !!bad]; });
+  const rules = new Function('pairNotice', 'pinPolicy', 'let POLICY = null, POLICY_ERR = "";' + lift('function setPolicy(p){') + '\nreturn setPolicy;')(N.pairNotice, p => { if (p.bad) throw new Error('Unknown fee address.'); return p; });
+  rules({ paused: std('GRAM') });
+  ok('a pause is said by the read of the rules', said['#gx-notice'].join() === 'New GRAM swaps are paused for now. Swaps already started finish as usual.,true', said['#gx-notice'].join());
+  rules({}); ok('and goes when the Worker says trading is back', said['#gx-notice'].join() === ',false');
+  rules({ bad: 1 }); ok('rules this wallet refuses are said there too', said['#gx-notice'].join() === 'Unknown fee address.,true');
+  const all = ['gram.js', 'tron-buy.js', 'tron-swap.js'].map(f => fs.readFileSync(path.join(SRC, f), 'utf8'));
+  ok('no message of a wallet, a balance or a step is written on a notice', !all.some(t => /say\('#(gx|tr)-notice'/.test(t)));
+  ok('no screen decides from the words of a reason', !all.some(t => /burnTaxPause/.test(t)) && !/terra\.paused|terraPolicy\(\); if/.test(all[1] + all[2]));
+  const html = fs.readFileSync(path.resolve(SRC, '../../index.html'), 'utf8');
+  ok('both screens have their notice, above the status line', /id="gx-notice"><\/div>\s*<div class="gx-msg" id="gx-status"/.test(html) && /id="tr-notice"><\/div>\s*<div class="gx-msg" id="tr-status"/.test(html));
 }
 report();

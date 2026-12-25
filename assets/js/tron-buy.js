@@ -28,7 +28,7 @@ import { S } from './state.js';
 import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
-import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, PAUSED_MSG, burnTaxPause, LABS,
+import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
   clockProblem } from './gram.js';
 import { pinTronPolicy, lockState, solidLockState, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
@@ -390,7 +390,7 @@ async function waitForRoom(me, m){
 // why the offers service did not register a buy, for the buyer
 function intentRefusal(e){
   const code = e && e.code, m = e && e.message ? String(e.message) : String(e);
-  if (code === 'tron_paused') return 'New USDT buys are paused: ' + m + '.';
+  if (code === 'tron_paused' || /^the chain's burn tax is now /.test(m)) return pausedMsg(m, 'USDT').replace(' Nothing was paid.', '');
   if (code === 'rate_limited') return 'Too many buys were registered from here just now. Try again in a minute.';
   if (code === 'intents_full') return 'Too many buys are waiting on this offer right now. Try again in a few minutes.';
   if (!e || !e.status) return 'The offers service could not be reached to register this buy. Try again in a moment.';
@@ -420,8 +420,7 @@ async function pay(){
   try {
     sayHere('#tr-bb-msg', 'Checking the offer and the rules…');
     const p = await rules();
-    const terra = await terraPolicy();
-    if (burnTaxPause(terra.paused)) { sayHere('#tr-bb-msg', PAUSED_MSG, true); return; }
+    await terraPolicy();                     // the Terra rules this wallet accepts, or it stops here
     // the offer as it stands now, not as the book showed it
     let fresh;
     try { fresh = await api('/tron/offers/' + encodeURIComponent(q.o.id)); }
@@ -429,7 +428,9 @@ async function pay(){
     if (!fresh.live) { sayHere('#tr-bb-msg', 'This offer was cancelled or is no longer shown to buyers.', true); return; }
     // the operator's Tron pause (widgets#90) or the burn-tax pause: new buys stop
     // here; buys already registered go on to payment or refund (#86, item 4)
-    if (fresh.paused) { sayHere('#tr-bb-msg', 'New USDT buys are paused: ' + String(fresh.paused) + '. Nothing was paid.', true); return; }
+    // (the Tron routes give both reasons; one of the GRAM pair alone is not among them)
+    pairNotice('#tr-notice', '', fresh.paused, 'USDT');
+    if (fresh.paused) { sayHere('#tr-bb-msg', pausedMsg(fresh.paused, 'USDT'), true); return; }
     if (fresh.price !== q.o.price || fresh.maker_tron !== q.o.maker_tron) { sayHere('#tr-bb-msg', 'The seller changed this offer. Open it again before paying.', true); return; }
     if (BigInt(fresh.remaining_lunc) < q.lunc || BigInt(fresh.min_lunc) > q.lunc || Number(fresh.expires) < now() + p.answer_window_sec) {
       sayHere('#tr-bb-msg', 'This offer cannot take ' + amt(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); return;
