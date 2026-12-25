@@ -67,7 +67,11 @@ async function smartQ(contract, msg){
 async function bankOf(addr, denom){
   const r = await fetch(LCD + '/cosmos/bank/v1beta1/balances/' + addr + '/by_denom?denom=' + denom);
   if (!r.ok) throw new Error('bank ' + r.status);
-  return BigInt((await r.json()).balance.amount || '0');
+  // an account with none is answered with an explicit "0": anything else that
+  // is not an amount of this coin is no reading, never a zero (#127 review)
+  const b = ((await r.json()) || {}).balance;
+  if (!b || b.denom !== denom || typeof b.amount !== 'string' || !/^[0-9]+$/.test(b.amount)) throw new Error('bank: unreadable');
+  return BigInt(b.amount);
 }
 
 /* ---------- the fee: what the mailbox asks for this exact message ---------- */
@@ -256,7 +260,6 @@ function init(){
   draw();
   // the amount is read in the interface language, and shown in it
   document.addEventListener('frontier:lang', draw);
-  routes();
   // only a change of 'on' counts: enter() itself sets classes on the section,
   // and reacting to those would loop forever
   let was = sec.classList.contains('on');
@@ -282,7 +285,7 @@ function draw(){
   $('#br-rcpt-l').textContent = 'Recipient on ' + C.name;
   $('#br-rcpt').placeholder = C.kind === 'evm' ? '0x… address on ' + C.short : 'Solana address';
   $('#br-eta').textContent = C.eta;
-  drawRcpt(); drawNums(); drawBal();
+  drawRcpt(); drawNums(); drawBal(); drawRoutes();
 }
 function drawBal(){
   $('#br-bal').textContent = balReady() ? fromMicro(F.bal) + ' ' + F.tok : '—';
@@ -342,15 +345,56 @@ async function loadBal(){
   F.bal = v; F.balKey = v == null ? '' : t.key;
   drawBal();
 }
-async function routes(){
+/* The coins locked for each route (#127 review): read when the section opens
+   and once a minute while it stays open, with the time of the last good read.
+   The raw amounts are kept, so another language only writes them again. */
+const RES = { LUNC: { raw: null, at: 0, state: 'wait' }, USTC: { raw: null, at: 0, state: 'wait' } };
+const RES_READ = gate();
+function lockedText(tok, r){
+  if (r.state === 'wait') return 'Updating\u2026';
+  if (r.state !== 'ok') return 'Unavailable';
+  const n = r.raw > 0n && r.raw < 1000000n ? '< 1' : fromMicroWhole(r.raw);
+  return n + ' ' + tok + ' locked on Terra Classic';
+}
+function readText(r, nowMs, lang){
+  if (!r.at) return '';
+  const d = new Date(r.at), t = { hour: '2-digit', minute: '2-digit' };
+  const day = d.toDateString() === new Date(nowMs).toDateString() ? {} : { day: 'numeric', month: 'short' };
+  return (r.state === 'ok' ? 'Read at ' : 'Last read at ') + d.toLocaleString(lang, Object.assign(day, t));
+}
+function drawRoutes(){
   const box = $('#br-routes');
-  const row = (tok, locked) => '<div class="br-rt r"><img src="' + ROUTES[tok].icon + '" alt="" width="40" height="40"><div><b>' + tok + '</b><span>' +
-    (locked == null ? 'Locked on Terra Classic' : fromMicroWhole(locked) + ' ' + tok + ' locked on Terra Classic') + '</span></div>' +
-    '<span class="br-rt-n">' + Object.keys(CHAINS).map(k => chainSvg(k, 22)).join('') + '</span>' + (PAUSED ? pill('Paused', 'warn tiny') : '') + '</div>';
-  box.innerHTML = row('LUNC', null) + row('USTC', null);
-  const [a, b] = await Promise.all(['LUNC', 'USTC'].map(t => bankOf(ROUTES[t].warp, ROUTES[t].denom).catch(() => null)));
-  box.innerHTML = row('LUNC', a) + row('USTC', b);
-  box.querySelectorAll('.r').forEach(el => el.style.setProperty('--i', 6));
+  if (!box) return;
+  if (!box.children.length) {
+    box.innerHTML = Object.keys(RES).map(tok => '<div class="br-rt r" data-tok="' + tok + '"><img src="' + ROUTES[tok].icon + '" alt="" width="40" height="40"><div><b>' + tok + '</b>' +
+      '<span class="br-rt-v"></span><span class="br-rt-at"></span></div>' +
+      '<span class="br-rt-n">' + Object.keys(CHAINS).map(k => chainSvg(k, 22)).join('') + '</span>' + (PAUSED ? pill('Paused', 'warn tiny') : '') + '</div>').join('');
+    box.querySelectorAll('.r').forEach(el => el.style.setProperty('--i', 6));
+  }
+  box.querySelectorAll('.br-rt').forEach(el => {
+    const r = RES[el.dataset.tok];
+    el.querySelector('.br-rt-v').textContent = lockedText(el.dataset.tok, r);
+    el.querySelector('.br-rt-at').textContent = readText(r, Date.now(), currentLang());
+  });
+}
+async function readRoutes(){
+  const t = RES_READ.take('routes');
+  await Promise.all(Object.keys(RES).map(async tok => {
+    let raw = null;
+    try { raw = await bankOf(ROUTES[tok].warp, ROUTES[tok].denom); } catch (e) {}
+    if (!RES_READ.ok(t, 'routes')) return;                  // a newer read is under way
+    const r = RES[tok];
+    if (raw === null) r.state = 'error';
+    else Object.assign(r, { raw, at: Date.now(), state: 'ok' });
+    drawRoutes();
+  }));
+}
+let resTimer = null;
+function watchRoutes(on){
+  clearInterval(resTimer); resTimer = null;
+  if (!on) return;
+  readRoutes();
+  resTimer = setInterval(() => { if (!document.hidden) readRoutes(); }, 60000);
 }
 
 /* ---------- the banner carousel joins the section, then goes back home ---------- */
@@ -373,7 +417,7 @@ function adsOut(){
 let seen = false;
 function enter(){
   adsIn();
-  loadBal(); requote(); railH();
+  loadBal(); requote(); railH(); watchRoutes(true);
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   sec.classList.remove('br-play', 'br-quick');
   void sec.offsetWidth;
@@ -398,7 +442,7 @@ function enter(){
 }
 // the rail's streak runs the full height of the column, however tall it is
 function railH(){ const m = sec.querySelector('.br-main'); if (m) sec.style.setProperty('--br-rail-h', (m.offsetHeight + 20) + 'px'); }
-function leave(){ sec.classList.remove('br-play', 'br-quick'); adsOut(); }
+function leave(){ sec.classList.remove('br-play', 'br-quick'); adsOut(); watchRoutes(false); }
 
 // last: everything above is declared by now
 if (sec) init();
