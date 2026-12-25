@@ -58,11 +58,11 @@ const TOURS = {
   ],
   gram: [
     ['.gx-tabs', 'Offers', 'Buy LUNC with GRAM on TON or sell LUNC to receive GRAM. Check which side you selected.'],
-    ['.gx-bar', 'Active deals', 'Check the network and your LUNC balance. Refresh to follow offers and deals.'],
+    ['.gx-bar', 'Your LUNC', 'Check the network and your LUNC balance. Refresh to follow offers and deals.'],
   ],
   tron: [
     ['.gx-tabs', 'Offers', 'Buy LUNC with USDT on Tron or sell LUNC to receive USDT. Check which side you selected.'],
-    ['.gx-bar', 'Active deals', 'Check the network and your LUNC balance. Refresh to follow offers and deals.'],
+    ['.gx-bar', 'Your LUNC', 'Check the network and your LUNC balance. Refresh to follow offers and deals.'],
   ],
   dev: [
     ['.dv-head .dv-net', 'Testnet', 'Check the test network here. Its coins have no real value.'],
