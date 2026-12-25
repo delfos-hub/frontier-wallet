@@ -375,4 +375,7 @@ await import('./escape.mjs');
 // what creating or importing leaves in the page, and the import PIN rule
 await import('./secrets.mjs');
 
+// first-visit tutorial preferences and translated instructions
+await import('./tours.mjs');
+
 report();
