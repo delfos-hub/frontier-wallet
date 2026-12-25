@@ -740,4 +740,38 @@ group('#104: an incomplete refresh cannot leave a previous balance available for
   ok('B can now sign and submit once', sigs.length === nSigned + 1 && sigs[nSigned] === B && posts.length === nPosted + 1);
 }
 
+group('the deal window: what the seller is told');
+{
+  const t0 = () => Math.floor(Date.now() / 1000), cards = [];
+  let solid = 'none', view = null, chain = { status: 'open', timeout: t0() + 1200 };
+  const take = { lock_id: 'W1', status: 'pending', created: t0() - 60, lunc: '1000000000', usdt: '2000000', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: t0() + 9000 } };
+  let takes = [take];
+  const E = load({ api: async p => (p.startsWith('/tron/takes') ? { takes, stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n),
+    lockState: async () => 'open', solidLockState: async () => solid, getJSON: async () => ({ data: chain }) });
+  E.P.document.addEventListener('frontier:deals', e => { view = e.detail.list.find(v => v.key === 'sell:W1'); });
+  await E.M.loadPolicy();
+  await E.M.watchTakes(); await flush();
+  ok('paid, the block not final yet: a calm wait, the button off', view && view.title === 'The payment is being confirmed' && view.action.off && !view.note, JSON.stringify(view));
+  solid = 'open'; await E.M.watchTakes(); await flush();
+  ok('final: the button is on by itself', view.title === 'You have been paid' && !view.action.off && view.live && view.step === 1);
+  ok('one card for the buyer, none about the time yet', cards.length === 1 && cards[0].key === 'tron:take:W1', JSON.stringify(cards.map(c => c.key)));
+  take.created = t0() - 900 + 200; await E.M.watchTakes(); await flush(); await E.M.watchTakes();
+  ok('under five minutes: said once more, with the time', cards.filter(c => c.key === 'tron:soon:W1').length >= 1 && /^Only \d+s left$/.test(cards[1].title()), JSON.stringify(cards.map(c => c.key)));
+  // answered from here
+  E.M.remember('W1', { id: 9, lunc: take.lunc, usdt: '2000000', reported: true }); take.status = 'locked';
+  await E.M.followDeals(); await flush();
+  ok('answered: waiting for the buyer, no button', view.step === 2 && !view.action && view.timer.until === chain.timeout, JSON.stringify(view));
+  chain = { status: 'open', timeout: t0() - 5 };
+  await E.M.followDeals(); await flush();
+  ok('not taken in time: a card and the button to take it back', view.tone === 'warn' && view.action.label === 'Take the LUNC back' && cards.some(c => c.key === 'tron:unclaimed:W1'));
+  chain = { status: 'refunded', timeout: t0() - 5 };
+  await E.M.followDeals(); await flush();
+  ok('back: the window says so and nothing is left running', view.title === 'Your LUNC is back' && !view.live);
+}
+{
+  // the answer pressed while the payment is not final: no red message
+  const src3 = src.slice(src.indexOf('async function answerTake('), src.indexOf('async function refund('));
+  ok('"not confirmed yet" is told without the error look', /on Tron but not confirmed yet\/\.test\(c\.problems\[0\]\)\) \{[^}]*say\('#tr-status', CONFIRMING \+ '[^']*'\);\s*feedDeals\(\); return;/.test(src3));
+}
+
 report();

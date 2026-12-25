@@ -8,12 +8,12 @@
        live     true: a pulsing dot, for something waiting on the user
        icon     a token symbol, or a token row ({ sym, logo, ... }), optional
        label    small line above the title
-       text     a string, or a function called when the card is shown, so a
+       title, text   a string, or a function called when the card is shown, so a
                 countdown is right even if the card waited in the queue
        valid    optional () => bool, checked when the card's turn comes: a
                 card that no longer applies (the deal was answered, the
                 window closed) is dropped instead of shown late
-       actions  [{ label, primary, run }]         (a Later/OK is always added)
+       actions  [{ label, primary, run }]         (a cross to close it is always added)
        wallet   optional address: the card belongs to that wallet. With
                 another wallet open it waits in the queue (and leaves the
                 screen if it was up); it comes up once that wallet is back
@@ -116,22 +116,23 @@ function next(){
   const dot = $('#nt-dot');
   if (dot) dot.hidden = !n.live;
   $('#nt-label').textContent = n.label || '';
-  $('#nt-title').textContent = n.title || '';
+  $('#nt-title').textContent = (typeof n.title === 'function' ? n.title() : n.title) || '';
   let text = n.text;
   if (typeof text === 'function') { try { text = text(); } catch (e) { text = ''; } }
   $('#nt-text').textContent = text || '';
   const btns = $('#nt-btns');
   btns.innerHTML = '';
   const close = document.createElement('button');
-  close.type = 'button'; close.className = 'dust'; close.textContent = (n.actions && n.actions.length) ? 'Later' : 'OK';
+  close.type = 'button'; close.className = 'nt-x'; close.ariaLabel = 'Close';
+  close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
   close.addEventListener('click', done);
-  btns.appendChild(close);
   (n.actions || []).forEach(function (a) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'btn solid'; b.textContent = a.label;
     b.addEventListener('click', function () { done(); try { a.run(); } catch (e) {} });
     btns.appendChild(b);
   });
+  btns.appendChild(close);
   box.hidden = false;
   chime(n.kind === 'success' ? 'done' : 'alert');
   buzz(n.kind === 'warn' ? 'warning' : 'success');
