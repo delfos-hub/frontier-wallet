@@ -90,6 +90,11 @@ group('opened again');
   ok('the kept line is back at once', last() === 10);
 }
 
+group('a payment after reopening the wallet (review of #135)');
+W.extra.length = 0;
+fire('frontier:tx'); await settled();
+ok('the card and the total keep the positions', home('terra1aaa').n === 1 && !W.extra.some(v => v !== 10), JSON.stringify(W.extra));
+
 group('a refresh that gets no answer');
 W.down = true; W.extra.length = 0;
 fire('frontier:refresh'); await settled(); await settled();
@@ -119,5 +124,25 @@ group('the DeFi screen opened during a home scan');
   els['st-earn'].cls.add('on'); on['earn-open:click'](); await settled();
   W.hold = null; free(); await settled(); await settled();
   ok('its own scan still runs, after it', W.asked.length > n + 4, W.asked.length - n);
+}
+els['st-earn'].cls.delete('on');
+
+group('a first opening with the nodes down (review of #135)');
+{
+  await settled(); skew += 3600e3;
+  W.S.ADDR = 'terra1ccc'; W.stake.terra1ccc = '3000000'; W.down = true;
+  fire('frontier:wallet'); await settled(); await settled();
+  ok('nothing is found, and nothing is said to be missing for good', !home('terra1ccc').n);
+  W.down = false; skew += 3600e3;
+  ok('read again by itself once they answer, not ten minutes later', await wait(() => home('terra1ccc').n === 1, 9000), JSON.stringify(home('terra1ccc')));
+  ok('with its amount', home('terra1ccc').total === 6 && last() === 6, String(last()));
+}
+
+group('a position that is really gone');
+{
+  await settled(); await settled(); skew += 3600e3;
+  delete W.stake.terra1ccc;
+  fire('frontier:refresh');
+  ok('leaves the card and the total', await wait(() => home('terra1ccc').n === 0 && last() === 0), JSON.stringify([home('terra1ccc'), last()]));
 }
 report();

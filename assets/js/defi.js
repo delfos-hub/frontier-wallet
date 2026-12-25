@@ -489,7 +489,7 @@ async function called(addr){
       }
     }
     return Object.keys(out);
-  } catch (e) { return []; }
+  } catch (e) { return null; }         // not told, which is not "nothing called"
 }
 
 async function codeList(code){
@@ -540,9 +540,11 @@ const HOMED = {};                       // address -> when home last read it
 let BUSY_FOR = '', BUSY_SEQ = 0;         // whose scan is running, and its number
 let QUIET = false;                      // a home scan is under way: draw() leaves the card alone
 let AGAIN = null;                       // asked for while another scan ran
+let KNOWN = '';                         // the address read to the end here: only then may "none" replace the kept line
+const HOME_RETRY = [60 * 1000, 3 * 60 * 1000, 5 * 60 * 1000];   // a home scan the nodes did not answer in full
 const nap = ms => new Promise(res => setTimeout(res, ms));
 const earnOn = () => { const e = document.getElementById('st-earn'); return !!e && e.classList.contains('on'); };
-async function scanHome(){
+async function scanHome(tries){
   const addr = me();
   if (!addr || (HOMED[addr] && Date.now() - HOMED[addr] < HOME_AGE)) return;
   // a position is worth something only once LUNC has a price, and the
@@ -550,7 +552,12 @@ async function scanHome(){
   const priced = () => fiatOf({ sym: 'LUNC', denom: 'uluna', v: 1 }) > 0;
   for (let i = 0; i < 30 && !priced(); i++) await nap(1000);
   if (!priced() || me() !== addr || earnOn()) return;
-  scan(false, true);
+  await scan(false, true);
+  const n = tries || 0;
+  if (n < HOME_RETRY.length && me() === addr && !HOMED[addr]) {
+    await nap(HOME_RETRY[n]);
+    if (me() === addr && !HOMED[addr]) scanHome(n + 1);
+  }
 }
 
 async function scan(full, home){
@@ -585,19 +592,28 @@ async function scan(full, home){
       p.holds.concat(p.rewards, p.wants || []).map(x => x.key).concat(p.keys || []))).map(meta));
     if (gone()) return;
     draw();
-    await readAll(Object.values(jobs), addr, seq);
+    let missed = await readAll(Object.values(jobs), addr, seq);
     if (gone()) return;
     draw();
 
     // then the history
     status('Checking your history\u2026');
-    const cands = Array.from(new Set((await called(addr)).concat(await txCandidates(addr).catch(() => []))));
+    const past = await called(addr);
+    if (!past) missed++;
+    const cands = Array.from(new Set((past || []).concat(await txCandidates(addr).catch(() => []))));
     const codes = await mapLimit(cands, 4, codeOf);
+    if (cands.some((c, i) => !codes[i] && permGet('code:' + c) === undefined)) missed++;
     const fresh = [];
     cands.forEach((c, i) => { const k = KIND_OF_CODE[codes[i]]; if (k && !jobs[c]) { add(k, c); fresh.push(jobs[c]); } });
     if (gone()) return;
-    await readAll(fresh, addr, seq);
+    missed += await readAll(fresh, addr, seq);
     if (gone()) return;
+    // read to the end: what is there now is the answer, none included. With
+    // a read missing, the positions known stay and home asks again soon
+    // (review of #135)
+    if (!missed && home) HOMED[addr] = Date.now();
+    // a kept position leaves only when its own contract says so
+    if (!missed || (Object.keys(LAST).length && !Object.keys(FOUND).length)) KNOWN = addr;
     if (QUIET) {
       // the card changes once, with the prices in
       const keys = Array.from(new Set([].concat.apply([], Object.values(FOUND).map(p => p.holds.concat(p.rewards).map(x => x.key)))));
@@ -605,14 +621,14 @@ async function scan(full, home){
       if (gone()) return;
       QUIET = false;
     }
-    if (home) { HOMED[addr] = Date.now(); keep('pos:' + addr, FOUND); }
+    if (home) keep('pos:' + addr, FOUND);
     draw();
 
     // then every farm and staking contract there is, now and then
     status('');
     let sweep = sweepDue(was, full);
     if (sweep && home && !earnOn()) {
-      if (was.tried && Date.now() - was.tried < HOME_SWEEP) sweep = false;
+      if (missed || (was.tried && Date.now() - was.tried < HOME_SWEEP)) sweep = false;
       else { was.tried = Date.now(); keep('found:' + addr, was); }
     }
     if (sweep) {
@@ -655,15 +671,16 @@ function kindOfPos(p){
   return 'stake';
 }
 
+// answers how many of them gave no answer
 async function readAll(list, addr, seq, counted){
-  let n = 0;
+  let n = 0, missed = 0;
   // spread over two nodes (ask): six wide in front, three behind
   await mapLimit(list, counted ? 3 : 6, async function (j) {
     const p = await readJob(j, addr);
     n++;
     if (counted && n % 10 === 0) status('Looking for other positions in the background \u00b7 ' + n + ' of ' + list.length);
     if (seq !== SEQ) return;
-    if (p === FAILED) return;                       // keep the last known one
+    if (p === FAILED) { missed++; return; }         // keep the last known one
     if (!p) { if (FOUND[j.contract]) { delete FOUND[j.contract]; draw(); } return; }
     {
       const keys = p.holds.concat(p.rewards, p.wants || []).map(x => x.key).concat(p.keys || []);
@@ -673,6 +690,7 @@ async function readAll(list, addr, seq, counted){
       keys.forEach(k => { askPrice(k).catch(() => {}); });
     }
   });
+  return missed;
 }
 
 /* ---------------- drawing ---------------- */
@@ -717,7 +735,9 @@ function draw(){
     const k = p.holds[0] && p.holds[0].key;
     if (k && tops.indexOf(k) < 0) tops.push(k);
   });
-  if (!QUIET) homeLine(list.length, total, rewards, tops.slice(0, 3).map(function (k) {
+  // nothing in hand is not "no positions": after a reopening the kept line
+  // stands until this address has been read (review of #135)
+  if (!QUIET && (list.length || KNOWN === me())) homeLine(list.length, total, rewards, tops.slice(0, 3).map(function (k) {
     const r = rowOf(k);
     return { sym: r.sym, contract: r.contract, denom: r.denom, logo: r.logo };
   }), est);
@@ -1228,12 +1248,13 @@ on('#ep-finder', 'click', function () {
 });
 document.addEventListener('frontier:wallet', function () {
   FOUND = {};
+  KNOWN = '';
   SEQ++;                                // a scan of the wallet before this one stops here
   const h = kept('home:' + me());
   homeLine(h ? h.n : 0, h ? h.total : 0, h ? h.rewards : 0, h ? h.rows : [], h && h.est);
   scanHome();
 });
-document.addEventListener('frontier:locked', function () { FOUND = {}; SEQ++; });
+document.addEventListener('frontier:locked', function () { FOUND = {}; KNOWN = ''; SEQ++; });
 // balances and prices move on their own schedule; redraw what is on screen so
 // dollar values follow them (the list holds token keys, not frozen prices)
 document.addEventListener('frontier:tx', () => draw());
