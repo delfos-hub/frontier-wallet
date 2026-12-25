@@ -522,7 +522,7 @@ let FOUND = {}, LAST = {}, BUSY = false, SEQ = 0;
 
 // null = nothing there; FAILED = could not tell, keep what was known
 const FAILED = { failed: true };
-async function readJob(j, addr){
+async function readJob(j, addr, seq){
   for (let i = 0; i < 3; i++) {
     try {
       const p = await READ[j.kind](j.contract, addr);
@@ -531,6 +531,7 @@ async function readJob(j, addr){
     } catch (e) {
       if (!(e instanceof Silent)) { console.warn('[earn]', j.kind, j.contract, e); return null; }
       await new Promise(r => setTimeout(r, 1200 * (i + 1)));
+      if (seq && seq !== SEQ) return FAILED;               // locked or another wallet during the wait
     }
   }
   return FAILED;
@@ -543,7 +544,14 @@ async function readJob(j, addr){
    until the positions are read and priced, then change once. */
 const HOME_AGE = 10 * 60 * 1000;        // read again on the next opening after this long
 const HOME_SWEEP = 24 * 3600 * 1000;    // the long sweep is tried from home once a day at most
-const HOMED = {};                       // address -> when home last read it
+const HOMED = {};                       // address -> when home last read it in full and showed it
+// one test of "read recently", for reading and for trying again alike: a date
+// that is only there, and long past, once stopped the retries (review of #135)
+const fresh = addr => !!HOMED[addr] && Date.now() - HOMED[addr] < HOME_AGE;
+// The wallet is open, and which opening this is. A lock or another wallet ends
+// it: whatever waits (a retry, a price, a queued scan) looks again after its
+// wait and stops, so nothing is read or kept behind the PIN (review of #135)
+let OPENED = false, OPENING = 0;
 let BUSY_FOR = '', BUSY_SEQ = 0;         // whose scan is running, and its number
 let QUIET = false;                      // a home scan is under way: draw() leaves the card alone
 let AGAIN = null;                       // asked for while another scan ran
@@ -551,25 +559,24 @@ let KNOWN = '';                         // the address read to the end here: onl
 const HOME_RETRY = [60 * 1000, 3 * 60 * 1000, 5 * 60 * 1000];   // a home scan the nodes did not answer in full
 const nap = ms => new Promise(res => setTimeout(res, ms));
 const earnOn = () => { const e = document.getElementById('st-earn'); return !!e && e.classList.contains('on'); };
-async function scanHome(tries){
-  const addr = me();
-  if (!addr || (HOMED[addr] && Date.now() - HOMED[addr] < HOME_AGE)) return;
+async function scanHome(){
+  const addr = me(), opening = OPENING;
+  const live = () => OPENED && opening === OPENING && me() === addr;
   // a position is worth something only once LUNC has a price, and the
-  // balances go first: they are what the screen opens for
+  // balances go first: they are what the screen opens for. A price that is
+  // late is waited for, ten minutes at most; it costs no request here
   const priced = () => fiatOf({ sym: 'LUNC', denom: 'uluna', v: 1 }) > 0;
-  for (let i = 0; i < 30 && !priced(); i++) await nap(1000);
-  if (!priced() || me() !== addr || earnOn()) return;
-  await scan(false, true);
-  const n = tries || 0;
-  if (n < HOME_RETRY.length && me() === addr && !HOMED[addr]) {
+  for (let i = 0; i < 140 && live() && !priced(); i++) await nap(i < 30 ? 1000 : 5000);
+  for (let n = 0; addr && live() && !fresh(addr) && priced(); n++) {
+    if (!earnOn()) await scan(false, true);
+    if (n >= HOME_RETRY.length || !live() || fresh(addr)) return;
     await nap(HOME_RETRY[n]);
-    if (me() === addr && !HOMED[addr]) scanHome(n + 1);
   }
 }
 
 async function scan(full, home){
   const addr = me();
-  if (!addr) return;
+  if (!addr || (home && !OPENED)) return;
   // one at a time; what is asked for meanwhile runs right after, so neither
   // opening the DeFi screen nor another wallet is lost to a home scan
   if (BUSY) {
@@ -608,7 +615,8 @@ async function scan(full, home){
     const past = await called(addr);
     if (!past) missed++;
     const cands = Array.from(new Set((past || []).concat(await txCandidates(addr).catch(() => []))));
-    const codes = await mapLimit(cands, 4, codeOf);
+    const codes = await mapLimit(cands, 4, c => (gone() ? '' : codeOf(c)));
+    if (gone()) return;
     if (cands.some((c, i) => !codes[i] && permGet('code:' + c) === undefined)) missed++;
     const fresh = [];
     cands.forEach((c, i) => { const k = KIND_OF_CODE[codes[i]]; if (k && !jobs[c]) { add(k, c); fresh.push(jobs[c]); } });
@@ -618,7 +626,6 @@ async function scan(full, home){
     // read to the end: what is there now is the answer, none included. With
     // a read missing, the positions known stay and home asks again soon
     // (review of #135)
-    if (!missed && home) HOMED[addr] = Date.now();
     // a kept position leaves only when its own contract says so
     if (!missed || (Object.keys(LAST).length && !Object.keys(FOUND).length)) KNOWN = addr;
     if (QUIET) {
@@ -630,12 +637,15 @@ async function scan(full, home){
     }
     if (home) keep('pos:' + addr, FOUND);
     draw();
+    // only now, with the prices waited for and the total shown: a lock during
+    // that wait used to leave a low total for ten minutes (review of #135)
+    if (!missed && home) HOMED[addr] = Date.now();
 
     // then every farm and staking contract there is, now and then
     status('');
     let sweep = sweepDue(was, full);
     // what the last sweep got no answer from is asked again, that alone
-    const left = (!sweep && was.left || []).filter(j => j && READ[j.kind] && !jobs[j.contract]);
+    const left = (was.left || []).filter(j => j && READ[j.kind] && !jobs[j.contract]);
     let more = sweep || left.length > 0;
     if (more && home && !earnOn()) {
       if (missed || (was.tried && Date.now() - was.tried < HOME_SWEEP)) more = false;
@@ -647,17 +657,21 @@ async function scan(full, home){
       if (sweep) {
         for (const code of SWEEP_CODES) {
           const l = await codeList(code);
+          if (gone()) return;
           if (!l.whole) whole = false;
           for (const c of l.list) if (!jobs[c]) { add(KIND_OF_CODE[code], c); all.push(jobs[c]); }
         }
-      } else left.forEach(j => { add(j.kind, j.contract); all.push(jobs[j.contract]); });
+      }
+      // with a list missing, these are asked by name all the same
+      left.forEach(j => { if (!jobs[j.contract]) { add(j.kind, j.contract); all.push(jobs[j.contract]); } });
       if (gone()) return;
       const out = await readAll(all, addr, seq, true);
       if (gone()) return;
       // swept = every farm and staking contract was listed; the few that gave
-      // no answer are kept by name
-      if (sweep && whole) was.swept = Date.now();
-      was.left = whole ? out.map(j => ({ kind: j.kind, contract: j.contract })) : [];
+      // no answer are kept by name. Not all listed, by Scan again too: the
+      // sweep is open again, and home finishes it (review of #135)
+      if (sweep) was.swept = whole ? Date.now() : 0;
+      was.left = out.map(j => ({ kind: j.kind, contract: j.contract }));
     }
     // a position read nowhere this time (a contract that moved on) goes
     for (const c in FOUND) if (FOUND[c].stale && !jobs[c]) delete FOUND[c];
@@ -674,7 +688,7 @@ async function scan(full, home){
     QUIET = false;
     const next = AGAIN;
     AGAIN = null;
-    if (next) scan(next.full, next.home);
+    if (next && OPENED) scan(next.full, next.home);
   }
 }
 
@@ -696,7 +710,7 @@ async function readAll(list, addr, seq, counted){
   // spread over two nodes (ask): six wide in front, three behind
   await mapLimit(list, counted ? 3 : 6, async function (j) {
     if (seq !== SEQ) return;                        // another wallet by now: nothing more is asked
-    const p = await readJob(j, addr);
+    const p = await readJob(j, addr, seq);
     n++;
     if (counted && n % 10 === 0) status('Looking for other positions in the background \u00b7 ' + n + ' of ' + list.length);
     if (seq !== SEQ) return;
@@ -1270,12 +1284,14 @@ on('#ep-finder', 'click', function () {
 document.addEventListener('frontier:wallet', function () {
   FOUND = {};
   KNOWN = '';
+  AGAIN = null;
+  OPENED = true; OPENING++;
   SEQ++;                                // a scan of the wallet before this one stops here
   const h = kept('home:' + me());
   homeLine(h ? h.n : 0, h ? h.total : 0, h ? h.rewards : 0, h ? h.rows : [], h && h.est);
   scanHome();
 });
-document.addEventListener('frontier:locked', function () { FOUND = {}; KNOWN = ''; SEQ++; });
+document.addEventListener('frontier:locked', function () { FOUND = {}; KNOWN = ''; AGAIN = null; OPENED = false; OPENING++; SEQ++; });
 // balances and prices move on their own schedule; redraw what is on screen so
 // dollar values follow them (the list holds token keys, not frozen prices)
 document.addEventListener('frontier:tx', () => draw());

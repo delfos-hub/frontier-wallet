@@ -211,4 +211,82 @@ group('a sweep with something missing (review of #135)');
   await settled();
   ok('nothing is left to ask then', !found('terra1fff').left.length, JSON.stringify(found('terra1fff')));
 }
+const nap = ms => new Promise(r => real(r, ms));
+const grdx = () => W.asked.filter(x => x === GRDX).length;
+// the kept price is dropped, so the next one is asked for on the pools
+const noPrice = () => { for (const k in store) if (/fw:perm:px:cw20:terra1late/.test(k)) delete store[k]; };
+
+group('locked while a price is on its way (review 2 of #135)');
+{
+  await settled(); await settled();
+  let free; W.priceHold = new Promise(r => { free = r; }); noPrice();
+  skew += 3600e3; W.S.ADDR = 'terra1ggg'; W.stake.terra1ggg = '5000000';
+  // the position's token loses its kept price: the total waits for it
+  const had = store['fw:perm:px:cw20:uluna-less']; delete store['fw:perm:px:cw20:uluna-less'];
+  fire('frontier:wallet'); const n0 = grdx();
+  await wait(() => grdx() > n0); await nap(60);
+  fire('frontier:locked'); W.priceHold = null; free(); await settled(); await settled();
+  store['fw:perm:px:cw20:uluna-less'] = JSON.stringify({ u: 2, at: Date.now() });
+  const n = grdx(); skew += 60e3;
+  fire('frontier:wallet'); await settled(); await settled();
+  ok('opened again a minute later: read again, not taken as done', grdx() > n, grdx() - n);
+  if (!store['fw:perm:px:cw20:uluna-less']) store['fw:perm:px:cw20:uluna-less'] = had;
+}
+
+group('an old success does not stop the retries (review 2 of #135)');
+{
+  await settled(); await settled(); skew += 3600e3;
+  W.S.ADDR = 'terra1hhh'; W.stake.terra1hhh = '5000000'; fire('frontier:wallet');
+  await wait(() => home('terra1hhh').n === 1); await settled();
+  skew += 11 * 60e3; W.down = true; fire('frontier:wallet'); await settled(); await settled();
+  W.down = false; W.stake.terra1hhh = '7000000'; skew += 3600e3;
+  ok('back online, the new amount comes by itself', await wait(() => home('terra1hhh').total === 14, 9000), JSON.stringify(home('terra1hhh')));
+}
+
+group('a retry waiting when the wallet is locked (review 2 of #135)');
+{
+  await settled(); await settled(); skew += 3600e3;
+  W.S.ADDR = 'terra1iii'; W.stake.terra1iii = '5000000'; W.down = true; fire('frontier:wallet');
+  await settled(); await settled();
+  fire('frontier:locked'); W.down = false; skew += 3600e3; await settled();
+  const n = W.asked.length;
+  await nap(1700);                                       // the one-minute retry is at 1.2 s here
+  ok('nothing is read behind the PIN', W.asked.length === n, W.asked.length - n);
+  ok('and nothing is kept', !home('terra1iii').n && !Object.keys(JSON.parse(store['fw:earn:pos:terra1iii'] || '{}')).length);
+  fire('frontier:refresh'); await settled();
+  ok('a refresh behind the PIN reads nothing either', W.asked.length === n, W.asked.length - n);
+  fire('frontier:wallet');
+  ok('opened: read at once', await wait(() => home('terra1iii').n === 1));
+}
+
+group('Scan again with a list and a contract missing (review 2 of #135)');
+{
+  await settled(); await settled(); skew += 3600e3;
+  const found = a => JSON.parse(store['fw:earn:found:' + a] || '{}');
+  W.S.ADDR = 'terra1jjj'; W.farm.terra1jjj = '5000000'; W.farmDown = true;
+  store['fw:perm:px:cw20:terra1late'] = JSON.stringify({ u: 2, at: Date.now() });
+  fire('frontier:wallet'); await wait(() => (found('terra1jjj').left || []).length); await settled();
+  ok('one contract is left to ask', found('terra1jjj').left.length === 1);
+  skew += 25 * 3600e3; W.listDown = true;
+  for (const k in store) if (/fw:earn:code:/.test(k)) delete store[k];
+  on['earn-rescan:click'](); await wait(() => !found('terra1jjj').swept); await settled(); await settled();
+  ok('it stays on the list, and the sweep is open again', found('terra1jjj').left.length === 1 && !found('terra1jjj').swept, JSON.stringify(found('terra1jjj')));
+  W.farmDown = false; W.listDown = false; skew += 25 * 3600e3;
+  store['fw:perm:px:cw20:terra1late'] = JSON.stringify({ u: 2, at: Date.now() });
+  fire('frontier:wallet');
+  ok('home finds it, without Scan again', await wait(() => home('terra1jjj').n === 1), JSON.stringify(home('terra1jjj')));
+}
+
+group('the LUNC price is late (review 2 of #135)');
+{
+  await settled(); await settled(); skew += 3600e3;
+  W.S.ADDR = 'terra1kkk'; W.stake.terra1kkk = '5000000'; W.lunc = 0;
+  const n = W.asked.length; fire('frontier:wallet'); await nap(900);      // 45 s
+  ok('nothing is read without it', W.asked.length === n);
+  W.lunc = 0.00004; store['fw:perm:px:cw20:uluna-less'] = JSON.stringify({ u: 2, at: Date.now() });
+  ok('it comes after 45 s: the positions are read', await wait(() => home('terra1kkk').total === 10), JSON.stringify(home('terra1kkk')));
+  await settled(); skew += 3600e3; W.lunc = 0; fire('frontier:wallet'); await settled();
+  fire('frontier:locked'); W.lunc = 0.00004; await settled(); const k = W.asked.length; await settled();
+  ok('locked while waiting: nothing is read', W.asked.length === k);
+}
 report();
