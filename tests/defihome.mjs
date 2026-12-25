@@ -18,7 +18,8 @@ export const amt = (r, d) => Number(r || 0) / Math.pow(10, d === undefined ? 6 :
 export const clean = s => String(s || ''), fmt = String, iconHTML = x => '<i>' + x.sym + '</i>', paintIcons = () => {}, usd = v => '$' + v.toFixed(2);
 export const getJSON = async u => W.get(u);
 export const smart = async (c, m) => W.smart(c, m);`);
-w('market.js', `export const DEC = {}, knownAsset = () => null, reserves = async () => null, txCandidates = async () => [], mapPrice = async () => null, poolPrice = async () => null;
+w('market.js', `export const DEC = {}, knownAsset = () => null, reserves = async () => null, txCandidates = async () => [], mapPrice = async () => null;
+export const poolPrice = async c => { if (globalThis.W.priceHold) await globalThis.W.priceHold; return c === 'terra1late' ? { inLunc: 50000 } : null; };
 export async function mapLimit(l, n, f){ const o = []; for (let i = 0; i < l.length; i++) o.push(await f(l[i], i)); return o; }`);
 w('shell.js', `export const $ = s => document.getElementById(s.slice(1)), buzz = () => {}, go = () => {}, tap = () => {};`);
 w('state.js', `export const S = globalThis.W.S;`);
@@ -42,7 +43,11 @@ const real = setTimeout;
 globalThis.setTimeout = (f, ms) => real(f, (ms || 0) / 50);
 console.warn = () => {};
 const W = globalThis.W = { S: { ADDR: 'terra1aaa' }, lunc: 0, extra: [], asked: [], down: false, stake: {}, hold: null,
-  async get(){ if (W.down) throw new Error('down'); return {}; },
+  farm: {}, priceHold: null, nameHold: null, listDown: false, farmDown: false,
+  async get(u){
+    if (W.down || (W.listDown && /code\/10920\//.test(u))) throw new Error('down');
+    return /code\/\d+\/contracts/.test(u) ? { contracts: /10920/.test(u) ? ['terra1farm'] : [] } : {};
+  },
   async smart(c, m){
     W.asked.push(c + ' ' + JSON.stringify(m));
     if (W.hold) await W.hold;
@@ -59,6 +64,12 @@ globalThis.fetch = async url => {
   const key = Object.keys(m)[0], who = JSON.stringify(m);
   let data = null;
   if (c[1] === GRDX) data = key === 'config' ? { token_address: 'uluna-less' } : (Object.keys(W.stake).filter(a => who.includes(a)).map(a => [{ amount: W.stake[a] }])[0] || []);
+  if (c[1] === 'terra1farm') {
+    if (W.farmDown) throw new TypeError('offline');
+    const a = Object.keys(W.farm).filter(x => who.includes(x))[0];
+    data = key === 'config' ? { token_contract: 'terra1late' } : key === 'stake' ? { stake: { amount: a ? W.farm[a] : '0' } } : {};
+  }
+  if (c[1] === 'terra1late') { if (W.nameHold) await W.nameHold; data = { symbol: 'LATE', decimals: 6 }; }
   if (data === null) return { ok: false, status: 500, text: async () => 'Generic error: nothing here' };
   return { ok: true, json: async () => ({ data }) };
 };
@@ -144,5 +155,60 @@ group('a position that is really gone');
   delete W.stake.terra1ccc;
   fire('frontier:refresh');
   ok('leaves the card and the total', await wait(() => home('terra1ccc').n === 0 && last() === 0), JSON.stringify([home('terra1ccc'), last()]));
+}
+
+group('a name that arrives after the wallet was changed (review of #135)');
+{
+  const n = () => W.asked.length;
+  W.S.ADDR = 'terra1ddd'; skew += 3600e3; fire('frontier:wallet');
+  ok('a wallet with nothing: read, and zero', await wait(() => home('terra1ddd').n === 0 && last() === 0));
+  await settled(); await settled();
+  let free; W.nameHold = new Promise(r => { free = r; });
+  W.S.ADDR = 'terra1eee'; W.farm.terra1eee = '5000000'; fire('frontier:wallet');
+  await wait(() => W.asked.includes('terra1late'));
+  W.extra.length = 0;
+  W.S.ADDR = 'terra1ddd'; fire('frontier:wallet');
+  W.nameHold = null; free(); await settled(); await settled();
+  ok('nothing of it reaches the wallet open now', home('terra1ddd').n === 0 && !W.extra.some(v => v > 0), JSON.stringify(W.extra));
+  const before = n(); await settled();
+  ok('and nothing more is asked for the one left', n() === before);
+}
+
+group('a price still on its way (review of #135)');
+{
+  skew += 25 * 3600e3;                                   // the daily limit on the sweep is over
+  let free; W.priceHold = new Promise(r => { free = r; });
+  W.S.ADDR = 'terra1eee'; fire('frontier:wallet');
+  await wait(() => W.asked.filter(x => x === 'terra1farm').length > 3); await settled();
+  W.priceHold = null; free();
+  ok('the sweep finds the position', await wait(() => home('terra1eee').total === 10), JSON.stringify(home('terra1eee')));
+  await settled();
+  delete store['fw:perm:px:cw20:terra1late'];
+  W.extra.length = 0; skew += 25 * 3600e3;               // the kept price is over a day old
+  W.priceHold = new Promise(r => { free = r; });
+  fire('frontier:refresh'); await settled(); W.priceHold = null; free();
+  await wait(() => W.extra.length > 0); await settled();
+  ok('the total waits for it instead of going through zero', W.extra.length > 0 && !W.extra.some(v => v !== 10), JSON.stringify(W.extra));
+}
+
+group('a sweep with something missing (review of #135)');
+{
+  const found = a => JSON.parse(store['fw:earn:found:' + a] || '{}');
+  const reads = () => W.asked.filter(x => x === 'terra1farm').length;
+  for (const k in store) if (/fw:earn:code:/.test(k)) delete store[k];
+  W.listDown = true; W.S.ADDR = 'terra1fff'; W.farm.terra1fff = '5000000'; skew += 3600e3;
+  fire('frontier:wallet'); await wait(() => found('terra1fff').at); await settled();
+  ok('a list that did not come leaves the sweep open', !found('terra1fff').swept && !home('terra1fff').n);
+  W.listDown = false; skew += 3600e3;
+  const n = reads(); fire('frontier:refresh'); await settled(); await settled();
+  ok('home tries it once a day, not at every opening', reads() === n);
+  W.farmDown = true; skew += 24 * 3600e3;
+  fire('frontier:refresh'); await wait(() => (found('terra1fff').left || []).length); await settled();
+  ok('a contract that gave no answer is kept by name', !!found('terra1fff').swept && found('terra1fff').left[0].contract === 'terra1farm', JSON.stringify(found('terra1fff')));
+  W.farmDown = false; skew += 25 * 3600e3;
+  fire('frontier:refresh');
+  ok('and found the next day, without Scan again', await wait(() => home('terra1fff').total === 10), JSON.stringify(home('terra1fff')));
+  await settled();
+  ok('nothing is left to ask then', !found('terra1fff').left.length, JSON.stringify(found('terra1fff')));
 }
 report();

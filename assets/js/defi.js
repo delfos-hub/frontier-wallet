@@ -255,8 +255,12 @@ function dollars(x){
   return u === null ? null : u * human(x);
 }
 // at most one question per token every few minutes; an answer redraws
-const ASKED = {};
-async function askPrice(key){
+const ASKED = {}, ASKING = {};
+// one asked for already is waited for, not taken as answered (review of #135)
+function askPrice(key){
+  return ASKING[key] || (ASKING[key] = askOnce(key).finally(() => { delete ASKING[key]; }));
+}
+async function askOnce(key){
   if (!key || key === 'native:uluna' || key === 'native:uusd') return;
   const u = fiatOf(Object.assign({}, rowOf(key), { v: 1 }));
   if (u !== null && u > 0) { keepUnit(key, u); return; }
@@ -492,22 +496,25 @@ async function called(addr){
   } catch (e) { return null; }         // not told, which is not "nothing called"
 }
 
+// whole: every page came. A list cut short is used, never kept, and does not
+// make a sweep complete (review of #135)
 async function codeList(code){
   const hit = kept('code:' + code);
-  if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return hit.list;
+  if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return { list: hit.list, whole: true };
   const list = [];
-  let key = '';
+  let key = '', whole = false;
   for (let i = 0; i < 4; i++) {
     try {
       const r = await getJSON(LCD + '/cosmwasm/wasm/v1/code/' + code + '/contracts?pagination.limit=500' +
         (key ? '&pagination.key=' + encodeURIComponent(key) : ''), 15000, 1);
       list.push(...((r && r.contracts) || []));
       key = (r && r.pagination && r.pagination.next_key) || '';
-      if (!key) break;
+      if (!key) { whole = !!(r && Array.isArray(r.contracts)); break; }
     } catch (e) { break; }
   }
-  if (list.length) keep('code:' + code, { at: Date.now(), list: list });
-  return list;
+  if (whole && list.length) keep('code:' + code, { at: Date.now(), list: list });
+  if (!whole && hit) hit.list.forEach(c => { if (list.indexOf(c) < 0) list.push(c); });
+  return { list: list, whole: whole };
 }
 
 /* ---------------- the scan ---------------- */
@@ -592,7 +599,7 @@ async function scan(full, home){
       p.holds.concat(p.rewards, p.wants || []).map(x => x.key).concat(p.keys || []))).map(meta));
     if (gone()) return;
     draw();
-    let missed = await readAll(Object.values(jobs), addr, seq);
+    let missed = (await readAll(Object.values(jobs), addr, seq)).length;
     if (gone()) return;
     draw();
 
@@ -606,7 +613,7 @@ async function scan(full, home){
     const fresh = [];
     cands.forEach((c, i) => { const k = KIND_OF_CODE[codes[i]]; if (k && !jobs[c]) { add(k, c); fresh.push(jobs[c]); } });
     if (gone()) return;
-    missed += await readAll(fresh, addr, seq);
+    missed += (await readAll(fresh, addr, seq)).length;
     if (gone()) return;
     // read to the end: what is there now is the answer, none included. With
     // a read missing, the positions known stay and home asks again soon
@@ -627,24 +634,35 @@ async function scan(full, home){
     // then every farm and staking contract there is, now and then
     status('');
     let sweep = sweepDue(was, full);
-    if (sweep && home && !earnOn()) {
-      if (missed || (was.tried && Date.now() - was.tried < HOME_SWEEP)) sweep = false;
+    // what the last sweep got no answer from is asked again, that alone
+    const left = (!sweep && was.left || []).filter(j => j && READ[j.kind] && !jobs[j.contract]);
+    let more = sweep || left.length > 0;
+    if (more && home && !earnOn()) {
+      if (missed || (was.tried && Date.now() - was.tried < HOME_SWEEP)) more = false;
       else { was.tried = Date.now(); keep('found:' + addr, was); }
     }
-    if (sweep) {
+    if (more) {
       const all = [];
-      for (const code of SWEEP_CODES) {
-        for (const c of await codeList(code)) if (!jobs[c]) { add(KIND_OF_CODE[code], c); all.push(jobs[c]); }
-      }
-      await readAll(all, addr, seq, true);
+      let whole = true;
+      if (sweep) {
+        for (const code of SWEEP_CODES) {
+          const l = await codeList(code);
+          if (!l.whole) whole = false;
+          for (const c of l.list) if (!jobs[c]) { add(KIND_OF_CODE[code], c); all.push(jobs[c]); }
+        }
+      } else left.forEach(j => { add(j.kind, j.contract); all.push(jobs[j.contract]); });
       if (gone()) return;
-      was.swept = Date.now();
+      const out = await readAll(all, addr, seq, true);
+      if (gone()) return;
+      // swept = every farm and staking contract was listed; the few that gave
+      // no answer are kept by name
+      if (sweep && whole) was.swept = Date.now();
+      was.left = whole ? out.map(j => ({ kind: j.kind, contract: j.contract })) : [];
     }
-    if (gone()) return;
     // a position read nowhere this time (a contract that moved on) goes
     for (const c in FOUND) if (FOUND[c].stale && !jobs[c]) delete FOUND[c];
     keep('pos:' + addr, FOUND);
-    keep('found:' + addr, { at: Date.now(), swept: was.swept || 0, tried: was.tried || 0,
+    keep('found:' + addr, { at: Date.now(), swept: was.swept || 0, tried: was.tried || 0, left: was.left || [],
       list: Object.values(FOUND).map(p => ({ kind: kindOfPos(p), contract: p.contract })) });
     draw();
     status('');
@@ -671,20 +689,23 @@ function kindOfPos(p){
   return 'stake';
 }
 
-// answers how many of them gave no answer
+// answers with the jobs that got no answer
 async function readAll(list, addr, seq, counted){
-  let n = 0, missed = 0;
+  const missed = [];
+  let n = 0;
   // spread over two nodes (ask): six wide in front, three behind
   await mapLimit(list, counted ? 3 : 6, async function (j) {
+    if (seq !== SEQ) return;                        // another wallet by now: nothing more is asked
     const p = await readJob(j, addr);
     n++;
     if (counted && n % 10 === 0) status('Looking for other positions in the background \u00b7 ' + n + ' of ' + list.length);
     if (seq !== SEQ) return;
-    if (p === FAILED) { missed++; return; }         // keep the last known one
+    if (p === FAILED) { missed.push(j); return; }         // keep the last known one
     if (!p) { if (FOUND[j.contract]) { delete FOUND[j.contract]; draw(); } return; }
     {
       const keys = p.holds.concat(p.rewards, p.wants || []).map(x => x.key).concat(p.keys || []);
       await Promise.all(keys.map(meta));
+      if (seq !== SEQ) return;                      // names can take a while: still the same wallet?
       FOUND[p.contract] = p;
       draw();
       keys.forEach(k => { askPrice(k).catch(() => {}); });
