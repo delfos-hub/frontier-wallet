@@ -23,7 +23,7 @@
    Records are kept per network and Terra address (fw:tron:buys:*). */
 import { getJSON, iconHTML, paintIcons } from './chain.js';
 import { GRAM_NET } from './gram-net.js';
-import { $, buzz, report as report_ } from './shell.js';
+import { $, buzz, go, report as report_ } from './shell.js';
 import { S } from './state.js';
 import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify } from './notify.js';
@@ -564,6 +564,8 @@ async function pay(){
     $('#tr-buybox').hidden = true; BUYING = null;
     unhold(); signing = false;
     buzz('success');
+    // from here on the purchase is followed in its own window
+    if (addrOf() === me) { drawBuys(); openWin(id); }
     await announce(me, id);
   } catch (e) {
     const m = String(e && e.message || e);
@@ -748,6 +750,8 @@ async function endOf(b, id){
   if (b.recovered && (st === 'refunded' || st === 'claimed') && (await solidLockState(netOf(b), id)) !== st) return 'unsure';
   return st;
 }
+const usdtBack = (me, id, b) => notify({ key: 'tron:refunded:' + id, wallet: me, kind: 'success', icon: 'USDT', label: 'Buy · USDT', title: 'Your USDT is back',
+  text: usdtTxt(backOf(b)) + ' USDT went back to ' + short(b.terms.refund_to) + '.' });
 let WATCHING = false;
 async function watchBuys(){
   const me = addrOf();
@@ -803,20 +807,33 @@ async function watchBuys(){
           if (st === 'unsure') { saveBuyOf(me, id, { lookedAt: now() }); continue; }
           if (st === 'open') saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(),
             problem: b.stage === 'announced' ? 'Your Tron lock has ended without the seller’s LUNC reaching you. Your USDT can come back now.' : (b.problem || null) });
-          else if (st === 'refunded') saveBuyOf(me, id, { stage: 'refunded', problem: null });
+          else if (st === 'refunded') {
+            saveBuyOf(me, id, { stage: 'refunded', problem: null });
+            // the relayer sent it back at the end of the lock
+            usdtBack(me, id, b);
+          }
           else if (st === 'claimed') saveBuyOf(me, id, b.terraLockId ? { stage: 'claiming', since: now() } : { stage: 'done', problem: null });
         } else if (b.stage === 'announced' || b.stage === 'unanswered') {
           if (b.stage === 'unanswered') { if (b.lookedAt && now() - b.lookedAt < 60) continue; saveBuyOf(me, id, { lookedAt: now() }); }
           const t = await api('/tron/takes/' + encodeURIComponent(id));
           if (t.taker_terra && t.taker_terra !== me) continue;
+          if (Number(t.created)) TOLD_AT.set(id, Number(t.created));
           const fresh = t.terra_lock_id && !(b.stage === 'unanswered' && Number(t.terra_lock_id) === Number(b.terraLockId));
           if (t.status === 'locked' && fresh) {
             const problems = await sellerLock(b, t);
             if (problems.length) { saveBuyOf(me, id, { problem: 'The seller’s lock did not pass the check: ' + problems.join('; ') + '. The secret stays on this device; your USDT comes back after the timeout.' }); continue; }
             saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null, handed: false, unsure: false });
             buzz('success');
+            notify({ key: 'tron:locked:' + id, wallet: me, kind: 'info', icon: 'LUNC', label: 'Buy · USDT',
+              title: 'The seller confirmed the deal', text: 'The LUNC arrives in about a minute.', valid: () => (buysOf(me)[id] || {}).stage === 'claiming' });
+            drawBuys();
             await handToRelayer(me, id, buysOf(me)[id]);
-          } else if (t.status === 'unanswered' && b.stage === 'announced') saveBuyOf(me, id, { stage: 'unanswered' });
+          } else if (t.status === 'unanswered' && b.stage === 'announced') {
+            saveBuyOf(me, id, { stage: 'unanswered' });
+            notify({ key: 'tron:noanswer:' + id, wallet: me, kind: 'warn', icon: 'USDT', label: 'Buy · USDT', title: 'The seller did not answer',
+              text: usdtTxt(backOf(b)) + ' USDT comes back to you: ' + dayTime(b.terms.timeout) + '.',
+              valid: () => (buysOf(me)[id] || {}).stage === 'unanswered', actions: [{ label: 'Open', primary: true, run: () => openWin(id) }] });
+          }
           else if (t.status === 'pending' && b.stage === 'unanswered') saveBuyOf(me, id, { stage: 'announced', problem: null });
         } else if (b.stage === 'claiming') {
           let l;
@@ -854,8 +871,7 @@ async function watchBuys(){
             expiration: b.refundExp || (sentAt + 120) * 1000 });
           if (o.next === 'refunded') {
             saveBuyOf(me, id, { stage: 'refunded', problem: null });
-            notify({ key: 'tron:refunded:' + id, wallet: me, kind: 'info', icon: 'USDT', label: 'Buy · USDT', title: 'Your USDT is back',
-              text: usdtTxt(backOf(b)) + ' USDT went back to ' + short(b.terms.refund_to) + '.' });
+            usdtBack(me, id, b);
           } else if (o.next === 'claimed') saveBuyOf(me, id, b.terraLockId ? { stage: 'claiming', since: now() } : { stage: 'done', problem: null });
           else if (o.next === 'retry') saveBuyOf(me, id, refundAgain(o.why));
         }
@@ -898,7 +914,69 @@ const clock = t => new Date(Number(t) * 1000).toLocaleTimeString([], { hour: '2-
 // on a fresh read after the review (audit C024)
 const selfClaimOk = b => !!b.terraTimeout && !TX.selfClaimProblems({ b, me: addrOf(), now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign(),
   l: { status: 'open', hash: b.hash, recipient: addrOf(), timeout: b.terraTimeout } }).length;
+/* ---------------- the deal window (dealwin.js) ----------------
+   Each purchase told to the window in a few words. It decides nothing: the
+   cards below and these views read the same record, and the buttons run the
+   same functions. */
+const winKey = id => 'buy:' + id;
+function openWin(id){
+  return document.dispatchEvent(new CustomEvent('frontier:deal-open', { detail: { key: winKey(id) }, cancelable: true })) === false;
+}
+const TOLD_AT = new Map();        // when the offers service recorded each buy: the seller's time runs from then
+const dayTime = t => new Date(Number(t) * 1000).toLocaleString(currentLang(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const BUY_STEPS = ['Payment', 'Seller', 'LUNC'];
+function viewOf(id, b){
+  const back = usdtTxt(backOf(b)), problem = problemOf(id, b), end = Number(b.terms.timeout);
+  const v = { key: winKey(id), tone: 'n', head: 'Buying LUNC', live: true, steps: BUY_STEPS, step: 0, note: problem,
+    give: { label: 'You paid', amount: back, sym: 'USDT' }, get: { label: 'You receive', amount: amt(b.lunc, 6), sym: 'LUNC' } };
+  const keep = 'If the seller does not answer, all {a} USDT comes back. Keep Frontier open until the LUNC arrives.'.replace('{a}', back);
+  if (b.stage === 'sent') return Object.assign(v, { title: 'Your payment is on its way', text: 'The seller is told as soon as it arrives on Tron.', safe: keep });
+  if (b.stage === 'announced') return Object.assign(v, { step: 1, title: 'Waiting for the seller', text: 'They know about the payment. There is nothing to do now.', safe: keep,
+    timer: { label: 'Time to answer', until: (TOLD_AT.get(id) || Number(b.sentAt || b.created)) + NET.policy.answer_window_sec } });
+  if (b.stage === 'claiming') {
+    // the usual minute, in short; anything else in the card's own words
+    const slow = b.unsure || b.relay === 'held' || b.relay === 'late' || !!problem || (b.since && now() - b.since > 180);
+    return Object.assign(v, { step: 2, title: 'The seller confirmed the deal', text: slow ? line(b) : 'The LUNC arrives in about a minute.',
+      cards: ['tron:locked:' + id], safe: slow ? '' : 'Keep Frontier open until the LUNC arrives.',
+      action: slow && selfClaimOk(b) ? { label: 'Claim the LUNC myself', run: () => selfClaim(addrOf(), id, { disabled: false }) } : null });
+  }
+  if (b.stage === 'received' || b.stage === 'done') return Object.assign(v, { tone: 'ok', live: false, step: 3, get: { label: 'You received', amount: amt(b.lunc, 6), sym: 'LUNC' },
+    title: 'The LUNC is yours', text: b.sellerPaid === true ? 'The seller got the USDT.' : 'It is on your Frontier address.', cards: ['tron:bought:' + id] });
+  // from here the USDT is what comes back
+  const rows = [['To the wallet', short(b.terms.refund_to)], ['Network fee', 'not returned']];
+  Object.assign(v, { tone: 'warn', live: false, steps: null, back: { amount: back, sym: 'USDT' }, rows });
+  if (b.stage === 'refunding') return Object.assign(v, { live: true, title: 'Your USDT is on its way back', text: line(b) });
+  if (b.stage === 'refunded') return Object.assign(v, { tone: 'ok', title: 'Your USDT is back', text: 'The purchase was cancelled.', cards: ['tron:refunded:' + id, 'tron:noanswer:' + id] });
+  const over = now() >= end;
+  if (!over) rows.unshift(['Comes back', dayTime(end)]);
+  return Object.assign(v, { title: problem ? 'This purchase did not go through' : 'The seller did not answer', cards: ['tron:noanswer:' + id],
+    text: over ? 'Your USDT comes back by itself in a few minutes. You can also get it back yourself.' : 'The purchase is cancelled. All your USDT comes back by itself.',
+    safe: over ? '' : 'If it is late, a button to get your USDT back appears here.',
+    action: over && b.refundable ? { label: 'Get my USDT back', close: true, run: () => showBuy(id, true) } : null });
+}
+// the purchase's card on its screen, with the refund's review open if asked
+function showBuy(id, review){
+  const me = addrOf(), st = $('#st-tron');
+  if (st && !st.classList.contains('on')) go('tron');
+  const tab = document.querySelector('.tr-tab[data-ttab="buy"]');
+  if (tab) tab.click();
+  if (review) openRefundReview(me, id); else drawBuys();
+  const row = document.querySelector('#tr-buys .gx-deal[data-buy="' + CSS.escape(id) + '"]');
+  if (row) row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function feedDeals(){
+  const me = addrOf();
+  if (!me || !TRON) return;
+  const all = buysOf(me), list = [];
+  for (const id in all) {
+    const b = all[id];
+    if (b.closed || !b.terms || b.stage === 'paying' || b.stage === 'cancelled' || b.recovered) continue;
+    try { list.push(viewOf(id, b)); } catch (e) { report_('tron-window', e); }
+  }
+  document.dispatchEvent(new CustomEvent('frontier:deals', { detail: { side: 'buy', wallet: me, list } }));
+}
 function drawBuys(){
+  feedDeals();
   const me = addrOf();
   const box = $('#tr-buys');
   if (!box) return;
@@ -937,6 +1015,9 @@ async function onBuys(e){
   if (e.target.closest('.tr-refund-cancel')) { REVIEW = null; drawBuys(); return; }
   const s = e.target.closest('.tr-selfclaim');
   if (s) return selfClaim(me, s.dataset.id, s);
+  // anywhere else on the card: the purchase's window
+  const row = e.target.closest('.gx-deal');
+  if (row && row.dataset && row.dataset.buy && !(REVIEW && REVIEW.id === row.dataset.buy)) openWin(row.dataset.buy);
 }
 
 /* The refund is reviewed on its card before the Tron wallet is asked (audit

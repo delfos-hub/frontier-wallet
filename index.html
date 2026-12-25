@@ -978,7 +978,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 
     <div class="head gx-head" id="tr-buys-head" hidden><h2>Your buys</h2></div>
     <div class="gx-list" id="tr-buys"></div>
-    <div class="head gx-head"><h2>Offers</h2><span class="gx-rec" id="tr-book-n"></span></div>
+    <div class="head gx-head"><h2>Offers</h2><span class="gx-rec" id="tr-book-n" data-i18n-scope="book"></span></div>
     <div class="gx-list" id="tr-book"></div>
   </div>
 
@@ -1035,6 +1035,17 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 
 <!-- A buyer is waiting: shown over any screen. -->
 <!-- Top level, like the other sheets: inside a .step the tab bar covers it. -->
+<div class="sw-sheet dw" id="dw" hidden>
+  <div class="dw-in t-n" id="dw-in" role="dialog" aria-modal="true" aria-labelledby="dw-title"><div class="dw-c">
+    <div class="dw-top"><span id="dw-head"></span>
+      <button class="sw-x dw-x" id="dw-x" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
+    <div class="dw-body" id="dw-body" aria-live="polite"></div>
+    <div class="dw-btns"><button class="btn solid" id="dw-act" type="button" hidden></button>
+      <button class="btn dw-q" id="dw-min" type="button">Hide</button></div>
+  </div></div>
+</div>
+<button class="dw-pill" id="dw-pill" type="button" hidden></button>
+
 <div class="sw-sheet" id="gx-sheet" hidden>
   <div class="sw-sheet-in gx-sheet-in" role="dialog" aria-modal="true" aria-labelledby="gx-sheet-title">
     <div class="sw-sheet-top"><span id="gx-sheet-title">Confirm</span>
@@ -1457,6 +1468,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 <script type="module" src="assets/js/p2p.js"></script>
 <script type="module" src="assets/js/p2p-watch.js"></script>
 <script type="module" src="assets/js/gram.js"></script>
+<script type="module" src="assets/js/dealwin.js"></script>
 <script type="module" src="assets/js/tron-swap.js"></script>
 <script type="module" src="assets/js/tron-buy.js"></script>
 <script type="module" src="assets/js/incoming.js"></script>
