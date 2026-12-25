@@ -7,7 +7,7 @@ import { $, ask, base, bip39, buzz, dropKeyboard, go, libs, report, tap, tg } fr
 import { S } from './state.js';
 import { activeId, addWatch, clearBook, decryptSeed, loadBook, removeWallet, saveWallet, short, showStore, Store, wallets } from './storage.js';
 import { dropWallet } from './sync.js';
-import { enter, switchLink } from './wallets.js';
+import { backLink, enter, switchLink } from './wallets.js';
 import { paintSendTok } from './tx.js';
 import { luncRaw, openWallet } from './tokens.js';
 import { pinFail, pinOk, pinWait, waitText, pinLeft, pinSpan } from './pinguard.js';
@@ -197,6 +197,7 @@ function lockWallet(){
   S.MNEMONIC = null; S.PASS = null; locked();
   $('#pu').value = ''; dots('pinrowU', 0); $('#umsg').textContent = '';
   go('unlock');
+  switchLink();                                  // a wallet may have been added or removed since the last lock
   $('#pu').focus();
 }
 $('#btn-lock').addEventListener('click', lockWallet);
@@ -236,6 +237,7 @@ $('#btn-reset').addEventListener('click', async () => {
   S.MNEMONIC = null; S.PASS = null;
   locked();
   go('welcome');
+  backLink();                                    // no wallet left to go back to
 });
 
 // the wallet on the unlock screen only; the others stay
