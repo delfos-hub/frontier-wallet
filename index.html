@@ -1065,13 +1065,14 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 <!-- Terms of Use: accepted once per version, before the first offer or buy. -->
 <div class="sw-sheet" id="gx-terms" hidden>
   <div class="sw-sheet-in gx-sheet-in" role="dialog" aria-modal="true" aria-labelledby="gx-terms-title">
-    <div class="sw-sheet-top"><span id="gx-terms-title">Terms of Use</span>
+    <div class="sw-sheet-top"><span id="gx-terms-title" data-i18n-scope="title">Terms of Use</span>
       <button class="sw-x" id="gx-terms-x" type="button">Cancel</button></div>
     <div class="gx-sheet-body">
       <p class="gx-sheet-note">Before your first swap, please read the Terms of Use. The main points:</p>
       <ul class="gx-terms-pts">
         <li><b>A swap cannot be undone.</b> Each side's coins stay in a smart contract until the swap completes or its time limit passes.</li>
-        <li><b>If the seller does not respond, the buyer&rsquo;s GRAM may be locked for about 30 hours. The buyer can only recover it once that period ends.</b></li>
+        <li><b>If the seller does not respond, the buyer’s GRAM may be locked for about 30 hours and the buyer’s USDT for about 31 hours.</b> After that, the buyer recovers GRAM manually in Frontier, while USDT is refunded automatically.</li>
+        <li><b>When you pay in USDT, the TRX network fee is not returned if the swap is refunded.</b> It pays for the relayer’s refund. If you send the refund yourself, your Tron wallet also pays its energy in TRX.</li>
         <li><b>Delfos Hub never holds your coins</b> and cannot move them. Every amount and fee is shown before you sign.</li>
       </ul>
       <p class="gx-sheet-note"><a href="terms.html" id="gx-terms-full">Read the full Terms of Use</a>, version <b id="gx-terms-v"></b>.</p>
