@@ -529,11 +529,44 @@ async function readJob(j, addr){
   return FAILED;
 }
 
-async function scan(full){
+/* The home card reads the positions by itself: it used to know only what the
+   DeFi screen had left on this device, so a wallet opened here for the first
+   time showed no positions, and a total without them, until that screen was
+   opened. A scan for home is quiet: the card and the total keep what they had
+   until the positions are read and priced, then change once. */
+const HOME_AGE = 10 * 60 * 1000;        // read again on the next opening after this long
+const HOME_SWEEP = 24 * 3600 * 1000;    // the long sweep is tried from home once a day at most
+const HOMED = {};                       // address -> when home last read it
+let BUSY_FOR = '', BUSY_SEQ = 0;         // whose scan is running, and its number
+let QUIET = false;                      // a home scan is under way: draw() leaves the card alone
+let AGAIN = null;                       // asked for while another scan ran
+const nap = ms => new Promise(res => setTimeout(res, ms));
+const earnOn = () => { const e = document.getElementById('st-earn'); return !!e && e.classList.contains('on'); };
+async function scanHome(){
   const addr = me();
-  if (!addr || BUSY) return;
+  if (!addr || (HOMED[addr] && Date.now() - HOMED[addr] < HOME_AGE)) return;
+  // a position is worth something only once LUNC has a price, and the
+  // balances go first: they are what the screen opens for
+  const priced = () => fiatOf({ sym: 'LUNC', denom: 'uluna', v: 1 }) > 0;
+  for (let i = 0; i < 30 && !priced(); i++) await nap(1000);
+  if (!priced() || me() !== addr || earnOn()) return;
+  scan(false, true);
+}
+
+async function scan(full, home){
+  const addr = me();
+  if (!addr) return;
+  // one at a time; what is asked for meanwhile runs right after, so neither
+  // opening the DeFi screen nor another wallet is lost to a home scan
+  if (BUSY) {
+    if (!home || addr !== BUSY_FOR || BUSY_SEQ !== SEQ) AGAIN = { full: !!full || !!(AGAIN && AGAIN.full), home: !!home && !(AGAIN && !AGAIN.home) };
+    return;
+  }
   BUSY = true;
-  const seq = ++SEQ;
+  BUSY_FOR = addr;
+  QUIET = !!home;
+  const seq = BUSY_SEQ = ++SEQ;
+  const gone = () => seq !== SEQ;       // locked, or another wallet: nothing more is drawn or kept
   const was = kept('found:' + addr) || { at: 0, list: [], swept: 0 };
   const n0 = Object.keys(kept('pos:' + addr) || {}).length;
   status(n0 ? 'Updating ' + n0 + (n0 === 1 ? ' position' : ' positions') + '\u2026' : 'Reading your positions\u2026');
@@ -550,8 +583,10 @@ async function scan(full){
     // the kept positions need their tokens' names before they can be drawn
     await Promise.all([].concat.apply([], Object.values(FOUND).map(p =>
       p.holds.concat(p.rewards, p.wants || []).map(x => x.key).concat(p.keys || []))).map(meta));
+    if (gone()) return;
     draw();
     await readAll(Object.values(jobs), addr, seq);
+    if (gone()) return;
     draw();
 
     // then the history
@@ -560,29 +595,52 @@ async function scan(full){
     const codes = await mapLimit(cands, 4, codeOf);
     const fresh = [];
     cands.forEach((c, i) => { const k = KIND_OF_CODE[codes[i]]; if (k && !jobs[c]) { add(k, c); fresh.push(jobs[c]); } });
+    if (gone()) return;
     await readAll(fresh, addr, seq);
+    if (gone()) return;
+    if (QUIET) {
+      // the card changes once, with the prices in
+      const keys = Array.from(new Set([].concat.apply([], Object.values(FOUND).map(p => p.holds.concat(p.rewards).map(x => x.key)))));
+      await Promise.race([Promise.all(keys.map(k => askPrice(k).catch(() => {}))), nap(12000)]);
+      if (gone()) return;
+      QUIET = false;
+    }
+    if (home) { HOMED[addr] = Date.now(); keep('pos:' + addr, FOUND); }
     draw();
 
     // then every farm and staking contract there is, now and then
     status('');
-    if (sweepDue(was, full)) {
+    let sweep = sweepDue(was, full);
+    if (sweep && home && !earnOn()) {
+      if (was.tried && Date.now() - was.tried < HOME_SWEEP) sweep = false;
+      else { was.tried = Date.now(); keep('found:' + addr, was); }
+    }
+    if (sweep) {
       const all = [];
       for (const code of SWEEP_CODES) {
         for (const c of await codeList(code)) if (!jobs[c]) { add(KIND_OF_CODE[code], c); all.push(jobs[c]); }
       }
       await readAll(all, addr, seq, true);
+      if (gone()) return;
       was.swept = Date.now();
     }
-    if (seq !== SEQ) return;
+    if (gone()) return;
     // a position read nowhere this time (a contract that moved on) goes
     for (const c in FOUND) if (FOUND[c].stale && !jobs[c]) delete FOUND[c];
     keep('pos:' + addr, FOUND);
-    keep('found:' + addr, { at: Date.now(), swept: was.swept || 0,
+    keep('found:' + addr, { at: Date.now(), swept: was.swept || 0, tried: was.tried || 0,
       list: Object.values(FOUND).map(p => ({ kind: kindOfPos(p), contract: p.contract })) });
     draw();
     status('');
+  } catch (e) {
+    if (!home) throw e;
+    console.warn('[earn] home', e);     // nobody asked for it: the card keeps what it had
   } finally {
     BUSY = false;
+    QUIET = false;
+    const next = AGAIN;
+    AGAIN = null;
+    if (next) scan(next.full, next.home);
   }
 }
 
@@ -659,7 +717,7 @@ function draw(){
     const k = p.holds[0] && p.holds[0].key;
     if (k && tops.indexOf(k) < 0) tops.push(k);
   });
-  homeLine(list.length, total, rewards, tops.slice(0, 3).map(function (k) {
+  if (!QUIET) homeLine(list.length, total, rewards, tops.slice(0, 3).map(function (k) {
     const r = rowOf(k);
     return { sym: r.sym, contract: r.contract, denom: r.denom, logo: r.logo };
   }), est);
@@ -1134,6 +1192,8 @@ function open(){
   tap();
   go('earn');
   if (!Object.keys(FOUND).length) $('#earn-list').innerHTML = skel();
+  // what a home scan has so far belongs to this screen now
+  if (Object.keys(FOUND).length) QUIET = false;
   draw();
   scan(false);
 }
@@ -1168,14 +1228,16 @@ on('#ep-finder', 'click', function () {
 });
 document.addEventListener('frontier:wallet', function () {
   FOUND = {};
+  SEQ++;                                // a scan of the wallet before this one stops here
   const h = kept('home:' + me());
   homeLine(h ? h.n : 0, h ? h.total : 0, h ? h.rewards : 0, h ? h.rows : [], h && h.est);
+  scanHome();
 });
 document.addEventListener('frontier:locked', function () { FOUND = {}; SEQ++; });
 // balances and prices move on their own schedule; redraw what is on screen so
 // dollar values follow them (the list holds token keys, not frozen prices)
 document.addEventListener('frontier:tx', () => draw());
-document.addEventListener('frontier:refresh', () => { if (me()) scan(false); });
+document.addEventListener('frontier:refresh', () => { if (me()) scan(false, !earnOn()); });
 setInterval(function () {
   const e = document.getElementById('st-earn');
   if (Object.keys(FOUND).length && e && e.classList.contains('on')) draw();
