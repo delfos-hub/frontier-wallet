@@ -2,6 +2,8 @@
   /* Telegram and browsers fill env(); the Android app (Capacitor) fills
      --safe-area-inset-*, because its WebView reports zero. Take the larger. */
   --sat:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));
+  --sal:max(env(safe-area-inset-left,0px),var(--safe-area-inset-left,0px));
+  --sar:max(env(safe-area-inset-right,0px),var(--safe-area-inset-right,0px));
   --sab:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px))}
 :root{
   --bg:#0B0F1A; --surface:#12182A; --surface2:#161E30; --border:#1E2A42;
@@ -3909,6 +3911,7 @@ html.dk :is(#st-receive,#st-swap,#st-send,#st-tsend,#st-p2p,.br-form) .tour-invi
   flex-wrap:wrap;justify-content:center;gap:2px;padding:7px 7px 2px}
 html.dk :is(#st-receive,#st-swap,#st-send,#st-tsend,#st-p2p,.br-form) .tour-start{flex:1 0 100%}
 .br-form .tour-invite{margin-bottom:0}
+html.app .tour-invite:not([hidden]){margin-left:var(--sal);margin-right:var(--sar)}
 #set-tours[aria-checked="true"] .st-val{color:#79eaff}
 
 body.touring{overflow:hidden}
@@ -3917,7 +3920,9 @@ body.touring .to-top,html:not(.dk) body.touring #tabs{visibility:hidden}
   overscroll-behavior:contain;border:0;background:transparent;color:var(--text);--shade:0 0 0 160vmax rgba(3,6,20,.76)}
 #page-tour:not([open]){display:none}
 #page-tour::backdrop{background:transparent}
-.tour-area{position:absolute;inset:calc(12px + var(--pad-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px))}
+.tour-area{position:absolute;--tour-pad:12px;
+  top:calc(var(--tour-pad) + var(--pad-top,0px));bottom:calc(var(--tour-pad) + var(--sab));
+  left:calc(12px + var(--sal));right:calc(12px + var(--sar))}
 .tour-spot{position:absolute;pointer-events:none;border-radius:16px;border:2px solid #69eaff;
   box-shadow:0 0 18px rgba(0,212,255,.35),var(--shade)}
 .tour-card{position:absolute;width:min(100%,372px);max-height:100%;overflow:auto;overscroll-behavior:contain;
@@ -3947,7 +3952,7 @@ body.touring .to-top,html:not(.dk) body.touring #tabs{visibility:hidden}
   .tour-actions{margin-top:10px}
 }
 @media (max-height:480px) and (min-width:540px){
-  .tour-area{inset-block:calc(8px + var(--pad-top,0px)) calc(8px + env(safe-area-inset-bottom,0px))}
+  .tour-area{--tour-pad:8px}
   .tour-card{display:grid;grid-template-columns:2fr 3fr;gap:5px 14px;width:min(100%,600px);padding-block:7px}
   .tour-card [aria-live]{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:3px 14px}
   .tour-count{flex:1;min-width:150px}
