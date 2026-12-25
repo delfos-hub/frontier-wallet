@@ -109,6 +109,9 @@ h1{font-family:'Rajdhani','Exo 2',sans-serif;font-weight:700;font-size:27px;colo
   border-color:transparent;color:#fff}
 .btn:disabled{opacity:.35;cursor:not-allowed}
 .btn.quiet{border-color:var(--border);background:transparent;color:var(--muted)}
+/* .btn sets display, which beats the browser's own [hidden] rule: without this
+   "Back to my wallets" showed on a device with no wallet, and did nothing */
+.btn[hidden]{display:none}
 
 label{display:block;font-size:11px;letter-spacing:.15em;text-transform:uppercase;
   color:var(--muted);margin-bottom:8px}
