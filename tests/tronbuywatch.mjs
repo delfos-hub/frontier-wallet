@@ -672,7 +672,7 @@ group('#102 review: the cost the buyer sees is the one they sign');
     ok('pressed again on the cost now shown: it goes on to the approve', E.calls.filter(c => c[0] === 'build').length >= 1);
   }
   // 3. the same TRX threshold on screen and at Pay, with the allowance counted
-  for (const [label, allowance, needSun] of [['no allowance', 0n, 10360000n + 11000000n + 1000000n], ['enough approved', 10n ** 12n, 10360000n + 8700000n + 1000000n]]) {
+  for (const [label, allowance, needSun] of [['no allowance', 0n, 10360000n + 12000000n * 12n / 10n], ['enough approved', 10n ** 12n, 10360000n + 9700000n * 12n / 10n]]) {
     let trx = needSun - 1n;
     const E = mk({ allowance: async () => allowance, trxBalance: async () => trx, api: async p => {
       if (p === '/tron/policy') return {};
@@ -741,11 +741,11 @@ group('#102 review 2: the last offer picked, and the whole TRX need confirmed');
     E.M.setBuying(offer('o1'));
     E.el('tr-bb-lunc').value = '10';
     await E.M.loadQuote('o1');
-    ok('on screen: lock only, at least 20060000', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX'));
+    ok('on screen: lock only, at least 22000000', E.el('tr-bb-sum').innerHTML.includes('at least 22000000 TRX'));
     allowance = 0n;                                       // lowered in the wallet meanwhile
     await E.M.pay(); await flush();
     ok('first Pay: the higher need is shown, nothing registered or signed', intents === 0 && !E.calls.some(c => c[0] === 'build')
-      && /now needs at least 22360000 TRX \(it was 20060000\)/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-sum').innerHTML.includes('at least 22360000 TRX'), E.el('tr-bb-msg').textContent);
+      && /now needs at least 24760000 TRX \(it was 22000000\)/.test(E.el('tr-bb-msg').textContent) && E.el('tr-bb-sum').innerHTML.includes('at least 24760000 TRX'), E.el('tr-bb-msg').textContent);
     await E.M.pay(); await flush();
     ok('second Pay, on the total now shown: registered, then the approve', intents === 1 && E.calls.some(c => c[0] === 'build' && /approve/.test(c[1])));
   }
@@ -799,14 +799,14 @@ group('#102 review 3: Pay off while another offer loads, and stale allowance rea
     E.M.setBuying(offer('B'));
     const b = E.M.loadQuote('B'); await flush();
     reads[1].ok_(10n ** 12n); await b; await flush();        // B: enough approved
-    ok('B shows lock only: at least 20060000', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX'));
+    ok('B shows lock only: at least 22000000', E.el('tr-bb-sum').innerHTML.includes('at least 22000000 TRX'));
     reads[0].no(new Error('TronGrid 503')); await a; await flush();   // A's stale read fails
-    ok('A’s stale failed read changes nothing on B', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX'));
+    ok('A’s stale failed read changes nothing on B', E.el('tr-bb-sum').innerHTML.includes('at least 22000000 TRX'));
     // the real allowance drops before Pay
     readAllowance = async () => 0n;
     await E.M.pay(); await flush();
-    ok('first Pay: 22360000 shown against the 20060000 the buyer saw, nothing registered or signed', intents === 0 && !E.calls.some(c => c[0] === 'build')
-      && /now needs at least 22360000 TRX \(it was 20060000\)/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+    ok('first Pay: 24760000 shown against the 22000000 the buyer saw, nothing registered or signed', intents === 0 && !E.calls.some(c => c[0] === 'build')
+      && /now needs at least 24760000 TRX \(it was 22000000\)/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
     await E.M.pay(); await flush();
     ok('second Pay: registered, then the approve', intents === 1 && E.calls.some(c => c[0] === 'build' && /approve/.test(c[1])));
   }
@@ -822,7 +822,7 @@ group('#102 review 4: the total seen at the click, and a pending check kept off 
   const mk = (env = {}) => load(Object.assign({ usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
     pin: () => POLICY, lockState: async () => 'none', toRaw: v => { if (!String(v).trim()) throw Object.assign(new Error('empty'), { code: 'empty' }); return '10000000'; } }, env));
 
-  // 1. B shown at 20.06 (A's allowance still on screen), Pay pressed; B's own allowance read comes back short during the checks
+  // 1. B shown at 22 (A's allowance still on screen), Pay pressed; B's own allowance read comes back short during the checks
   {
     let intents = 0, bRead = null;
     let readAllowance = async () => 10n ** 12n;
@@ -839,11 +839,11 @@ group('#102 review 4: the total seen at the click, and a pending check kept off 
     readAllowance = () => new Promise(r => { bRead = r; });                   // B's read will be held
     const b = E.M.openBuy('B'); await flush();
     E.M.quote();                                                               // the amount entered after B's quote
-    ok('B on screen at 20060000, Pay on', E.el('tr-bb-sum').innerHTML.includes('at least 20060000 TRX') && E.el('tr-bb-pay').disabled === false, E.el('tr-bb-sum').innerHTML.match(/at least [^<]*/));
+    ok('B on screen at 22000000, Pay on', E.el('tr-bb-sum').innerHTML.includes('at least 22000000 TRX') && E.el('tr-bb-pay').disabled === false, E.el('tr-bb-sum').innerHTML.match(/at least [^<]*/));
     readAllowance = async () => 0n;                                           // what Pay's own read sees
     await E.M.pay(); await b; await flush();
     ok('first click: nothing registered, nothing to sign, the higher total shown', intents === 0 && !E.calls.some(c => c[0] === 'build')
-      && /now needs at least 22360000 TRX \(it was 20060000\)/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+      && /now needs at least 24760000 TRX \(it was 22000000\)/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
     await E.M.pay(); await flush();
     ok('second click on the total now shown: registered, then the approve', intents === 1 && E.calls.some(c => c[0] === 'build' && /approve/.test(c[1])));
   }
@@ -1055,7 +1055,7 @@ group('#102, Pablo: the cost line as the buyer reads it, with the real amount fo
   const h = await view(0n);
   ok('All fees: about $7.06, 7.06% of the deal (1 USDT + 22.36 TRX at $0.271)', h.includes('about $7.06, 7.06% of the deal (1 USDT + 22.36 TRX at $0.271)'), (h.match(/All fees<\/span><b>([^<]*)/) || [])[1]);
   ok('no six-decimal dollars, no truncated share', !/\$7\.05956|7\.0%|7\.05%/.test(h));
-  ok('keep at least 22.36 TRX; approve and lock', h.includes('at least 22.36 TRX') && h.includes('about 12 TRX of energy (approve and lock)'));
+  ok('keep at least 24.76 TRX; approve and lock', h.includes('at least 24.76 TRX') && h.includes('about 12 TRX of energy (approve and lock)'));
   const l = await view(10n ** 12n);
   ok('enough approved: 20.06 TRX, $6.44, 6.44%, lock only', l.includes('about $6.44, 6.44% of the deal (1 USDT + 20.06 TRX at $0.271)') && l.includes('(lock only: enough is approved already)'), (l.match(/All fees<\/span><b>([^<]*)/) || [])[1]);
 }
@@ -1494,6 +1494,70 @@ group('#123 review: the whole Tron buy in the five languages, amounts in the lan
       await E.M.waitForRoom(A, m); await flush();
       const said = E.el('tr-bb-msg').textContent, t = shown(said, lang);
       ok(lang + ': too many started buys, ' + name, /started and not finished/.test(said) && t !== said && !clean([t]).length, t);
+    }
+  }
+}
+group('DEC05: the energy of USDT on mainnet, from the quote');
+{
+  const P = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = { id: 'o1', price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000000000', remaining_lunc: '50000000000000', expires: t0() + 86400 };
+  const Q = { network_fee: '23416000', energy_price: 100, trx_usd: 0.271, approve_energy: '101200', lock_energy: '209400', refund_energy: '158400' };
+  let trx = 0n;
+  const mk = over => load(Object.assign({ formatRaw: REAL_FORMAT, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, usdtFor: () => 100000000n, tronFeeFor: () => 1000000n, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' },
+    pin: () => P, lockState: async () => 'none', toRaw: () => '2631578947', trxBalance: async () => trx,
+    api: async p => p.startsWith('/tron/quote') ? Q : p.startsWith('/tron/offers/') ? offer : {} }, over));
+  const E = mk({});
+  E.el('tr-bb-lunc').value = '2631.578947';
+  await E.M.openBuy('o1'); await flush();
+  const h = E.el('tr-bb-sum').innerHTML;
+  ok('approve and lock: about 32.06 TRX, not the 12 of Nile', h.includes('about 32.06 TRX of energy (approve and lock)'), h);
+  ok('all fees: 55.476 TRX, 16.03% of 100 USDT', h.includes('about $16.03, 16.03% of the deal (1 USDT + 55.476 TRX at $0.271)'), (h.match(/All fees<\/span><b>([^<]*)/) || [])[1]);
+  ok('to keep: 20% more of the own part, 61.888', h.includes('at least 61.888 TRX'), h);
+  trx = 61887999n; await E.M.pay(); await flush();
+  ok('one sun short: nothing signed', !E.calls.some(c => c[0] === 'build') && /holds 61\.887999 TRX; keep at least 61\.888 TRX/.test(E.el('tr-bb-msg').textContent), E.el('tr-bb-msg').textContent);
+  trx = 61888000n; await E.M.pay(); await flush();
+  ok('exactly that: it goes on', E.calls.some(c => c[0] === 'build'), E.el('tr-bb-msg').textContent);
+  // #126 review: 250 USDT, the factor from 27,500 to 34,000 while the recipient
+  // now holds USDT: the total falls, 55.895 to 55.476, the TRX to keep rises
+  {
+    let q = { network_fee: '27670000', energy_price: 100, trx_usd: 0.271, approve_energy: '87150', lock_energy: '185100' };
+    const sent = [];
+    const V = mk({ usdtFor: () => 250000000n, trxBalance: async () => 10n ** 9n, api: async (p, o) => {
+      if (o && /intent/.test(p)) sent.push(p);
+      return p.startsWith('/tron/quote') ? q : p.startsWith('/tron/offers/') ? offer : {}; } });
+    const sum = () => V.el('tr-bb-sum').innerHTML, msg = () => V.el('tr-bb-msg').textContent;
+    V.el('tr-bb-lunc').value = '2631.578947';
+    await V.M.openBuy('o1'); await flush();
+    ok('shown: 55.895 in all, 61.54 to keep', sum().includes('+ 55.895 TRX at') && sum().includes('at least 61.54 TRX'), sum());
+    q = Q;
+    await V.M.pay(); await flush();
+    ok('Pay: redrawn with 55.476 and 61.888, and the rise is said', sum().includes('+ 55.476 TRX at') && sum().includes('at least 61.888 TRX')
+      && /it now needs at least 61\.888 TRX \(it was 61\.54\)/.test(msg()) && /press Pay again\. Nothing was paid\.$/.test(msg()), msg());
+    ok('nothing registered or signed before the confirmation', sent.length === 0 && !V.calls.some(c => c[0] === 'build'), JSON.stringify(sent));
+    await V.M.pay(); await flush();
+    ok('Pay again on what is shown: registered, then the approve', sent.length === 1 && V.calls.some(c => c[0] === 'build' && /approve/.test(c[1])), JSON.stringify(sent) + msg());
+    // both down: no question
+    const D = mk({ usdtFor: () => 250000000n, trxBalance: async () => 10n ** 9n, api: async p => p.startsWith('/tron/quote') ? q : p.startsWith('/tron/offers/') ? offer : {} });
+    q = { ...Q, network_fee: '30000000' };
+    D.el('tr-bb-lunc').value = '2631.578947'; await D.M.openBuy('o1'); await flush();
+    q = Q; await D.M.pay(); await flush();
+    ok('a buy that got cheaper in both goes on at the first Pay', D.calls.some(c => c[0] === 'build'), D.el('tr-bb-msg').textContent);
+  }
+  // the refund's own estimate
+  const R = mk({ buys: record('unanswered', t0() - 60, { refundable: true }) });
+  await R.M.openRefundReview(A, ID); await flush();
+  ok('a refund: about 16.84 TRX', R.html().includes('about 16.84 TRX of energy and bandwidth (an estimate)'), R.html());
+  // why no new deal starts, whole, in each language
+  const tr = await translator(SRC);
+  for (const why of ['Tron network fees are too high right now', 'the relayer is waiting for more TRX']) {
+    const F = mk({ api: async p => p.startsWith('/tron/quote') ? Q : p.startsWith('/tron/offers/') ? Object.assign({ paused: why }, offer) : {} });
+    F.el('tr-bb-lunc').value = '2631.578947'; F.M.setBuying(offer);
+    await F.M.loadQuote('o1'); await F.M.pay(); await flush();
+    const said = F.el('tr-bb-msg').textContent;
+    ok('nothing paid: ' + why, said === 'New USDT buys are paused: ' + why + '. Nothing was paid.' && !F.calls.some(c => c[0] === 'build'), said);
+    for (const l of ['ru', 'fr', 'it', 'es', 'tr']) {
+      const t = tr(parse('<p>' + said + '</p>'), l).all()[0];
+      ok(l + ': the reason too', t !== said && !/\b(right now|fees are|waiting for|Nothing|paused)\b/.test(t), t);
     }
   }
 }

@@ -178,6 +178,13 @@ group('#86: what a buy costs before signing');
   ok('already approved: the approve energy is left out', a.ownSun === 9700000n && a.approve === false);
   const cheap = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 1, trxUsd: 0.271 });
   ok('at a very low energy price the label still follows the approve', cheap.approve === true);
+  // DEC05: the energy the quote gives (USDT at 4.4 times on mainnet), and 20% more of the buyer's own part to hold, never counted as a fee
+  const m = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 39256000n, energyPrice: 100, trxUsd: 0.271, lockEnergy: '209400', approveEnergy: '101200' });
+  ok('mainnet: approve + lock 310,600 energy = 32.06 TRX', m.ownSun === 32060000n, String(m.ownSun));
+  ok('expected 71.316 TRX, to hold 77.728', m.trxSun === 71316000n && m.holdSun === 77728000n, m.trxSun + ' ' + m.holdSun);
+  ok('the dollars and the share follow what it costs, not what is held', m.feesUsd === 1000000n + 19326636n && m.pct === 20.33, m.feesUsd + ' ' + m.pct);
+  ok('the 20% is on the own part only: 22.36 expected, 24.76 to hold', c.holdSun === 24760000n && a.holdSun === 22000000n, c.holdSun + ' ' + a.holdSun);
+  for (const bad of [undefined, null, '', 'x', '0', -5]) ok('an energy the quote does not give (' + bad + '): the measured one', T.buyCost({ usdt: 1n, fee: 0n, networkFee: 0n, energyPrice: 100, lockEnergy: bad, approveEnergy: bad }).ownSun === 12000000n);
   const n = T.buyCost({ usdt: 100000000n, fee: 1000000n, networkFee: 10360000n, energyPrice: 100, trxUsd: null });
   ok('no TRX price: TRX only, no USD or share', n.feesUsd === null && n.pct === null && n.trxSun === 22360000n);
 }

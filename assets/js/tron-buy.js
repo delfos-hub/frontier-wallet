@@ -226,6 +226,7 @@ async function loadQuote(offerId){
 function costOf(q, qt, allowed){
   const need = q.usdt + q.fee;
   return TX.buyCost({ usdt: q.usdt, fee: q.fee, networkFee: BigInt(qt.network_fee), energyPrice: qt.energy_price, trxUsd: qt.trx_usd,
+    lockEnergy: qt.lock_energy, approveEnergy: qt.approve_energy,
     approve: !(allowed !== null && allowed !== undefined && allowed >= need) });
 }
 // What moved since the review, part by part (audit C021): the relayer's flat
@@ -236,7 +237,7 @@ function quoteChanges(seen, cur){
   if (cur.fee > seen.fee) out.push('the relayer\u2019s network fee is now ' + trxTxt(cur.fee) + ' TRX (it was ' + trxTxt(seen.fee) + ')');
   if (seen.energyPrice != null && cur.energyPrice != null && Number(cur.energyPrice) > Number(seen.energyPrice)) out.push('the Tron energy price rose from ' + seen.energyPrice + ' to ' + cur.energyPrice + ' sun per unit');
   if (seen.need != null && cur.need > seen.need) out.push('the USDT needed is now ' + usdtTxt(cur.need) + ' (it was ' + usdtTxt(seen.need) + ')');
-  if (cur.approve && seen.approve === false) out.push('the USDT approved for the swap is no longer enough, so it now needs at least ' + trxTxt(cur.trxSun) + ' TRX (it was ' + trxTxt(seen.trxSun) + ')');
+  if (cur.approve && seen.approve === false) out.push('the USDT approved for the swap is no longer enough, so it now needs at least ' + trxTxt(cur.holdSun) + ' TRX (it was ' + trxTxt(seen.holdSun) + ')');
   return out;
 }
 // whether this buy asks for an approve, from the allowance read at Pay
@@ -281,7 +282,7 @@ function quote(){
   const some = q.lunc > 0n && q.usdt > 0n;
   const allowShown = ALLOW && w0 && ALLOW.addr === w0.address ? ALLOW.v : null;
   // each part of the cost as shown, so a revision names the part that moved (audit C021)
-  SHOWN = c && live ? { offer: live.offer, fee: nf, trxSun: c.trxSun, energyPrice: live.energy_price, need: q.usdt + q.fee, approve: c.approve, allowed: allowShown } : null;
+  SHOWN = c && live ? { offer: live.offer, fee: nf, trxSun: c.trxSun, holdSun: c.holdSun, energyPrice: live.energy_price, need: q.usdt + q.fee, approve: c.approve, allowed: allowShown } : null;
   $('#tr-bb-sum').innerHTML =
     '<div><span>You pay</span><b>' + usdtTxt(q.usdt + q.fee) + ' USDT' + (nf !== null ? ' + ' + trxTxt(nf) + ' TRX' : '') + '</b></div>' +
     '<div><span>Price</span><b>' + usdtTxt(q.usdt) + ' USDT to the seller</b></div>' +
@@ -292,7 +293,7 @@ function quote(){
     '<div><span>All fees</span><b>' + (!c ? 'reading…' : !some ? '—' : c.feesUsd === null || c.pct === null
       ? usdtTxt(q.fee) + ' USDT + about ' + trxTxt(c.trxSun) + ' TRX'
       : 'about ' + TX.usdTxt(c.feesUsd) + ', ' + TX.pctTxt(c.pct) + ' of the deal (' + usdtTxt(q.fee) + ' USDT + ' + trxTxt(c.trxSun) + ' TRX at $' + Number(live.trx_usd).toFixed(3) + ')') + '</b></div>' +
-    '<div><span>Keep in the Tron wallet</span><b>' + (c ? 'at least ' + trxTxt(c.trxSun) + ' TRX for the network fee, approving and locking' : 'reading…') + '</b></div>' +
+    '<div><span>Keep in the Tron wallet</span><b>' + (c ? 'at least ' + trxTxt(c.holdSun) + ' TRX for the network fee, approving and locking' : 'reading…') + '</b></div>' +
     '<div><span>You receive</span><b>' + (q.lunc > 0n ? amt(q.lunc, 6) : '0') + ' LUNC on this address, no gas needed</b></div>';
   const w = TW.current();
   const msg = q.err || (!addrOf() ? 'Open a wallet first.' : !w ? 'Connect a Tron wallet above to pay.' : '');
@@ -471,23 +472,25 @@ async function pay(){
     }
     const seen = saw && saw.offer === fresh.id ? saw : null;
     const shown = seen ? seen.fee : null;
-    const shownCost = seen ? { trxSun: seen.trxSun } : null;
+    const shownCost = seen ? { trxSun: seen.trxSun, holdSun: seen.holdSun } : null;
     const cost = costOf(q, qt, allowed);
     QUOTE = Object.assign({}, qt, { offer: fresh.id });
     ALLOW = { addr: w.address, v: allowed };
-    const cur = { fee: nf, energyPrice: qt.energy_price, need: q.usdt + q.fee, approve: cost.approve, allowed: allowed, trxSun: cost.trxSun };
+    const cur = { fee: nf, energyPrice: qt.energy_price, need: q.usdt + q.fee, approve: cost.approve, allowed: allowed, trxSun: cost.trxSun, holdSun: cost.holdSun };
     const changes = seen ? quoteChanges(seen, cur) : [];
-    if (!shownCost || changes.length || cost.trxSun > shownCost.trxSun) {
+    // the TRX to keep counts on its own: with a lower relayer fee and dearer
+    // energy it goes up while the total goes down (#126 review)
+    if (!shownCost || changes.length || cost.trxSun > shownCost.trxSun || cost.holdSun > shownCost.holdSun) {
       quote();
       // the part that moved is named, with whether an approve is needed; nothing
       // is registered or signed before Pay is pressed again on the new total
       sayHere('#tr-bb-msg', (!shownCost ? 'The network fee is ' + trxTxt(nf) + ' TRX. '
-        : 'This buy changed since you saw it: ' + (changes.length ? changes.join('; ') : 'it now needs at least ' + trxTxt(cost.trxSun) + ' TRX (it was ' + trxTxt(shownCost.trxSun) + ')') + '. ' + approveLine(cur) + ' ')
+        : 'This buy changed since you saw it: ' + (changes.length ? changes.join('; ') : 'it now needs at least ' + trxTxt(cost.holdSun) + ' TRX (it was ' + trxTxt(shownCost.holdSun) + ')') + '. ' + approveLine(cur) + ' ')
         + 'Check the new total above and press Pay again. Nothing was paid.', true);
       return;
     }
     if (usdt < q.usdt + q.fee) { sayHere('#tr-bb-msg', w.name + ' holds ' + usdtTxt(usdt) + ' USDT; this buy needs ' + usdtTxt(q.usdt + q.fee) + '.', true); return; }
-    if (trx < cost.trxSun) { sayHere('#tr-bb-msg', w.name + ' holds ' + trxTxt(trx) + ' TRX; keep at least ' + trxTxt(cost.trxSun) + ' TRX for the network fee and the energy of ' + (allowed >= q.usdt + q.fee ? 'locking' : 'approving and locking') + '.', true); return; }
+    if (trx < cost.holdSun) { sayHere('#tr-bb-msg', w.name + ' holds ' + trxTxt(trx) + ' TRX; keep at least ' + trxTxt(cost.holdSun) + ' TRX for the network fee and the energy of ' + (allowed >= q.usdt + q.fee ? 'locking' : 'approving and locking') + '.', true); return; }
 
     // from here on this offer's form stays as it is until the payment ends:
     // set with no wait since the check above that it is still on screen
@@ -948,7 +951,7 @@ let REVIEW = null;
 // row, which the contract does not read (#109 review, Pablo).
 const backOf = b => (b.terms && b.terms.amount != null && b.terms.fee != null)
   ? BigInt(b.terms.amount) + BigInt(b.terms.fee) : BigInt(b.usdt) + BigInt(b.fee);
-const REFUND_ENERGY = 35000n;                            // energy of a refund, an estimate
+const REFUND_ENERGY = 35000n;                            // energy of a refund when the quote gives none, an estimate
 async function openRefundReview(me, id){
   const b = buysOf(me)[id];
   if (!b) return;
@@ -958,13 +961,13 @@ async function openRefundReview(me, id){
   REVIEW = { me: me, id: id, energyPrice: null, signer: w ? w.address : null };
   drawBuys();
   // the energy price, for the estimate; without it only the cap is shown
-  try { const q = await api('/tron/quote?offer=' + encodeURIComponent(b.offerId || '')); if (REVIEW && REVIEW.id === id && q && Number(q.energy_price) > 0) REVIEW.energyPrice = Number(q.energy_price); } catch (e) {}
+  try { const q = await api('/tron/quote?offer=' + encodeURIComponent(b.offerId || '')); if (REVIEW && REVIEW.id === id && q && Number(q.energy_price) > 0) { REVIEW.energyPrice = Number(q.energy_price); REVIEW.energy = Number(q.refund_energy) > 0 ? BigInt(q.refund_energy) : REFUND_ENERGY; } } catch (e) {}
   if (REVIEW && REVIEW.id === id) drawBuys();
 }
 function refundReviewHtml(id, b){
   const w = TW.current();
   const htlc = htlcOf(b);
-  const extra = REVIEW.energyPrice ? REFUND_ENERGY * BigInt(REVIEW.energyPrice) + TX.BANDWIDTH_SUN : null;
+  const extra = REVIEW.energyPrice ? REVIEW.energy * BigInt(REVIEW.energyPrice) + TX.BANDWIDTH_SUN : null;
   const row = (k, v) => '<div><span>' + k + '</span><b>' + v + '</b></div>';
   return '<div class="tr-review gx-sum" data-review="' + esc(id) + '">' +
     row('Signed by', w ? esc(short(w.address)) + ' (' + esc(w.name) + ')' : 'no Tron wallet connected') +
