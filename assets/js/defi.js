@@ -607,6 +607,7 @@ async function scan(full, home){
     if (gone()) return;
     draw();
     let missed = (await readAll(Object.values(jobs), addr, seq)).length;
+    const mute = missed > 0;              // the nodes do not answer: no time for the long sweep
     if (gone()) return;
     draw();
 
@@ -648,7 +649,9 @@ async function scan(full, home){
     const left = (was.left || []).filter(j => j && READ[j.kind] && !jobs[j.contract]);
     let more = sweep || left.length > 0;
     if (more && home && !earnOn()) {
-      if (missed || (was.tried && Date.now() - was.tried < HOME_SWEEP)) more = false;
+      // a history that keeps failing does not hold the sweep back: the sweep
+      // is what finds a position then (Pablo, #135)
+      if (mute || (was.tried && Date.now() - was.tried < HOME_SWEEP)) more = false;
       else { was.tried = Date.now(); keep('found:' + addr, was); }
     }
     if (more) {

@@ -43,8 +43,9 @@ const real = setTimeout;
 globalThis.setTimeout = (f, ms) => real(f, (ms || 0) / 50);
 console.warn = () => {};
 const W = globalThis.W = { S: { ADDR: 'terra1aaa' }, lunc: 0, extra: [], asked: [], down: false, stake: {}, hold: null,
-  farm: {}, priceHold: null, nameHold: null, listDown: false, farmDown: false,
+  farm: {}, priceHold: null, nameHold: null, listDown: false, farmDown: false, pastDown: false,
   async get(u){
+    if (W.pastDown && /\/txs\?/.test(u)) throw new Error('no history');
     if (W.down || (W.listDown && /code\/10920\//.test(u))) throw new Error('down');
     return /code\/\d+\/contracts/.test(u) ? { contracts: /10920/.test(u) ? ['terra1farm'] : [] } : {};
   },
@@ -288,5 +289,14 @@ group('the LUNC price is late (review 2 of #135)');
   await settled(); skew += 3600e3; W.lunc = 0; fire('frontier:wallet'); await settled();
   fire('frontier:locked'); W.lunc = 0.00004; await settled(); const k = W.asked.length; await settled();
   ok('locked while waiting: nothing is read', W.asked.length === k);
+}
+group('a history that never answers (Pablo, #135)');
+{
+  await settled(); await settled(); skew += 25 * 3600e3;
+  W.S.ADDR = 'terra1lll'; W.farm.terra1lll = '5000000'; W.lunc = 0.00004; W.pastDown = true;
+  store['fw:perm:px:cw20:terra1late'] = JSON.stringify({ u: 2, at: Date.now() });
+  fire('frontier:wallet');
+  ok('the sweep from home still finds the position', await wait(() => home('terra1lll').total === 10), JSON.stringify(home('terra1lll')));
+  W.pastDown = false;
 }
 report();
