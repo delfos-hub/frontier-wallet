@@ -46,7 +46,7 @@ function load(env){
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000', htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j', htlc_before: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
     S, sendSwap: env.sendSwap || (async () => ({})), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
-    notify: env.notify || (() => {}), dismiss: () => {},
+    notify: env.notify || (() => {}), dismiss: env.dismiss || (() => {}),
     currentLang: () => 'en', formatRaw: REAL_FORMAT, rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
     api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
     consent: env.consent || (async (title, lines, payload, run) => { consented.push(payload); (env.lines || []).push(lines); return run('m', () => {}); }),
@@ -61,7 +61,7 @@ function load(env){
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
+    + `\nreturn { answerTake, tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
@@ -742,36 +742,66 @@ group('#104: an incomplete refresh cannot leave a previous balance available for
 
 group('the deal window: what the seller is told');
 {
-  const t0 = () => Math.floor(Date.now() / 1000), cards = [];
-  let solid = 'none', view = null, chain = { status: 'open', timeout: t0() + 1200 };
+  const t0 = () => Math.floor(Date.now() / 1000), cards = [], gone = [];
+  let solid = 'none', latest = 'open', view = null, chain = { status: 'open', timeout: t0() + 1200, refund_to: A };
   const take = { lock_id: 'W1', status: 'pending', created: t0() - 60, lunc: '1000000000', usdt: '2000000', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: t0() + 9000 } };
   let takes = [take];
-  const E = load({ api: async p => (p.startsWith('/tron/takes') ? { takes, stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n),
-    lockState: async () => 'open', solidLockState: async () => solid, getJSON: async () => ({ data: chain }) });
+  const E = load({ api: async p => (p.startsWith('/tron/takes') ? { takes, stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => { if (!cards.some(c => c.key === n.key)) cards.push(n); }, dismiss: k => gone.push(...[].concat(k)),
+    lockState: async () => latest, solidLockState: async () => { if (solid === 'down') throw new Error('503'); return solid; }, getJSON: async () => ({ data: chain }) });
   E.P.document.addEventListener('frontier:deals', e => { view = e.detail.list.find(v => v.key === 'sell:W1'); });
+  const round = async () => { await E.M.watchTakes(); await flush(); };
   await E.M.loadPolicy();
-  await E.M.watchTakes(); await flush();
-  ok('paid, the block not final yet: a calm wait, the button off', view && view.title === 'The payment is being confirmed' && view.action.off && !view.note, JSON.stringify(view));
-  solid = 'open'; await E.M.watchTakes(); await flush();
-  ok('final: the button is on by itself', view.title === 'You have been paid' && !view.action.off && view.live && view.step === 1);
-  ok('one card for the buyer, none about the time yet', cards.length === 1 && cards[0].key === 'tron:take:W1', JSON.stringify(cards.map(c => c.key)));
-  take.created = t0() - 900 + 200; await E.M.watchTakes(); await flush(); await E.M.watchTakes();
-  ok('under five minutes: said once more, with the time', cards.filter(c => c.key === 'tron:soon:W1').length >= 1 && /^Only \d+s left$/.test(cards[1].title()), JSON.stringify(cards.map(c => c.key)));
+  await round();
+  ok('the block not final yet: a calm wait, the button off', view && view.title === 'The payment is being confirmed' && view.action.off && !view.note, JSON.stringify(view));
+  ok('and the card does not say the money is there', cards.length === 1 && cards[0].title() === 'A new buyer: 2 USDT' && /checking/.test(cards[0].text()), cards[0].title());
+  // #136 review: each state in its own words, the button never on
+  latest = 'none'; await round();
+  ok('not on Tron: said so, no Confirm', view.title === 'The payment is not on Tron yet' && view.action.label === 'Check again');
+  solid = 'down'; await round();
+  ok('Tron does not answer: said so, no Confirm', view.title === 'The payment could not be checked yet' && view.action.label === 'Check again');
+  ok('a look again by hand', await (async () => { solid = 'open'; view.action.run(); await flush(); await flush(); return view.action.label === 'Confirm' && !view.action.off; })(), JSON.stringify(view.action));
+  ok('final: the button is on, the USDT is called locked, not paid', view.title === 'The buyer has locked the USDT for you' && view.live && view.step === 1);
+  ok('the same card says it now', cards[0].title() === 'A buyer has locked 2 USDT for you' && cards.length === 1);
+  take.created = t0() - 900 + 200; await round();
+  ok('under five minutes: said once more, with the usable time', cards.length === 2 && cards[1].key === 'tron:soon:W1' && /^Only 1[34]\ds left$/.test(cards[1].title()), cards.map(c => c.key).join());
+  // #136 review: the last minute, which the answer refuses
+  for (const s of [59, 45, 30]) {
+    take.created = t0() - 900 + s; await round();
+    ok(s + ' s left: no Confirm, no reminder, the cards no longer apply', view.title === 'Too late to confirm' && !view.action && !view.live && cards.every(c => !c.valid()));
+  }
+  take.created = t0() - 100; await round();
   // answered from here
   E.M.remember('W1', { id: 9, lunc: take.lunc, usdt: '2000000', reported: true }); take.status = 'locked';
   await E.M.followDeals(); await flush();
   ok('answered: waiting for the buyer, no button', view.step === 2 && !view.action && view.timer.until === chain.timeout, JSON.stringify(view));
-  chain = { status: 'open', timeout: t0() - 5 };
+  chain = { status: 'open', timeout: t0() - 5, refund_to: A };
   await E.M.followDeals(); await flush();
-  ok('not taken in time: a card and the button to take it back', view.tone === 'warn' && view.action.label === 'Take the LUNC back' && cards.some(c => c.key === 'tron:unclaimed:W1'));
-  chain = { status: 'refunded', timeout: t0() - 5 };
+  ok('not taken in time: a card and the button to take it back', view.tone === 'warn' && view.ask && view.action.label === 'Take the LUNC back' && cards.some(c => c.key === 'tron:unclaimed:W1'));
+  const C = 'terra1' + 'c'.repeat(38);
+  chain = { status: 'refunded', timeout: t0() - 5, refund_to: C };
   await E.M.followDeals(); await flush();
-  ok('back: the window says so and nothing is left running', view.title === 'Your LUNC is back' && !view.live);
+  const back = cards.find(c => c.key === 'tron:back:W1');
+  ok('back at another address: the window and the card name it', view.title === 'Your LUNC is back' && !view.live && /named in the lock: terra1cc/.test(view.text) && /named in the lock: terra1cc/.test(back.text) && !/your Frontier/.test(view.text + back.text), view.text);
+  ok('and the card before it is taken away', gone.includes('tron:unclaimed:W1'));
+}
+for (const st of ['refunded', 'claimed']) {
+  const t = { lock_id: 'W3', status: 'pending', created: Math.floor(Date.now() / 1000) - 60, lunc: '1000000000', usdt: '2000000', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: 0 } };
+  let view = null; const cards = [];
+  const E = load({ api: async p => (p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n), lockState: async () => st, solidLockState: async () => st });
+  E.P.document.addEventListener('frontier:deals', e => { view = e.detail.list[0]; });
+  await E.M.loadPolicy(); await E.M.watchTakes(); await flush();
+  ok('the payment is ' + st + ': the reason, no button, no strip', view && !view.action && !view.live && (st === 'refunded' ? /went back to the buyer/ : /already closed/).test(view.title) && !cards[0].valid(), JSON.stringify(view));
 }
 {
-  // the answer pressed while the payment is not final: no red message
-  const src3 = src.slice(src.indexOf('async function answerTake('), src.indexOf('async function refund('));
-  ok('"not confirmed yet" is told without the error look', /on Tron but not confirmed yet\/\.test\(c\.problems\[0\]\)\) \{[^}]*say\('#tr-status', CONFIRMING \+ '[^']*'\);\s*feedDeals\(\); return;/.test(src3));
+  // #136 review: the window opens anywhere, so the balance is read when Confirm is pressed
+  for (const [chainBal, last, opens] of [['5000000000', 0n, true], ['1', 5000000000n, false]]) {
+    const said = [];
+    const t = { lock_id: 'W4', status: 'pending', created: Math.floor(Date.now() / 1000) - 60, lunc: '1000000000', usdt: '2000000', hash: 'h', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: 0 } };
+    const E = load({ say: true, getJSON: async u => (/balances/.test(u) ? { balance: { amount: chainBal } } : {}), consent: async () => { said.push('pin'); throw new Error('cancelled'); } });
+    await E.M.loadPolicy(); E.M.setBal(last);
+    await E.M.answerTake(t);
+    ok(opens ? 'an old balance of 0, enough on the chain: the PIN sheet opens' : 'an old balance that is spent now: refused', said.length === (opens ? 1 : 0) && (opens || /You need/.test(E.P.el('tr-status').textContent)), E.P.el('tr-status').textContent);
+  }
 }
 
 report();

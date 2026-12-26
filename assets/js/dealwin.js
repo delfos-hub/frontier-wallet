@@ -23,13 +23,17 @@
                close: it goes first (the button leads to a screen)
      cards     keys of the notifications this view already says: taken away
      live      true: the strip at the bottom stays while the window is closed
+     ask       true: this deal needs its owner. Another one open, the window has a
+               line about it above the amounts, never over them
+     next      seconds: when what the view says changes by itself; the modules are
+               asked for it again then ('frontier:deals-ask')
 
    Closed, the window leaves a strip ("Swap in progress 28:40") that opens it
    again. Nothing is shown while the wallet is locked, and never a deal of
    another wallet. */
 import { iconHTML, paintIcons } from './chain.js';
 import { $, buzz, tap } from './shell.js';
-import { dismiss } from './notify.js';
+import { chime, dismiss } from './notify.js';
 
 const VIEWS = { buy: [], sell: [] };
 let OPEN = '';              // the key of the deal on screen
@@ -73,6 +77,30 @@ function ticks(){
     if (b) b.textContent = clock(left);
     el.hidden = left <= 0;
   });
+  // a time was reached (the answer's, a lock's): the modules say what is true now
+  let due = false;
+  for (const v of all()) if (v.next && sec() >= v.next) { v.next = 0; due = true; }
+  if (due) document.dispatchEvent(new CustomEvent('frontier:deals-ask'));
+}
+
+// what needs the owner first, then what ends first
+const first = list => list.slice().sort((a, b) => (b.ask ? 1 : 0) - (a.ask ? 1 : 0) || ((a.timer || {}).until || 9e12) - ((b.timer || {}).until || 9e12))[0];
+/* The other deals that need their owner while one is open: a line of the
+   window itself, so it covers nothing, and it is under the PIN sheet with the
+   rest. The first time one shows up there it rings: its card has to wait. */
+const RUNG = new Set();
+function others(){
+  const b = $('#dw-more'), list = OPEN ? all().filter(v => v.ask && v.key !== OPEN) : [];
+  b.hidden = !list.length;
+  if (!list.length) return;
+  const v = first(list);
+  const h = '<i class="dw-dot"></i><span>' + (list.length > 1 ? list.length + ' other deals need you' : 'Another deal needs you') + '</span>' +
+    (v.timer ? '<span class="dw-pt" data-until="' + Number(v.timer.until) + '"><b data-no-i18n></b></span>' : '');
+  if (b.dataset.h !== h) { b.dataset.h = h; b.innerHTML = h; }
+  b.dataset.key = v.key;
+  const fresh = list.filter(x => !RUNG.has(x.key));
+  fresh.forEach(x => RUNG.add(x.key));
+  if (fresh.length) { chime('alert'); buzz('success'); }
 }
 
 function draw(){
@@ -98,6 +126,8 @@ function draw(){
   const mark = v.key + v.title;
   if (WAS && WAS !== mark && !v.live) buzz(v.tone === 'warn' ? 'warning' : 'success');
   WAS = mark;
+  box.dataset.key = v.key;
+  others();
   if (box.hidden) { box.hidden = false; const t = $('#dw-title'); if (t) t.focus({ preventScroll: true }); }
   // what this window says needs no card on top of it as well
   if (v.cards && v.cards.length) dismiss(v.cards, v.wallet);
@@ -106,6 +136,7 @@ function draw(){
 }
 function hide(){
   $('#dw').hidden = true;
+  $('#dw').dataset.key = '';
   OPEN = ''; LAST = ''; WAS = '';
   if (FROM && FROM.isConnected && !FROM.closest('[hidden]')) FROM.focus({ preventScroll: true });
   FROM = null;
@@ -120,13 +151,12 @@ function pill(){
   p.hidden = !show;
   document.body.classList.toggle('has-deal', show);
   if (!show) return;
-  // the one that needs an answer first, else the one that ends first
-  const v = live.slice().sort((a, b) => (b.action ? 1 : 0) - (a.action ? 1 : 0) || ((a.timer || {}).until || 9e12) - ((b.timer || {}).until || 9e12))[0];
+  const v = first(live);
   const h = '<i class="dw-dot"></i><span>' + esc(live.length > 1 ? live.length + ' swaps in progress' : v.title) + '</span>' +
     (v.timer ? '<span class="dw-pt" data-until="' + Number(v.timer.until) + '"><b data-no-i18n></b></span>' : '');
   if (p.dataset.h !== h) { p.dataset.h = h; p.innerHTML = h; }
   p.dataset.key = v.key;
-  p.classList.toggle('ask', !!v.action && !v.action.off);
+  p.classList.toggle('ask', !!v.ask);
   ticks();
 }
 
@@ -166,15 +196,21 @@ if ($('#dw')) {
     if (v.action.close) close();
     v.action.run();
   });
+  $('#dw-more').addEventListener('click', () => { tap(); open($('#dw-more').dataset.key); });
   $('#dw-pill').addEventListener('click', () => { tap(); open($('#dw-pill').dataset.key); });
   document.addEventListener('keydown', e => {
-    if ($('#dw').hidden) return;
-    // a sheet over the window (the PIN) has the keyboard
-    if ([...document.querySelectorAll('.sw-sheet:not([hidden])')].some(s => s.id !== 'dw')) return;
-    if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
+    // the topmost of the two has the keyboard: the PIN sheet, else the window.
+    // What lies under them (Receive, Send or Swap on a desktop) gets neither
+    // Tab nor Escape (#136 review)
+    const pin = $('#gx-sheet'), top = pin && !pin.hidden ? pin : $('#dw').hidden ? null : $('#dw');
+    if (!top) return;
+    // another sheet over the window, with keys of its own
+    if ([...document.querySelectorAll('.sw-sheet:not([hidden])')].some(s => s !== pin && s.id !== 'dw')) return;
+    if (e.key === 'Escape') { e.stopPropagation(); if (top !== pin) close(); return; }
     if (e.key !== 'Tab') return;
-    const f = [...$('#dw-in').querySelectorAll('button:not([disabled])')].filter(x => x.getClientRects().length);
-    if (!f.length) return;
+    e.stopPropagation();
+    const f = [...top.querySelectorAll('button:not([disabled]), input:not([disabled]), summary')].filter(x => x.getClientRects().length);
+    if (!f.length) { e.preventDefault(); return; }
     const i = f.indexOf(document.activeElement);
     if (e.shiftKey ? i <= 0 : i < 0 || i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
   }, true);

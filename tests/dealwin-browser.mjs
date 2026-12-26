@@ -32,7 +32,7 @@ try {
     page.setDefaultTimeout(15000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    let takes = [];
+    let takes = [], solid = 1;            // solid: what the Tron lock says (1 open)
     const byId = {};
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -48,6 +48,8 @@ try {
         if (m && byId[m[1]]) return json(byId[m[1]]);
         if (url.pathname === '/tron/offers') return json({ offers: [] });
       }
+      // the lock's state as the shipped reader decodes it; 0: Tron does not answer
+      if (/triggerconstantcontract/.test(url.pathname) && solid) return json({ result: { result: true }, constant_result: [String(solid).padStart(64, '0')] });
       return route.abort();
     });
     const lit = sel => page.locator(sel).isVisible();
@@ -80,8 +82,25 @@ try {
       await page.evaluate(() => { const r = document.querySelector('#nt-in').getBoundingClientRect(); return r.top < 60 && r.left >= 0 && r.right <= innerWidth && !document.elementFromPoint(innerWidth / 2, innerHeight - 200).closest('#nt-card'); }));
     ok('and a strip at the bottom with the time left', await lit('#dw-pill') && /^\d+:\d\d/.test(await text('#dw-pill b')));
     await shot('1-toast');
+    // #136 review: a second buyer's card waits in the queue; opening the first
+    // must show the first, and the second only as a line of the window
+    const other = Object.assign({}, sale, { lock_id: H('3'), created: now() - 300, usdt: '325000000', terms: terms({ amount: '325000000' }) });
+    takes = [sale, other];
+    await page.waitForFunction(() => /\b2\b/.test(document.querySelector('#dw-pill>span').textContent), null, { timeout: 25000 });
     await press('#nt-btns .btn');
     await page.waitForSelector('#dw:not([hidden])');
+    await page.waitForTimeout(900);
+    const covered = () => page.evaluate(() => [...document.querySelectorAll('#dw .dw-side b, #dw-act, #dw-min, #dw-x')].filter(e => e.getClientRects().length).filter(e => {
+      e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !t || !(e === t || e.contains(t)); }).map(e => e.id || e.textContent));
+    ok('two buyers: the window shows the one that was opened', /250/.test(await text('.dw-side.get')) && !/325/.test(await text('#dw-body')));
+    ok('nothing lies over its amounts and buttons', !await lit('#nt-card') && !(await covered()).length, (await covered()).join());
+    ok('the other one is a line of the window', await lit('#dw-more') && await fits());
+    await shot('2c-two');
+    await press('#dw-more');
+    ok('which opens it', /325/.test(await text('.dw-side.get')) && await lit('#dw-more'));
+    await press('#dw-more');
+    takes = [sale];
+    await page.waitForFunction(() => document.querySelector('#dw-more').hidden, null, { timeout: 25000 });
     ok('Open: the deal\'s window, over the same screen', await lit('#st-home') && !await lit('#dw-pill') && !await lit('#nt-card'));
     await page.waitForSelector('#dw-act:not([disabled])');
     ok('nothing runs out of the window', await fits());
@@ -117,9 +136,22 @@ try {
     await press('#dw-pill');
     ok('the strip opens it again', await lit('#dw'));
     await press('#dw-min');
+    if (width === 1440) {
+      // Receive is a window over Home here: the deal and the PIN go over it
+      await page.evaluate(async () => (await import(performance.getEntriesByType('resource').map(r => r.name).find(n => /\/shell\.js/.test(n)))).go('receive'));
+      await page.waitForSelector('#st-receive.as-modal');
+      await page.evaluate(k => document.dispatchEvent(new CustomEvent('frontier:deal-open', { detail: { key: k }, cancelable: true })), 'sell:' + H('1'));
+      ok('over Receive: every amount and button can be reached', await lit('#dw') && !(await covered()).length, (await covered()).join());
+      for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+      ok('Tab stays in the deal', await page.evaluate(() => !!document.activeElement.closest('#dw')));
+      await page.keyboard.press('Escape');
+      ok('Escape closes the deal only', !await lit('#dw') && await lit('#st-receive'));
+      await page.keyboard.press('Escape');
+    }
 
     // ---- the buyer, stage by stage
     takes = []; const id = H('2');
+    await page.waitForFunction(() => document.querySelector('#dw-pill').hidden, null, { timeout: 25000 });
     const put = (stage, over = {}) => page.evaluate(([k, id, b]) => { localStorage.setItem(k, JSON.stringify({ [id]: b })); document.dispatchEvent(new CustomEvent('frontier:lang')); },
       ['fw:tron:buys:testnet:' + me, id, Object.assign({ created: now() - 90, sentAt: now() - 90, stage, offerId: 'o1', lunc: '6840000000000', usdt: '250000000', fee: '1000000', hash: H('a'), secret: H('e'), terms: terms(over.terms) }, over, { terms: terms(over.terms) })]);
     byId[id] = { status: 'pending', taker_terra: me, created: now() - 80 };
@@ -131,6 +163,9 @@ try {
     const LOCKED = { stage: 'claiming', terraLockId: 5, terraTimeout: now() + 3000, since: now() };
     await put('claiming', LOCKED);
     ok('the seller confirmed: the third step', await page.locator('.dw-steps li.ok').count() === 2 && await fits());
+    ok('time enough: the relayer claims, no button', !await lit('#dw-act'));
+    await put('claiming', Object.assign({}, LOCKED, { terraTimeout: now() + 290 }));
+    ok('under the margin: the claim by hand, at once (#136 review)', await lit('#dw-act') && await fits());
     await put('done', { sellerPaid: true });
     ok('done: green, all steps, one button', await page.locator('.dw-in.t-ok .dw-steps li.ok').count() === 3 && await fits() && !await lit('#dw-act'));
     await shot('4-done');
@@ -141,6 +176,9 @@ try {
     if (width === 390) await checkLangs('the USDT coming back');
     await put('unanswered', { terms: { timeout: now() - 60 }, refundable: true, lookedAt: now() });
     ok('the lock over: a button to get it back', await lit('#dw-act') && await fits());
+    await press('#dw-min');
+    ok('closed: the strip keeps the refund', await lit('#dw-pill.ask'));
+    await press('#dw-pill');
     await press('#dw-act');
     ok('which leads to the review on the swap screen', !await lit('#dw') && await lit('#st-tron') && await page.locator('#tr-buys .tr-refund-cancel').count() === 1);
     await press('#tr-buys .tr-refund-cancel');

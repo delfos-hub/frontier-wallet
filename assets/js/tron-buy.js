@@ -26,7 +26,7 @@ import { GRAM_NET } from './gram-net.js';
 import { $, buzz, go, report as report_ } from './shell.js';
 import { S } from './state.js';
 import { sendSwap, signArbitrary, toRaw } from './tx.js';
-import { notify } from './notify.js';
+import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
   clockProblem } from './gram.js';
@@ -934,22 +934,25 @@ function viewOf(id, b){
   if (b.stage === 'announced') return Object.assign(v, { step: 1, title: 'Waiting for the seller', text: 'They know about the payment. There is nothing to do now.', safe: keep,
     timer: { label: 'Time to answer', until: (TOLD_AT.get(id) || Number(b.sentAt || b.created)) + NET.policy.answer_window_sec } });
   if (b.stage === 'claiming') {
-    // the usual minute, in short; anything else in the card's own words
-    const slow = b.unsure || b.relay === 'held' || b.relay === 'late' || !!problem || (b.since && now() - b.since > 180);
+    // the usual minute, in short; anything else in the card's own words. The
+    // claim by hand is offered exactly when the card offers it: near the end of
+    // the lock every minute counts (#136 review)
+    const mine = selfClaimOk(b), slow = mine || b.unsure || b.relay === 'held' || b.relay === 'late' || !!problem || (b.since && now() - b.since > 180);
     return Object.assign(v, { step: 2, title: 'The seller confirmed the deal', text: slow ? line(b) : 'The LUNC arrives in about a minute.',
       cards: ['tron:locked:' + id], safe: slow ? '' : 'Keep Frontier open until the LUNC arrives.',
-      action: slow && selfClaimOk(b) ? { label: 'Claim the LUNC myself', run: () => selfClaim(addrOf(), id, { disabled: false }) } : null });
+      action: mine ? { label: 'Claim the LUNC myself', run: () => selfClaim(addrOf(), id, { disabled: false }) } : null });
   }
   if (b.stage === 'received' || b.stage === 'done') return Object.assign(v, { tone: 'ok', live: false, step: 3, get: { label: 'You received', amount: amt(b.lunc, 6), sym: 'LUNC' },
     title: 'The LUNC is yours', text: b.sellerPaid === true ? 'The seller got the USDT.' : 'It is on your Frontier address.', cards: ['tron:bought:' + id] });
   // from here the USDT is what comes back
   const rows = [['To the wallet', short(b.terms.refund_to)], ['Network fee', 'not returned']];
   Object.assign(v, { tone: 'warn', live: false, steps: null, back: { amount: back, sym: 'USDT' }, rows });
+  // until the USDT is back the strip stays: closing the window must not lose the refund (#136 review)
   if (b.stage === 'refunding') return Object.assign(v, { live: true, title: 'Your USDT is on its way back', text: line(b) });
   if (b.stage === 'refunded') return Object.assign(v, { tone: 'ok', title: 'Your USDT is back', text: 'The purchase was cancelled.', cards: ['tron:refunded:' + id, 'tron:noanswer:' + id] });
   const over = now() >= end;
   if (!over) rows.unshift(['Comes back', dayTime(end)]);
-  return Object.assign(v, { title: problem ? 'This purchase did not go through' : 'The seller did not answer', cards: ['tron:noanswer:' + id],
+  return Object.assign(v, { live: true, ask: over && !!b.refundable, next: over ? 0 : end, title: problem ? 'This purchase did not go through' : 'The seller did not answer', cards: ['tron:noanswer:' + id],
     text: over ? 'Your USDT comes back by itself in a few minutes. You can also get it back yourself.' : 'The purchase is cancelled. All your USDT comes back by itself.',
     safe: over ? '' : 'If it is late, a button to get your USDT back appears here.',
     action: over && b.refundable ? { label: 'Get my USDT back', close: true, run: () => showBuy(id, true) } : null });
@@ -964,6 +967,11 @@ function showBuy(id, review){
   const row = document.querySelector('#tr-buys .gx-deal[data-buy="' + CSS.escape(id) + '"]');
   if (row) row.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
+// a card of a stage that is over leaves the queue and the screen, so the
+// outcome never waits behind it (#136 review)
+const CARD_OF = { claiming: 'locked', unanswered: 'noanswer', refunded: 'refunded', received: 'bought', done: 'bought' };
+const clearCards = (me, id, stage) => dismiss(['locked', 'noanswer', 'refunded', 'bought'].filter(k => k !== CARD_OF[stage]).map(k => 'tron:' + k + ':' + id), me);
+document.addEventListener('frontier:deals-ask', () => feedDeals());
 function feedDeals(){
   const me = addrOf();
   if (!me || !TRON) return;
@@ -971,6 +979,7 @@ function feedDeals(){
   for (const id in all) {
     const b = all[id];
     if (b.closed || !b.terms || b.stage === 'paying' || b.stage === 'cancelled' || b.recovered) continue;
+    clearCards(me, id, b.stage);
     try { list.push(viewOf(id, b)); } catch (e) { report_('tron-window', e); }
   }
   document.dispatchEvent(new CustomEvent('frontier:deals', { detail: { side: 'buy', wallet: me, list } }));

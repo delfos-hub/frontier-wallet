@@ -4091,3 +4091,12 @@ body.sheet-open .dw-pill{display:none}
 body.has-deal .to-top{bottom:calc(144px + env(safe-area-inset-bottom,0px))}
 html.dk body.has-deal .to-top{bottom:92px}
 @media (prefers-reduced-motion:reduce){.dw-in,.dw-dot,.dw-steps .now i::after{animation:none}}
+/* over the desktop windows (Receive, Send, Swap: 55), the PIN over the deal */
+.sw-sheet.dw,#gx-sheet{z-index:60}
+/* another deal that needs its owner: a line of the window, over nothing */
+.dw-more{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;margin:0 0 14px;padding:0 14px;box-sizing:border-box;border:1px solid rgba(240,207,82,.45);background:rgba(240,207,82,.1);
+  color:#FFE9A3;font:600 14px 'Exo 2',system-ui,sans-serif;text-align:left;cursor:pointer;clip-path:none;border-radius:10px}
+.dw-more[hidden]{display:none}
+.dw-more>span:first-of-type{flex:1;min-width:0}
+.dw-more b{font:700 18px 'Rajdhani','Exo 2',sans-serif;color:#F0CF52;font-variant-numeric:tabular-nums}
+.dw-more:focus-visible{outline:2px solid #69eaff;outline-offset:-3px}
