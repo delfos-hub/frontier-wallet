@@ -273,7 +273,7 @@ for (const what of ['the LUNC receipt', 'the USDT refund']) {
     ? load({ buys: record('claiming', t0() + 3000, { terraLockId: 33, since: t0() }), api: down(503), S, notify: P.NT.notify,
         lockState: async () => 'open', getJSON: () => held({ data: { status: 'claimed' } }) })
     : load({ buys: record('refunding', t0() - 600, { refundTx: 'bb'.repeat(32), refundAt: t0() - 30 }), api: down(503), S, notify: P.NT.notify,
-        lockState: () => held('refunded') });
+        lockState: () => held('refunded'), solidLockState: async () => 'refunded' });
   const run = E.M.watchBuys(); await flush();
   S.ADDR = B_; P.fire('frontier:wallet', { addr: B_ });      // B opens before the node replies
   answer(); await run; await flush();
@@ -357,7 +357,7 @@ group('#101 review 2: a purchase keeps the contract it locked in');
   ok('a refund on its way is reconciled on its own contract too', /lockState\(netOf\(b\), id\)/.test(src) && !/lockState\(TRON, /.test(src));
 }
 ok('a purchase is saved with the contract it locks in', /payer: w\.address, htlc: TRON\.htlc, stage: 'paying'/.test(src));
-ok('the lock is not signed when the approve left too little time for the announcement', /const inTime = \(\) => TX\.lockTimeLeftOk\(p, bt\.terms\.timeout, now\(\)\) && TX\.intentCoversLock\(.*kept2\.intentEnds\);\s*if \(!inTime\(\)\) \{ saveBuyOf\(me, id, \{ stage: 'cancelled' \}\)[\s\S]{0,500}sig: TX\.SIG\.lock[\s\S]{0,200}ready: \(\) => \{ if \(!inTime\(\)\) throw/.test(src));
+ok('the lock is not signed when the approve left too little time for the announcement', /const inTime = \(\) => TX\.lockTimeLeftOk\(p, bt\.terms\.timeout, now\(\)\) && TX\.intentCoversLock\(.*kept2\.intentEnds\);\s*if \(!inTime\(\)\) \{ saveBuyOf\(me, id, \{ stage: 'cancelled' \}\)[\s\S]{0,500}sig: TX\.SIG\.lock[\s\S]{0,200}ready: \(\) => \{ still\(\); if \(!inTime\(\)\) throw/.test(src));
 
 group('#101 review 3: the countdown belongs to its wallet');
 {
@@ -597,7 +597,8 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
   }
   // #137 review: nothing reaches the wallet once the page has said the refund is over
   {
-    const reads = [], E = load({ buys: expired(), api: quoteApi, lockState: () => new Promise(r => reads.push(r)), sign: () => { E.signed = (E.signed || 0) + 1; } });
+    for (const solid of ['refunded', 'open']) {
+    const reads = [], E = load({ buys: expired(), api: quoteApi, lockState: () => new Promise(r => reads.push(r)), solidLockState: async () => solid, sign: () => { E.signed = (E.signed || 0) + 1; } });
     click(E, '.tr-refund-buy'); await flush();
     ok('Send is off until Tron has answered', /tr-refund-go[^>]*disabled/.test(E.html()) && /Checking Tron/.test(E.html()), E.html());
     click(E, '.tr-refund-go'); await flush();
@@ -605,7 +606,8 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     ok('two reads on their way', reads.length === 2, reads.length);
     reads[0]('refunded'); await flush();
     reads[1]('open'); await direct; await flush();
-    ok('the first says refunded, the second still open: the wallet is never asked', !E.signed && !E.calls.length && E.buy().stage === 'refunded', JSON.stringify(E.calls));
+    ok('the first says refunded (solidified: ' + solid + '), the second still open: the wallet is never asked', !E.signed && !E.calls.length && (solid === 'open' ? E.buy().ending === 'refunded' : E.buy().stage === 'refunded'), JSON.stringify(E.calls));
+    }
   }
   for (const what of ['disconnected', 'another wallet connected', 'the same wallet connected again']) {
     let cur = { kind: 'tronlink', name: 'TronLink', address: BUYER_TRON, sign: async t => { E.signed = (E.signed || 0) + 1; return t; } };
@@ -1417,7 +1419,7 @@ group('#108 review: a recovered buy is closed only on a confirmed end, and only 
     const E = load({ buys: {}, buysList: one({}), lockState: async () => 'refunded', solidLockState: async () => 'open' });
     await E.M.watchBuys(); await flush();
     const b = E.M.buysOf(A)[RID];
-    ok('an end not yet solidified is not taken: the refund stays offered', !b.closed && b.stage === 'unanswered' && b.refundable, JSON.stringify(b));
+    ok('an end not yet solidified is not taken: the buy stays, nothing to sign meanwhile', !b.closed && b.stage === 'recovered' && b.ending === 'refunded' && !/tr-refund-buy/.test(E.html()) && /is confirming it/.test(E.html()), JSON.stringify(b));
   }
   // #108 review 2: after the stage changed, a provisional end still does not close it
   {
@@ -1430,7 +1432,9 @@ group('#108 review: a recovered buy is closed only on a confirmed end, and only 
       head = flicker; b.lookedAt = 0; E.store.set(KEY, JSON.stringify({ [RID]: b }));
       await E.M.watchBuys(); await flush();
       b = E.M.buysOf(A)[RID];
-      ok(`then the latest block says ${flicker}, the solidified one open: still unanswered and refundable`, b.stage === 'unanswered' && b.refundable && !b.closed && /tr-refund-buy/.test(E.html()), JSON.stringify(b));
+      ok(`then the latest block says ${flicker}, the solidified one open: still unanswered, no button while Tron confirms`, b.stage === 'unanswered' && b.refundable && !b.closed && !/tr-refund-buy/.test(E.html()), JSON.stringify(b));
+      head = 'open'; await E.M.watchBuys(); await flush(); b = E.M.buysOf(A)[RID];
+      ok('open again: the button is back', !b.ending && /tr-refund-buy/.test(E.html()), JSON.stringify(b));
     }
     head = 'open'; b.lookedAt = 0; E.store.set(KEY, JSON.stringify({ [RID]: b }));
     await E.M.watchBuys(); await flush();
@@ -1604,7 +1608,7 @@ group('DEC05: the energy of USDT on mainnet, from the quote');
     ok('a buy that got cheaper in both goes on at the first Pay', D.calls.some(c => c[0] === 'build'), D.el('tr-bb-msg').textContent);
   }
   // the refund's own estimate
-  const R = mk({ buys: record('unanswered', t0() - 60, { refundable: true }) });
+  const R = mk({ buys: record('unanswered', t0() - 60, { refundable: true }), lockState: async () => 'open' });
   await R.M.openRefundReview(A, ID); await flush();
   ok('a refund: about 16.84 TRX', R.html().includes('about 16.84 TRX of energy and bandwidth (an estimate)'), R.html());
   // why no new deal starts, whole, in each language
@@ -1896,6 +1900,99 @@ group('counter-audit E05: the buyer\u2019s limits, to the second');
     clock = t0();
     const h = load({ now, buys: record('unanswered', clock + 3000, { terraLockId: id }), api: async () => ({}), lockState: async () => 'open' }).html();
     ok('E04-07: ' + (id ? 'answered, the LUNC not claimed: said as it is' : 'no answer: said as before'), re.test(h) && !not.test(h), h.slice(0, 500));
+  }
+}
+
+group('counter-audit E08: an end is taken from a final block, and a request ends with the session');
+{
+  const over = (extra = {}) => record('unanswered', t0() - 20, Object.assign({ refundable: true, payer: BUYER_TRON }, extra));
+  const quote = async p => (p.startsWith('/tron/quote') ? { energy_price: 100 } : {});
+  const ev = (cls, id) => ({ target: { closest: s => (s === cls ? { dataset: { id }, disabled: false } : null) } });
+  const click = async (E, cls) => { await E.M.onBuys(ev(cls, ID)); await flush(); };
+  // E08-04: seen back in the latest block, then that block is replaced
+  {
+    let head = 'refunded', solid = 'open';
+    const E = load({ buys: over(), api: quote, lockState: async () => head, solidLockState: async () => { if (solid === 'down') throw new Error('503'); return solid; } });
+    const round = async () => { await E.M.watchBuys(); await flush(); };
+    for (const s of ['open', 'down', 'none']) {
+      solid = s; await round();
+      ok('E08-04: back in the latest block, the final one ' + s + ': on its way, no button, no "is back"', E.buy().stage === 'unanswered' && E.buy().ending === 'refunded' && !hasRefund(E.html()) && /on its way back\. Tron is confirming it/.test(E.html()) && !E.notes.length, JSON.stringify(E.buy()));
+    }
+    head = 'open'; await round();
+    ok('E08-04: the block was replaced, the lock is open again: the button is back', !E.buy().ending && hasRefund(E.html()), E.html());
+    { const b = E.M.buysOf(A); b[ID].lookedAt = 0; E.store.set(KEY, JSON.stringify(b)); }      // a minute later
+    head = solid = 'refunded'; await round();
+    ok('E08-04: final: the USDT is back, told once', E.buy().stage === 'refunded' && E.notes.filter(n => n.title === 'Your USDT is back').length === 1);
+  }
+  {
+    let head = 'claimed', solid = 'open';
+    const E = load({ buys: record('received', t0() + 900, { terraLockId: 7 }), api: down(503), lockState: async () => head, solidLockState: async () => solid });
+    await E.M.watchBuys(); await flush();
+    ok('E08-04: the seller is not called paid on the latest block alone', E.buy().stage === 'received' && !/seller got the USDT/.test(E.html()));
+    solid = 'claimed'; await E.M.watchBuys(); await flush();
+    ok('and is once it is final', E.buy().sellerPaid === true && /seller got the USDT/.test(E.html()));
+  }
+  // E08-10: the review, the final block not readable
+  for (const recovered of [true, false]) {
+    let head = 'open';
+    const E = load({ buys: over(recovered ? { recovered: true } : {}), api: quote, lockState: async () => head, solidLockState: async () => { throw new Error('503'); } });
+    await click(E, '.tr-refund-buy'); head = 'refunded'; await click(E, '.tr-refund-go');
+    ok('E08-10: back in the latest block, the final one unreadable' + (recovered ? ', a recovered buy' : '') + ': nothing asked, said as being confirmed', !E.calls.length && /still confirming/.test(E.el('tr-status').textContent), JSON.stringify(E.calls) + E.el('tr-status').textContent);
+    await click(E, '.tr-refund-go');
+    ok('and pressed again: still nothing', !E.calls.length);
+  }
+  {
+    const E = load({ buys: over(), api: quote, lockState: async () => 'none' });
+    await click(E, '.tr-refund-buy');
+    ok('E08-10: Tron answers that it does not know the lock: said so, nothing to sign', !E.calls.length && !/tr-review/.test(E.html()) && /not found on Tron/.test(E.el('tr-status').textContent), E.el('tr-status').textContent);
+  }
+  // E08-03: locked during the read, or while the transaction is built
+  for (const when of ['the last read', 'the transaction being built']) {
+    let E, reads = 0, asked = 0;
+    const lock = () => E.heard()['frontier:locked']();
+    E = load({ buys: over(), api: quote, lockState: async () => { if (++reads === 2 && when === 'the last read') lock(); return 'open'; }, built: () => { if (when !== 'the last read') lock(); }, sign: async () => { asked++; } });
+    await click(E, '.tr-refund-buy'); await click(E, '.tr-refund-go');
+    ok('E08-03: locked during ' + when + ': the Tron wallet is not asked, and it is said', !asked && !E.calls.some(c => c[0] === 'broadcast') && /Frontier was locked meanwhile/.test(E.el('tr-status').textContent), E.el('tr-status').textContent);
+    await click(E, '.tr-refund-buy');
+    ok('and a new review can be opened', /tr-review/.test(E.html()));
+  }
+  {
+    const E = load({ buys: over(), api: quote, lockState: async () => 'open' });
+    await click(E, '.tr-refund-buy'); E.heard()['frontier:locked']();
+    ok('E08-03: a review left open goes with the lock', !/tr-review/.test(E.html()));
+  }
+  // E08-12: closed on Tron with no seller's lock known here
+  {
+    let t = {}, l = { status: 'claimed', hash: 'ab'.repeat(32), recipient: A };
+    const E = load({ buys: over({ hash: 'ab'.repeat(32) }), api: async p => (p.startsWith('/tron/takes/') ? t : {}), lockState: async () => 'claimed', getJSON: async () => ({ data: l }) });
+    const round = async () => { const b = E.M.buysOf(A); b[ID].lookedAt = 0; E.store.set(KEY, JSON.stringify(b)); await E.M.watchBuys(); await flush(); };
+    await round(); await round();
+    ok('E08-12: no LUNC receipt without a proof of it', E.buy().stage === 'settled' && !/Received/.test(E.html()) && /no proof that the LUNC arrived/.test(E.html()), E.html());
+    t = { terra_lock_id: 9 };
+    for (const wrong of [{ status: 'open' }, { hash: 'cd'.repeat(32) }, { recipient: 'terra1' + 'z'.repeat(38) }]) {
+      const good = l; l = Object.assign({}, good, wrong); await round(); l = good;
+      ok('a seller\u2019s lock with another ' + Object.keys(wrong)[0] + ' proves nothing', E.buy().stage === 'settled');
+    }
+    await round();
+    ok('the seller\u2019s lock of this buy, claimed for this address: received', E.buy().stage === 'done' && /Received/.test(E.html()), JSON.stringify(E.buy()));
+  }
+}
+
+{
+  // E08-03 for a payment: locked while the lock is being built
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  const offer = { id: 'o1', price: '50000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000000000', remaining_lunc: '50000000000000', expires: t0() + 86400 };
+  for (const at of ['approve', 'lock']) {
+    let E, approved = false; const signed = [];
+    E = load({ buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' }, toRaw: () => '5000000000000', pin: () => POLICY, usdtFor: REAL_HTLC.usdtFor, tronFeeFor: REAL_HTLC.tronFeeFor, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER }, lockState: async () => 'none',
+      allowance: async () => (approved ? 10n ** 12n : 0n), waitReceipt: async () => { approved = true; return { ok: true, result: 'SUCCESS' }; },
+      built: spec => { if (spec.sig.startsWith(at)) E.heard()['frontier:locked'](); }, sign: async () => { signed.push(E.calls.filter(c => c[0] === 'build').pop()[1].split('(')[0]); },
+      api: async p => (p.startsWith('/tron/offers/') ? offer : p.startsWith('/tron/quote') ? { network_fee: '13960000', energy_price: 100 } : {}) });
+    E.M.setBuying(offer); E.M.setQuote({ network_fee: '13960000', energy_price: 100, offer: 'o1' });
+    E.el('tr-bb-lunc').value = '5000000'; E.M.quote();
+    await E.M.pay(); await flush();
+    const b = Object.values(E.M.buysOf(A))[0] || {};
+    ok('E08-03: Frontier locked before the ' + at + ': not asked, the buy cancelled, the reason said', signed.join() === (at === 'lock' ? 'approve' : '') && b.stage === 'cancelled' && /^Frontier was locked meanwhile/.test(E.el('tr-bb-msg').textContent), signed.join() + ' ' + b.stage + ' ' + E.el('tr-bb-msg').textContent);
   }
 }
 

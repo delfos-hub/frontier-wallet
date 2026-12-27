@@ -4251,6 +4251,8 @@ html.dk body.has-deal .to-top{bottom:92px}
 .sx .gx-amt-in input:focus-visible{outline:0}      /* its box lights up instead */
 /* the rate takes two lines in one network and three in the other: same height, so the switch moves nothing */
 @media (max-width:480px){.sx .sx-hero{min-height:115px}}
+/* a narrow phone: a deal's button gets its own line, whole in every language */
+@media (max-width:374px){.sx .gx-deal:has(>.gx-answer){flex-wrap:wrap}.sx .gx-deal>.gx-l{flex:1 1 calc(100% - 80px)}.sx .gx-deal>.gx-answer{flex:1 0 100%}}
 @media (max-width:374px){.sx .gx-rates b{font-size:16px}.sx .sx-pair>img{height:60px}.sx-oct{width:40px;height:40px}.sx .sx-oct .sym{width:23px;height:23px}.sx .sx-hero{gap:10px;padding:10px 12px}.sx .sx-price{font-size:25px}.sx .gx-item{padding:12px;gap:10px}.sx .gx-item .gx-answer{padding:0 14px}.sx-top h2{font-size:19px!important}}
 /* a computer: one bar on top, the form on the left, the lists on the right */
 html.dk :is(#st-gram,#st-tron){max-width:min(1160px,calc(100vw - 80px))!important}

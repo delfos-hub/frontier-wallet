@@ -95,10 +95,13 @@ try {
     await press('#st-gram .sx-net-b[data-net="tron"]');
     ok('and back', await lit('#st-tron') && await lit('#tr-pane-sell'));
     const tight = [];
+    // a deal with the longest button, as drawBuys writes it (counter-audit E08-13)
+    await page.evaluate(() => { const d = document.createElement('div'); d.innerHTML = '<div class="gx-item gx-deal" id="t-deal"><span class="xc-ico gx-deal-ico"><span class="sym"></span><span class="sym"></span></span><div class="gx-l"><b>5,000,000 LUNC for 250 USDT</b><span>The seller locked your LUNC.</span></div><button class="btn solid gx-answer" type="button">Claim the LUNC myself</button></div>'; document.querySelector('#tr-book').before(d); });
     for (const l of ['fr', 'it', 'es', 'tr', 'ru']) {
       await press('.lg-tile[data-lang="' + l + '"]'); await page.waitForTimeout(80);
       for (const t of ['sell', 'buy']) { await press('#st-tron .gx-tab[data-ttab="' + t + '"]'); if (!await fits()) tight.push(l + ' ' + t); }
     }
+    await page.evaluate(() => document.querySelector('#t-deal').parentNode.remove());
     ok('it fits in every language', !tight.length, tight.join());
     await press('#set-lang');
     // an amount that follows the market goes with the price (#137 review)
