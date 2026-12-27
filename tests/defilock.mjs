@@ -20,7 +20,7 @@ w('market.js', `export const DEC = {}, knownAsset = () => null, reserves = async
 export const mapLimit = async (l, n, f) => { const out = []; let i = 0; await Promise.all(Array.from({ length: Math.min(n, l.length) }, async () => { while (i < l.length) { const k = i++; out[k] = await f(l[k], k); } })); return out; };`);
 w('shell.js', `export const $ = s => document.getElementById(s.slice(1)), buzz = () => {}, go = () => {}, tap = () => {};`);
 w('state.js', `export const S = { ADDR: 'terra1locked', SAVED: null };`);
-w('tokens.js', `export const fiatOf = t => (t.denom === 'uluna' ? 0.00004 * t.v : null), heldTokens = () => [], refreshBalances = () => {}, tokKey = t => t.denom || t.contract, setExtraUsd = () => {};`);
+w('tokens.js', `export const fiatOf = t => (t.denom === 'uluna' ? 0.00004 * t.v : null), fiatNow = t => fiatOf(t), heldTokens = () => [], refreshBalances = () => {}, tokKey = t => t.denom || t.contract, setExtraUsd = () => {};`);
 w('tx.js', `export const dryRunSwap = async () => {}, sendSwap = async () => {};`);
 w('notify.js', `export const notify = () => {};`);
 const store = {}, on = {}, els = {};

@@ -24,7 +24,7 @@ import { amt, clean, fmt, getJSON, iconHTML, LCD, LCD2, paintIcons, smart, usd }
 import { DEC, knownAsset, mapLimit, reserves, txCandidates, mapPrice, poolPrice } from './market.js';
 import { $, buzz, go, tap } from './shell.js';
 import { S } from './state.js';
-import { fiatOf, heldTokens, refreshBalances, setExtraUsd, tokKey } from './tokens.js';
+import { fiatNow, fiatOf, heldTokens, refreshBalances, setExtraUsd, tokKey } from './tokens.js';
 import * as P from './defi-parse.js';
 import { dryRunSwap, sendSwap } from './tx.js';
 import { notify } from './notify.js';
@@ -250,11 +250,12 @@ function keptUnit(key){
   return k && k.u > 0 && Date.now() - k.at < PX_AGE ? k.u : null;
 }
 function unitUsd(key){
-  const u = fiatOf(Object.assign({}, rowOf(key), { v: 1 }));
+  const row = Object.assign({}, rowOf(key), { v: 1 }), u = fiatNow(row);
   if (u !== null && u > 0) { keepUnit(key, u); OLD[key] = false; return u; }
-  const k = keptUnit(key);
-  OLD[key] = k !== null;
-  return k;
+  // the list may still show a price from the saved list: the last resort
+  const k = keptUnit(key), s = k === null ? fiatOf(row) : k;
+  OLD[key] = s > 0;
+  return s > 0 ? s : null;
 }
 // a token whose dollar price is the kept one, not a fresh read (#80 review)
 const OLD = {};
@@ -263,17 +264,17 @@ function dollars(x){
   return u === null ? null : u * human(x);
 }
 // at most one question per token every few minutes; an answer redraws
-const ASKED = {}, ASKING = {};
+const ASKED = {}, ASKING = {}, SINCE = {};
 // one asked for already is waited for, not taken as answered (review of #135)
 function askPrice(key){
   return ASKING[key] || (ASKING[key] = askOnce(key).finally(() => { delete ASKING[key]; }));
 }
 async function askOnce(key){
   if (!key || key === 'native:uluna' || key === 'native:uusd') return;
-  const u = fiatOf(Object.assign({}, rowOf(key), { v: 1 }));
-  if (u !== null && u > 0) { keepUnit(key, u); return; }
+  const u = fiatNow(Object.assign({}, rowOf(key), { v: 1 }));
+  if (u !== null && u > 0) { SINCE[key] = Date.now(); keepUnit(key, u); return; }
   if (ASKED[key] && Date.now() - ASKED[key] < 3 * 60 * 1000) return;
-  ASKED[key] = Date.now();
+  ASKED[key] = SINCE[key] = Date.now();
   const lunc = fiatOf({ sym: 'LUNC', denom: 'uluna', v: 1 });
   if (!(lunc > 0)) { ASKED[key] = 0; return; }
   let p = null;
@@ -777,7 +778,7 @@ function current(key){
   if (unitUsd(key) === null) return false;
   if (!OLD[key]) return true;
   const k = PX[key] || permGet('px:' + key);
-  return ASKED[key] > 0 && k.at >= ASKED[key];
+  return !!k && SINCE[key] > 0 && k.at >= SINCE[key];
 }
 
 // `was` (the home card only): the unit prices this very position had on the card
@@ -820,7 +821,7 @@ function homePrices(list, was){
     p.holds.forEach(x => {
       const u = unitUsd(x.key), k = PX[x.key] || permGet('px:' + x.key), b = (was[p.contract] || {})[x.key];
       if (u !== null) {
-        mine[x.key] = { u: u, at: (k && k.at) || Date.now() };
+        if (k || !OLD[x.key]) mine[x.key] = { u: u, at: (k && k.at) || Date.now() };
         // a price from before today's question stands in: in a pair the next
         // opening reads again, elsewhere when the answer was still on its way
         if (!current(x.key) && (isPair(p) || ASKING[x.key])) low = true;

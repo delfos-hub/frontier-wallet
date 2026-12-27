@@ -24,7 +24,7 @@ export async function mapLimit(l, n, f){ const o = []; for (let i = 0; i < l.len
 w('shell.js', `export const $ = s => document.getElementById(s.slice(1)), buzz = () => {}, go = () => {}, tap = () => {};`);
 w('state.js', `export const S = globalThis.W.S;`);
 w('tokens.js', `const W = globalThis.W;
-export const fiatOf = t => (W.lunc > 0 && t.denom === 'uluna' ? W.lunc * t.v : null), heldTokens = () => [], refreshBalances = () => {}, tokKey = t => t.denom || t.contract;
+export const fiatOf = t => (W.lunc > 0 && t.denom === 'uluna' ? W.lunc * t.v : null), fiatNow = t => fiatOf(t), heldTokens = () => [], refreshBalances = () => {}, tokKey = t => t.denom || t.contract;
 export const setExtraUsd = v => { W.extra.push(v); };`);
 w('tx.js', `export const dryRunSwap = async () => {}, sendSwap = async () => {};`);
 w('notify.js', `export const notify = () => {};`);
