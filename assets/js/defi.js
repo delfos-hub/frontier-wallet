@@ -751,8 +751,9 @@ async function readAll(list, addr, seq, counted, told){
       if (seq !== SEQ) return;                      // names can take a while: still the same wallet?
       FOUND[p.contract] = p;
       if (told) told(j, true);
-      draw();
+      // asked before drawing: from here on a kept price is one from before
       keys.forEach(k => { askPrice(k).catch(() => {}); });
+      draw();
     }
   });
   return missed;
@@ -767,23 +768,40 @@ const ICON = {
   order: '<path d="M4 7h16"/><path d="M4 12h10"/><path d="M4 17h6"/>'
 };
 
+const isPair = p => (p.kind === 'farm' || p.kind === 'pool') && p.holds.length === 2;
+/* Is this price from now? The list has it, or it came after the market was last
+   asked. A kept one from before that question is up to a day old, and in a pair
+   it must not multiply the amounts of today: twelve hours on, $10 of liquidity
+   was shown as $25 (#135 review 6). */
+function current(key){
+  if (unitUsd(key) === null) return false;
+  if (!OLD[key]) return true;
+  const k = PX[key] || permGet('px:' + key);
+  return ASKED[key] > 0 && k.at >= ASKED[key];
+}
+
 // `was` (the home card only): the unit prices this very position had on the card
 // before, by token, for a token whose new price has not come yet
 function worth(p, was){
+  const pair = isPair(p);
   let sum = 0, priced = 0, old = false, lent = 0, lentN = 0;
   for (const x of p.holds) {
     const d = dollars(x);
-    if (d !== null) { sum += d; priced++; if (OLD[x.key]) old = true; }
+    if (d !== null && pair && !current(x.key)) { lent += d; lentN++; }
+    else if (d !== null) { sum += d; priced++; if (OLD[x.key]) old = true; }
     else if (was && was[x.key] && Date.now() - was[x.key].at < LENT_AGE) { lent += was[x.key].u * human(x); lentN++; }
   }
   // A constant-product pool holds equal value on each side, so a pair with one
   // side unpriced is worth twice the other: what the exchange itself shows
   // (IDEV/LTK on Garuda), marked as an estimate rather than "at least".
-  if ((p.kind === 'farm' || p.kind === 'pool') && p.holds.length === 2 && priced === 1 && sum > 0) {
+  if (pair && priced === 1 && sum > 0) {
     return { usd: sum * 2, complete: false, est: true, old: old };
   }
   // only then the price from before: in a pair, the side priced now says more
-  // than an old price over amounts the pool has moved since (#135 review 5)
+  // than an old price over amounts the pool has moved since (#135 review 5).
+  // One old price and nothing for the other side: still a pair, twice that
+  // side, or its worth halves when a quote goes missing (#135 review 6)
+  if (pair && !priced && lentN === 1) return { usd: lent * 2, complete: false, est: true, old: true };
   if (lentN) return { usd: sum + lent, complete: false, est: true, old: true };
   return { usd: sum, complete: priced === p.holds.length && p.holds.length > 0, old: old };
 }
@@ -801,8 +819,12 @@ function homePrices(list, was){
     const w = worth(p), mine = {};
     p.holds.forEach(x => {
       const u = unitUsd(x.key), k = PX[x.key] || permGet('px:' + x.key), b = (was[p.contract] || {})[x.key];
-      if (u !== null) mine[x.key] = { u: u, at: (k && k.at) || Date.now() };
-      else {
+      if (u !== null) {
+        mine[x.key] = { u: u, at: (k && k.at) || Date.now() };
+        // a price from before today's question stands in: in a pair the next
+        // opening reads again, elsewhere when the answer was still on its way
+        if (!current(x.key) && (isPair(p) || ASKING[x.key])) low = true;
+      } else {
         // late: it had a price here before, so one is expected, also when the
         // other side of the pair stands in for it (#135 review 5)
         if (!w.est || b) low = true;

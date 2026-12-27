@@ -18,7 +18,7 @@ export const amt = (r, d) => Number(r || 0) / Math.pow(10, d === undefined ? 6 :
 export const clean = s => String(s || ''), fmt = String, iconHTML = x => '<i>' + x.sym + '</i>', paintIcons = () => {}, usd = v => '$' + v.toFixed(2);
 export const getJSON = async u => W.get(u);
 export const smart = async (c, m) => W.smart(c, m);`);
-w('market.js', `export const DEC = {}, knownAsset = () => null, reserves = async c => (c === 'terra1pair' ? [{ key: 'native:uluna', raw: '1' }, { key: 'cw20:terra1late', raw: '1' }] : null), txCandidates = async (a, stop) => { globalThis.W.tx.push(a); return []; }, mapPrice = async () => null;
+w('market.js', `export const DEC = {}, knownAsset = () => null, reserves = async c => (c === 'terra1pair' ? (globalThis.W.pairKeys || ['native:uluna', 'cw20:terra1late']).map(key => ({ key, raw: '1' })) : null), txCandidates = async (a, stop) => { globalThis.W.tx.push(a); return []; }, mapPrice = async () => null;
 export const poolPrice = async c => { if (globalThis.W.priceHold) await globalThis.W.priceHold; const l = globalThis.W.lateInLunc; return c === 'terra1late' && l !== 0 ? { inLunc: l || 50000 } : null; };
 export async function mapLimit(l, n, f){ const o = []; for (let i = 0; i < l.length; i++) o.push(await f(l[i], i)); return o; }`);
 w('shell.js', `export const $ = s => document.getElementById(s.slice(1)), buzz = () => {}, go = () => {}, tap = () => {};`);
@@ -448,5 +448,56 @@ group('a pair, one side of it not priced yet (#135 review 5)');
   fire('frontier:wallet'); await wait(() => home('terra1ttt').n === 1); await settled(); await settled();
   ok('a side that never had a price: the estimate stands', Math.abs(home('terra1ttt').total - 10) < 1e-9 && home('terra1ttt').low === false, JSON.stringify(home('terra1ttt')));
   W.pair = null;
+}
+
+group('a pair and a quote that goes, or is hours old (#135 review 6)');
+{
+  const px = 'fw:perm:px:cw20:terra1late', near = v => Math.abs(home('terra1ttt').total - v) < 1e-9 && Math.abs(last() - v) < 1e-9;
+  const all = v => W.extra.length > 0 && W.extra.every(x => Math.abs(x - v) < 1e-9);
+  const fresh = async () => {
+    await settled(); fire('frontier:locked'); await settled(); await settled(); skew += 25 * 3600e3;
+    delete store[px]; delete store['fw:earn:home:terra1ttt']; W.S.ADDR = 'terra1ttt'; W.S.SAVED = null;
+    W.lunc = 0.00004; W.lateInLunc = 50000;      // $2
+  };
+  // one side has never had a price
+  await fresh();
+  W.pair = ['777000000', '5000000']; W.pairKeys = ['cw20:terra1never', 'cw20:terra1late'];
+  fire('frontier:wallet'); await wait(() => home('terra1ttt').n === 1); await settled(); await settled();
+  ok('5 tokens at $2, the other side never priced: about $20', near(20) && home('terra1ttt').est === true, JSON.stringify(home('terra1ttt')));
+  fire('frontier:locked'); await settled(); skew += 25 * 3600e3; delete store[px]; W.lateInLunc = 0; W.extra.length = 0;
+  fire('frontier:wallet'); await settled(); await settled();
+  ok('a day later the market gives no quote: still $20, asked again soon', all(20) && near(20) && home('terra1ttt').est && home('terra1ttt').low, JSON.stringify([home('terra1ttt'), W.extra]));
+  fire('frontier:locked'); W.lateInLunc = 50000;
+  let good = true;
+  for (const ms of [60e3, 600e3]) { skew += ms; fire('frontier:wallet'); await settled(); await settled(); if (!near(20) || !all(20)) good = false; fire('frontier:locked'); await settled(); }
+  ok('the quote is back: $20 after 1 and 11 minutes, never half', good && home('terra1ttt').low === false, JSON.stringify([home('terra1ttt'), W.extra]));
+  W.pairKeys = null;
+
+  // a quote from twelve hours ago, the pool moved since
+  await fresh();
+  W.pair = ['250000000000', '5000000'];
+  fire('frontier:wallet'); await wait(() => home('terra1ttt').total === 20); await settled();
+  ok('250,000 LUNC and 5 tokens at $2: $20, both prices in', near(20) && !home('terra1ttt').est && !home('terra1ttt').low, JSON.stringify(home('terra1ttt')));
+  fire('frontier:locked'); await settled(); skew += 12 * 3600e3;
+  W.pair = ['125000000000', '10000000']; W.lateInLunc = 12500;                // $0.50
+  let free; W.priceHold = new Promise(r => { free = r; }); W.extra.length = 0;
+  fire('frontier:wallet'); await nap(400);
+  ok('the new quote is late: about $10, not $25', near(10) && !W.extra.some(v => v > 20.0001), JSON.stringify([home('terra1ttt'), W.extra]));
+  ok('marked as an estimate, and read again at the next opening', home('terra1ttt').est === true && home('terra1ttt').low === true);
+  fire('frontier:locked'); W.priceHold = null; free(); await settled();
+  good = true;
+  for (const ms of [60e3, 600e3]) { skew += ms; W.extra.length = 0; fire('frontier:wallet'); await settled(); await settled(); if (!near(10) || !all(10) || home('terra1ttt').est) good = false; fire('frontier:locked'); await settled(); }
+  ok('it came while locked: $10 with both prices after 1 and 11 minutes', good && home('terra1ttt').low === false, JSON.stringify([home('terra1ttt'), W.extra]));
+  W.pair = null; delete store['fw:earn:found:terra1ttt'];
+
+  // the same lateness on a single token: the old price stands, not for ten minutes
+  await fresh(); W.S.ADDR = 'terra1uuu'; W.farm.terra1uuu = '5000000';
+  store['fw:earn:found:terra1uuu'] = JSON.stringify({ at: Date.now(), swept: Date.now(), tried: Date.now(), left: [], list: [{ kind: 'stake', contract: 'terra1farm' }] });
+  fire('frontier:wallet'); await wait(() => home('terra1uuu').total === 10); await settled();
+  fire('frontier:locked'); await settled(); skew += 12 * 3600e3; W.lateInLunc = 12500;
+  W.priceHold = new Promise(r => { free = r; }); fire('frontier:wallet'); await nap(400);
+  ok('a staked token, its quote late: marked', home('terra1uuu').low === true, JSON.stringify(home('terra1uuu')));
+  fire('frontier:locked'); W.priceHold = null; free(); await settled(); skew += 60e3; fire('frontier:wallet');
+  ok('a minute later: the new price', await wait(() => Math.abs(home('terra1uuu').total - 2.5) < 1e-9), JSON.stringify(home('terra1uuu')));
 }
 report();
