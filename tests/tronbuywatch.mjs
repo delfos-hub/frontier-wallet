@@ -58,7 +58,7 @@ function load(env){
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
     $: s => el(s.replace('#', '')), buzz: () => {}, report_: () => {},
     S: env.S || { ADDR: A, SAVED: { blob: 'x', addr: A } },
-    sendSwap: env.sendSwap || (async () => ({})), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => (env.form ? '10' : '0')), notify: n => { notes.push(n); if (env.notify) env.notify(n); },
+    sendSwap: env.sendSwap || (async () => ({})), signArbitrary: async () => ({}), toRaw: env.toRaw || (() => (env.form ? '10' : '0')), notify: n => { notes.push(n); if (env.notify) env.notify(n); }, dismiss: k => (env.gone || []).push(...[].concat(k)),
     currentLang: () => env.lang || 'en', formatRaw: env.formatRaw || (r => String(r)),
     // the buyer's own buys from the service (audit C020/C036): none unless the case gives some
     api: async (p, b) => { if (/^\/tron\/takes\?taker=/.test(p)) { if (env.buysList) return env.buysList(p); return { buys: [] }; } if (!env.api) throw new Error('no api in this test'); return env.api(p, b); }, consent: env.consent || (async () => null), say: (sel, text) => { el(sel.replace('#', '')).textContent = text; }, human: env.human || (r => String(r)), left: s => s + 's', esc: x => String(x),
@@ -1712,4 +1712,21 @@ group('#123 review 2: another language on an open offer keeps the amount and wha
     ok('afterwards the form follows: 123,456, Pay on, the reason kept', v.f.value === '123,456' && v.pay() && /Cancelled in the Tron wallet/.test(v.msg()), v.f.value + ' ' + v.msg());
   }
 }
+group('the deal window: what the buyer is told');
+{
+  const at = async (stage, timeout, extra, env = {}) => { const E = load(Object.assign({ buys: record(stage, timeout, extra), api: down(503), lockState: async () => 'open' }, env)); await E.M.watchBuys(); await flush(); return E; };
+  let E = await at('announced', t0() + 9000, {}, { api: async () => ({ status: 'unanswered', taker_terra: A, created: t0() - 1000 }) });
+  ok('the seller did not answer: one card', E.buy().stage === 'unanswered' && E.notes.length === 1 && E.notes[0].key === 'tron:noanswer:' + ID, JSON.stringify(E.notes));
+  E = await at('unanswered', t0() - 60, {}, { lockState: async () => 'refunded' });
+  ok('sent back by the relayer: one card says the USDT is back', E.buy().stage === 'refunded' && E.notes.length === 1 && E.notes[0].title === 'Your USDT is back', JSON.stringify(E.notes));
+}
+
+group('the deal window: a card of a stage that is over goes (#136 review)');
+{
+  const gone = [];
+  const E = load({ buys: record('unanswered', t0() - 60), api: down(503), lockState: async () => 'refunded', gone });
+  await E.M.watchBuys(); await flush();
+  ok('back: the cards before it are taken away, its own is not', gone.includes('tron:noanswer:' + ID) && gone.includes('tron:locked:' + ID) && !gone.slice(-3).includes('tron:refunded:' + ID), gone.join());
+}
+
 report();

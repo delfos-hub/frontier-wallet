@@ -2605,7 +2605,9 @@ $('#gx-relay-edit').addEventListener('click', function(){
                              one running. Without an action the text is signed
                              and { payload, pubkey, signature } is returned.
      flow  { steps: ['Locking 40 LUNC', ...],
-             done: result => ({ title, text, actions: [{ label, run, quiet }] }) }
+             done: result => ({ title, text, actions: [{ label, run, quiet }] }),
+             after: result => bool   instead of the outcome: true when something
+                      else on screen already shows it (the deal window) }
    Resolves with the action's result as soon as it is done (the result stays
    on screen until Done); rejects with Error('cancelled') on Cancel, or with
    the action's error marked .shown, already explained in the sheet. The seed
@@ -2761,8 +2763,11 @@ $('#gx-pin').addEventListener('input', async function(){
     if (p.flow.done) {
       progDraw(names, names.length + 1);
       say('#gx-sheet-msg', '');
-      const d = p.flow.done(out) || {};
       buzz('success');
+      let shown = false;
+      if (p.flow.after) { try { shown = p.flow.after(out) === true; } catch (e) {} }
+      if (shown) { closeSheet(); p.resolve(out); return; }
+      const d = p.flow.done(out) || {};
       showOutcome(true, d.title || 'Done', d.text, d.actions);
       p.resolve(out);
     } else {
