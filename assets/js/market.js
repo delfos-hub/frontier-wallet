@@ -657,12 +657,15 @@ async function poolHolds(pair, a, b, fresh){
 // Every CW20 transfer writes its own contract address into the wasm event, so
 // the address history is a list of tokens that actually reached this wallet.
 // Note the parameter name: this node refuses "events" and answers "query".
-async function txCandidates(addr){
+// `stop` (optional) is asked before every request and before the result is kept:
+// a scan whose wallet was locked asks nothing more about its address (#135 review 3)
+async function txCandidates(addr, stop){
   const hit = cacheGet('tx:' + addr);
   if (hit) return hit;
   const out = {};
   for (const ev of ["wasm.to='" + addr + "'", "wasm.recipient='" + addr + "'"]) {
     for (let page = 0; page < 3; page++) {
+      if (stop && stop()) return [];
       let r;
       try {
         r = await getJSON(LCD + '/cosmos/tx/v1beta1/txs?query=' + encodeURIComponent(ev) +
@@ -683,6 +686,7 @@ async function txCandidates(addr){
       if (resp.length < 100) break;
     }
   }
+  if (stop && stop()) return [];
   const list = Object.keys(out);
   if (list.length) cacheSet('tx:' + addr, list);
   return list;

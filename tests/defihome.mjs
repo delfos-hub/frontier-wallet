@@ -18,7 +18,7 @@ export const amt = (r, d) => Number(r || 0) / Math.pow(10, d === undefined ? 6 :
 export const clean = s => String(s || ''), fmt = String, iconHTML = x => '<i>' + x.sym + '</i>', paintIcons = () => {}, usd = v => '$' + v.toFixed(2);
 export const getJSON = async u => W.get(u);
 export const smart = async (c, m) => W.smart(c, m);`);
-w('market.js', `export const DEC = {}, knownAsset = () => null, reserves = async () => null, txCandidates = async () => [], mapPrice = async () => null;
+w('market.js', `export const DEC = {}, knownAsset = () => null, reserves = async () => null, txCandidates = async (a, stop) => { globalThis.W.tx.push(a); return []; }, mapPrice = async () => null;
 export const poolPrice = async c => { if (globalThis.W.priceHold) await globalThis.W.priceHold; return c === 'terra1late' ? { inLunc: 50000 } : null; };
 export async function mapLimit(l, n, f){ const o = []; for (let i = 0; i < l.length; i++) o.push(await f(l[i], i)); return o; }`);
 w('shell.js', `export const $ = s => document.getElementById(s.slice(1)), buzz = () => {}, go = () => {}, tap = () => {};`);
@@ -43,11 +43,12 @@ const real = setTimeout;
 globalThis.setTimeout = (f, ms) => real(f, (ms || 0) / 50);
 console.warn = () => {};
 const W = globalThis.W = { S: { ADDR: 'terra1aaa' }, lunc: 0, extra: [], asked: [], down: false, stake: {}, hold: null,
-  farm: {}, priceHold: null, nameHold: null, listDown: false, farmDown: false, pastDown: false,
+  farm: {}, priceHold: null, nameHold: null, listDown: false, farmDown: false, pastDown: false, pastHold: null, tx: [], slow: false, slowHold: null,
   async get(u){
+    if (W.pastHold && /message.sender/.test(decodeURIComponent(u))) await W.pastHold;
     if (W.pastDown && /\/txs\?/.test(u)) throw new Error('no history');
     if (W.down || (W.listDown && /code\/10920\//.test(u))) throw new Error('down');
-    return /code\/\d+\/contracts/.test(u) ? { contracts: /10920/.test(u) ? ['terra1farm'] : [] } : {};
+    return /code\/\d+\/contracts/.test(u) ? { contracts: /10920/.test(u) ? ['terra1farm'].concat(W.slow ? ['terra1slow'] : []) : [] } : {};
   },
   async smart(c, m){
     W.asked.push(c + ' ' + JSON.stringify(m));
@@ -70,6 +71,7 @@ globalThis.fetch = async url => {
     const a = Object.keys(W.farm).filter(x => who.includes(x))[0];
     data = key === 'config' ? { token_contract: 'terra1late' } : key === 'stake' ? { stake: { amount: a ? W.farm[a] : '0' } } : {};
   }
+  if (c[1] === 'terra1slow') { if (W.slowHold) await W.slowHold; data = key === 'config' ? { token_contract: 'terra1late' } : key === 'stake' ? { stake: { amount: '0' } } : {}; }
   if (c[1] === 'terra1late') { if (W.nameHold) await W.nameHold; data = { symbol: 'LATE', decimals: 6 }; }
   if (data === null) return { ok: false, status: 500, text: async () => 'Generic error: nothing here' };
   return { ok: true, json: async () => ({ data }) };
@@ -204,7 +206,8 @@ group('a sweep with something missing (review of #135)');
   const n = reads(); fire('frontier:refresh'); await settled(); await settled();
   ok('home tries it once a day, not at every opening', reads() === n);
   W.farmDown = true; skew += 24 * 3600e3;
-  fire('frontier:refresh'); await wait(() => (found('terra1fff').left || []).length); await settled();
+  const t0 = found('terra1fff').tried;
+  fire('frontier:refresh'); await wait(() => found('terra1fff').tried > t0); await settled();
   ok('a contract that gave no answer is kept by name', !!found('terra1fff').swept && found('terra1fff').left[0].contract === 'terra1farm', JSON.stringify(found('terra1fff')));
   W.farmDown = false; skew += 25 * 3600e3;
   fire('frontier:refresh');
@@ -298,5 +301,52 @@ group('a history that never answers (Pablo, #135)');
   fire('frontier:wallet');
   ok('the sweep from home still finds the position', await wait(() => home('terra1lll').total === 10), JSON.stringify(home('terra1lll')));
   W.pastDown = false;
+}
+
+group('a sweep cut short by a lock (#135 review 3)');
+{
+  await settled(); await settled(); skew += 25 * 3600e3;
+  const found = a => JSON.parse(store['fw:earn:found:' + a] || '{}');
+  for (const k in store) if (/fw:earn:code:/.test(k)) delete store[k];
+  const price = () => { store['fw:perm:px:cw20:terra1late'] = JSON.stringify({ u: 2, at: Date.now() }); };
+  W.S.ADDR = 'terra1mmm'; W.farm.terra1mmm = '5000000'; W.slow = true; price();
+  let free; W.slowHold = new Promise(r => { free = r; });
+  fire('frontier:wallet');
+  ok('the first contract is found, the second still pending', await wait(() => home('terra1mmm').total === 10 && W.asked.includes('terra1slow')), JSON.stringify(home('terra1mmm')));
+  ok('it is written down already, and the day is not used up', found('terra1mmm').list.some(j => j.contract === 'terra1farm') && found('terra1mmm').left.length === 1 && !found('terra1mmm').tried, JSON.stringify(found('terra1mmm')));
+  fire('frontier:locked'); free(); await settled(); await settled();
+  let low = false;
+  for (const min of [1, 11, 21]) {
+    skew += min === 1 ? 60e3 : 10 * 60e3; price();
+    fire('frontier:wallet'); await settled(); await settled();
+    if (home('terra1mmm').total !== 10) low = true;
+    fire('frontier:locked'); await settled();
+  }
+  ok('opened again after 1, 11 and 21 minutes: the $10 stays', !low, JSON.stringify(home('terra1mmm')));
+  ok('and the sweep went on to its end', found('terra1mmm').left.length === 0 && found('terra1mmm').tried > 0, JSON.stringify(found('terra1mmm')));
+  W.slow = false; W.slowHold = null;
+}
+
+group('locked while the history is read (#135 review 3)');
+{
+  await settled(); await settled(); skew += 3600e3;
+  W.S.ADDR = 'terra1nnn'; let free; W.pastHold = new Promise(r => { free = r; }); const n = W.tx.length, g0 = grdx();
+  fire('frontier:wallet'); await wait(() => grdx() > g0); await settled(); await settled();
+  fire('frontier:locked'); free(); W.pastHold = null; await settled(); await settled();
+  ok('the transfers of the address are not asked for then', W.tx.length === n, W.tx.slice(n).join());
+}
+{
+  const m = fs.readFileSync(path.join(SRC, 'market.js'), 'utf8'), a = m.indexOf('async function txCandidates(');
+  const run = async stopAt => {
+    const asked = [], cached = [];
+    const f = new Function('cacheGet', 'cacheSet', 'getJSON', 'LCD', 'return ' + m.slice(a, m.indexOf('\n}\n', a) + 2))(() => null, k => cached.push(k),
+      async u => { asked.push(/recipient/.test(decodeURIComponent(u)) ? 'recipient' : 'to'); return { tx_responses: [{ logs: [{ events: [{ type: 'wasm', attributes: [{ key: '_contract_address', value: 'terra1x' }] }] }] }] }; }, '');
+    const list = await f('terra1nnn', stopAt === undefined ? undefined : () => asked.length >= stopAt);
+    return [asked.join(), cached.length, list.length].join('|');
+  };
+  ok('locked before: no request, nothing kept', await run(0) === '|0|0', await run(0));
+  ok('locked during wasm.to: wasm.recipient is not asked, nothing kept', await run(1) === 'to|0|0', await run(1));
+  ok('locked during the last one: nothing kept', await run(2) === 'to,recipient|0|0', await run(2));
+  ok('without a check, as before (tokens, NFTs)', await run() === 'to,recipient|1|1', await run());
 }
 report();
