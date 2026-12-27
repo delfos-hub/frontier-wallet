@@ -1156,6 +1156,11 @@ async function refund(me, id, btn, signer){
   // prompt until it is reviewed again (#109 review 2)
   if (!signer || w.address !== signer) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it with ' + short(w.address) + '.', true); drawBuys(); return; }
   btn.disabled = true;
+  // the transaction this call signed: what becomes of it is said, and kept, only
+  // while the buy still follows it. The watcher may have seen it fail first, and
+  // another refund may be on its way since (#137 review 4)
+  let sent = null;
+  const mine = () => { const x = buysOf(me)[id] || {}; return !sent || (!OVER.includes(x.stage) && (!x.refundTx || x.refundTx === sent)); };
   try {
     const ended = await lockEnded(me, id);
     if (ended) { say('#tr-status', ended); return; }
@@ -1170,15 +1175,23 @@ async function refund(me, id, btn, signer){
         if (!x || x.stage !== 'unanswered') throw new Error(x && x.stage === 'refunded' ? BACK : CLOSED);
         if (addrOf() !== me) throw new Error('Another wallet was opened, so the refund was not sent.');
       } },
-      (txid, signed) => saveBuyOf(me, id, { stage: 'refunding', refundTx: txid, refundAt: now(), problem: null,
-        refundExp: Number(signed && signed.raw_data && signed.raw_data.expiration) || 0 }));
-    say('#tr-status', '');
+      (txid, signed) => {
+        // the prompt can stay open for minutes: a buy that ended, or whose refund
+        // was sent from another tab meanwhile, sends nothing more
+        const x = buysOf(me)[id] || {};
+        if (x.stage !== 'unanswered') throw new Error(x.stage === 'refunding' ? 'The refund was sent already.' : BACK_OR(x));
+        sent = txid;
+        saveBuyOf(me, id, { stage: 'refunding', refundTx: txid, refundAt: now(), problem: null,
+          refundExp: Number(signed && signed.raw_data && signed.raw_data.expiration) || 0 });
+      });
+    if (mine()) say('#tr-status', '');
   } catch (e) {
     // refused by the node or failed in its block: the lock is still open and a
     // new refund is safe. Not in a block yet, or no answer: the watcher
     // reconciles the saved transaction with the chain.
-    if ((e && (e.refused || e.failed)) && (buysOf(me)[id] || {}).stage === 'refunding') saveBuyOf(me, id, refundAgain(String(e.message || e)));
-    say('#tr-status', 'Refund: ' + String(e && e.message || e), true);
+    const x = buysOf(me)[id] || {};
+    if (sent && (e && (e.refused || e.failed)) && x.stage === 'refunding' && x.refundTx === sent) saveBuyOf(me, id, refundAgain(String(e.message || e)));
+    if (mine()) say('#tr-status', 'Refund: ' + String(e && e.message || e), true);
   }
   finally { btn.disabled = false; drawBuys(); watchBuys(); }
 }
