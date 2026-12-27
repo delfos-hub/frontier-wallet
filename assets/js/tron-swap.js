@@ -604,6 +604,8 @@ async function followDeals(){
       if (!s.since) s.since = now();
       let ts;
       try { ts = await saleLockState(d.lock_id, me); } catch (e) { continue; }
+      // a node that does not know the lock does not undo the end that was seen
+      if (ts === 'none' && CLOSES.includes(s.tron)) continue;
       if (s.tron !== ts) {
         s.tron = ts; changed = true;
         // an end being confirmed is kept on this device: after a restart with

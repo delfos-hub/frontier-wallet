@@ -71,6 +71,7 @@ const CLAIM_MARGIN = NET.name === 'testnet' ? 300 : 3600;     // what the relaye
 const bk = a => 'fw:tron:buys:' + NET.name + ':' + a;
 function buysOf(a){ try { return JSON.parse(localStorage.getItem(bk(a)) || '{}'); } catch (e) { return {}; } }
 const OVER = ['refunded', 'done'];
+const endsOf = b => Number(b && b.ends) || 0;
 function saveBuyOf(a, id, v){
   const all = buysOf(a);
   if (!all[id] && !v.created) return null;
@@ -78,6 +79,9 @@ function saveBuyOf(a, id, v){
   // One closed on Tron without a proof of the LUNC can only get that proof
   if (all[id] && OVER.includes(all[id].stage) && v.stage && !OVER.includes(v.stage)) return all[id];
   if (all[id] && all[id].stage === 'settled' && v.stage && v.stage !== 'done') return all[id];
+  // each end seen, and each one taken back, is counted in the record, which every
+  // tab reads: see endOf (#139 review 2)
+  if (v.ending || ('ending' in v && all[id] && all[id].ending)) v = Object.assign({}, v, { ends: endsOf(all[id]) + 1 });
   all[id] = Object.assign(all[id] || {}, v);
   try { localStorage.setItem(bk(a), JSON.stringify(all)); } catch (e) {}
   return all[id];
@@ -806,25 +810,35 @@ const closing = st => (st === CLOSING.refunded ? 'refunded' : st === CLOSING.cla
 // away that a newer one said ('stale', #139 review). An end is kept the moment
 // the latest block shows it, before the final one is waited for: the button is
 // gone meanwhile. Only a read that starts after that can say the lock is open
-// again: one already on its way may come from a node that is behind.
+// again: one already on its way may come from a node that is behind. The other
+// tabs have their own numbers, so the ends they saw are counted in the record
+// (`ends`): an answer asked for before the last one is as old as here. And only
+// "open" takes an end back: a node that does not know the lock, or does not
+// answer, says nothing about it (#139 review 2).
 let READ_NO = 0;
 const READS = new Map();         // lock -> answers to reads up to this number are of no use
 async function endOf(me, id, b){
-  const n = ++READ_NO;
+  const n = ++READ_NO, seen = () => endsOf(buysOf(me)[id]), before = seen();
   const st = await lockState(netOf(b), id);
-  const older = (READS.get(id) || 0) >= n;
-  if (!CLOSING[st]) { if (older) return 'stale'; READS.set(id, n); return st; }
+  const older = (READS.get(id) || 0) >= n || seen() !== before;
+  if (!CLOSING[st]) {
+    if (older) return 'stale';
+    const kept = (buysOf(me)[id] || {}).ending;
+    if (kept && st !== 'open') return CLOSING[kept];
+    READS.set(id, n);
+    return st;
+  }
   if (!older) { READS.set(id, READ_NO); keepEnding(me, id, st); }
-  const mark = READS.get(id);
+  const mark = READS.get(id), after = seen();
   let solid = null;
   try { solid = await solidLockState(netOf(b), id); } catch (e) {}
-  return solid === st ? st : older || READS.get(id) !== mark ? 'stale' : CLOSING[st];
+  return solid === st ? st : older || READS.get(id) !== mark || seen() !== after ? 'stale' : CLOSING[st];
 }
 function keepEnding(me, id, st){
   const x = buysOf(me)[id];
-  if (!x || !['announced', 'unanswered', 'refunding'].includes(x.stage) || x.ending === st) return;
-  saveBuyOf(me, id, { ending: st });
-  if (addrOf() === me) drawBuys();
+  if (!x || !['announced', 'unanswered', 'refunding'].includes(x.stage)) return;
+  saveBuyOf(me, id, { ending: st });                       // seen again: counted again
+  if (x.ending !== st && addrOf() === me) drawBuys();
 }
 // read open again after an end was seen: a review opened before that is over
 function reopened(me, id){
@@ -882,11 +896,12 @@ async function watchBuys(){
         if (b.stage === 'recovered') {
           // read from Tron on the current contract, else on the one it replaced
           if (b.lookedAt && now() - b.lookedAt < 300) continue;
+          const before = endsOf(b);
           let st = await lockState(netOf(b), id);
           if (st === 'none' && TRON.htlc_before && b.htlc !== TRON.htlc_before) {
-            const before = await lockState(Object.assign({}, TRON, { htlc: TRON.htlc_before }), id);
+            const old = await lockState(Object.assign({}, TRON, { htlc: TRON.htlc_before }), id);
             same();
-            if (before !== 'none') { st = before; saveBuyOf(me, id, { htlc: TRON.htlc_before }); }
+            if (old !== 'none') { st = old; saveBuyOf(me, id, { htlc: TRON.htlc_before }); }
           }
           // An end is taken only from a solidified block (#108 review): the
           // latest block can still change. Nothing on either contract is not an
@@ -899,7 +914,11 @@ async function watchBuys(){
             if (solid !== st) { saveBuyOf(me, id, { ending: st, lookedAt: 0, unseen: false }); continue; }
           }
           same();
-          if (b.ending) saveBuyOf(me, id, { ending: null });
+          // as in endOf: only an "open" asked for after the last end seen takes it back
+          const x = buysOf(me)[id];
+          if (x.ending && st === 'none') continue;
+          if (st === 'open' && endsOf(x) !== before) continue;
+          if (x.ending) saveBuyOf(me, id, { ending: null });
           if (st === 'open' && now() >= Number(b.terms.timeout)) saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(), unseen: false,
             problem: 'Found on the offers service: this device does not hold this buy, so it can only send your USDT back, to ' + short(b.terms.refund_to) + '. Your Tron lock has ended.' });
           else if (st === 'open') saveBuyOf(me, id, { lookedAt: now(), unseen: false });
@@ -1262,6 +1281,11 @@ async function refund(me, id, btn, signer){
   if (!signer || w.address !== signer) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it with ' + short(w.address) + '.', true); drawBuys(); return; }
   btn.disabled = true;
   const session = LOCKS;
+  // the transaction this call signed: what becomes of it is said, and kept, only
+  // while the buy still follows it. The watcher may have seen it fail first, and
+  // another refund may be on its way since (#137 review 4)
+  let sent = null;
+  const mine = () => { const x = buysOf(me)[id] || {}; return !sent || (!OVER.includes(x.stage) && x.stage !== 'settled' && (!x.refundTx || x.refundTx === sent)); };
   try {
     const ended = await lockEnded(me, id);
     if (ended) { say('#tr-status', ended); return; }
@@ -1279,15 +1303,24 @@ async function refund(me, id, btn, signer){
         if (!x || x.stage !== 'unanswered') throw new Error(x && x.stage === 'refunded' ? BACK : CLOSED);
         if (addrOf() !== me) throw new Error('Another wallet was opened, so the refund was not sent.');
       } },
-      (txid, signed) => saveBuyOf(me, id, { stage: 'refunding', refundTx: txid, refundAt: now(), problem: null,
-        refundExp: Number(signed && signed.raw_data && signed.raw_data.expiration) || 0 }));
-    say('#tr-status', '');
+      (txid, signed) => {
+        // the prompt can stay open for minutes: a buy that ended, or whose refund
+        // was sent from another tab meanwhile, sends nothing more
+        const x = buysOf(me)[id] || {};
+        if (x.stage !== 'unanswered') throw new Error(x.stage === 'refunding' ? 'The refund was sent already.' : BACK_OR(x));
+        if (x.ending) throw new Error(CONFIRMS);
+        sent = txid;
+        saveBuyOf(me, id, { stage: 'refunding', refundTx: txid, refundAt: now(), problem: null,
+          refundExp: Number(signed && signed.raw_data && signed.raw_data.expiration) || 0 });
+      });
+    if (mine()) say('#tr-status', '');
   } catch (e) {
     // refused by the node or failed in its block: the lock is still open and a
     // new refund is safe. Not in a block yet, or no answer: the watcher
     // reconciles the saved transaction with the chain.
-    if ((e && (e.refused || e.failed)) && (buysOf(me)[id] || {}).stage === 'refunding') saveBuyOf(me, id, refundAgain(String(e.message || e)));
-    say('#tr-status', 'Refund: ' + String(e && e.message || e), true);
+    const x = buysOf(me)[id] || {};
+    if (sent && (e && (e.refused || e.failed)) && x.stage === 'refunding' && x.refundTx === sent) saveBuyOf(me, id, refundAgain(String(e.message || e)));
+    if (mine()) say('#tr-status', 'Refund: ' + String(e && e.message || e), true);
   }
   finally { btn.disabled = false; drawBuys(); watchBuys(); }
 }

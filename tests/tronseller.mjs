@@ -1059,7 +1059,7 @@ group('#139 review: the seller\u2019s views move together, and an end stays');
       return E;
     };
     const says = E => [view.text, E.P.el('tr-takes').innerHTML, E.P.el('xc-tron-deal-s').textContent];
-    for (const [h, s, when] of [['refunded', 'open', 'the final block still open'], ['refunded', 'down', 'the final block unreadable'], ['down', 'down', 'after a restart, Tron unreadable']]) {
+    for (const [h, s, when] of [['refunded', 'open', 'the final block still open'], ['refunded', 'down', 'the final block unreadable'], ['down', 'down', 'after a restart, Tron unreadable'], ['none', 'none', 'then a node that does not know the lock']]) {
       head = h; solid = s; const E = await open();
       ok('refunded to the buyer in the latest block, ' + when + ': the window, the list and Home say it is being confirmed', says(E).every(x => /going back to the buyer\. Tron is confirming it/.test(x)) && view.live && !cards.some(c => /tron:(lost|done)/.test(c.key)), says(E).join(' | '));
     }
