@@ -89,8 +89,9 @@ function showWallet(w){
   $('#tr-tw-addr').textContent = w ? short(w.address) + ' · pays the USDT' : 'Pays the USDT. Not connected.';
   $('#tr-tw-btns').hidden = !!w;
   $('#tr-tw-off').hidden = !w;
-  // a refund review shows its signer: another wallet (or none) closes it
-  if (REVIEW && REVIEW.signer !== (w ? w.address : null)) { REVIEW = null; drawBuys(); }
+  // a refund review belongs to the session it was opened in: another wallet,
+  // none, or the same one connected again closes it
+  if (REVIEW && REVIEW.wallet !== w) { REVIEW = null; drawBuys(); }
   if (!BUYING) return;
   if (w && !SIGNING) ALLOW = null;
   quote();
@@ -317,8 +318,10 @@ async function call(w, spec, onSigned){
   // a window of a few minutes to read and confirm in the wallet (a phone over WalletConnect)
   const tx = await TX.withExpiration(await TX.buildCall(TRON, Object.assign({ owner: w.address }, spec)), Date.now() + TX.SIGN_WINDOW_MS);
   if (spec.ready) spec.ready();
-  // disconnected here, or another wallet connected, while it was being built
-  if ((TW.current() || {}).address !== w.address) throw new Error('The Tron wallet was disconnected meanwhile. Nothing was signed.');
+  // disconnected here, or another wallet connected, while it was being built.
+  // The same address connected again is another session too: what was reviewed
+  // in the one before is not asked in this one (#137 review 2)
+  if (TW.current() !== w) throw new Error('The Tron wallet was disconnected meanwhile. Nothing was signed.');
   const signed = await w.sign(tx);
   if (!signed || !signed.signature) throw new Error('the Tron wallet returned no signature; nothing was sent');
   if (signed.txID !== tx.txID && !(spec.another && await spec.another(signed))) throw new Error('the Tron wallet returned another transaction than the one built here; nothing was sent');
@@ -1093,7 +1096,7 @@ async function openRefundReview(me, id){
   const w = TW.current();
   // Send stays off until Tron has answered, or did not (`ready`); an answer for
   // a review no longer on screen changes nothing (#137 review)
-  const mine = REVIEW = { me: me, id: id, energyPrice: null, signer: w ? w.address : null, ready: false };
+  const mine = REVIEW = { me: me, id: id, energyPrice: null, signer: w ? w.address : null, wallet: w || null, ready: false };
   drawBuys();
   const ended = await lockEnded(me, id);
   if (REVIEW !== mine) { drawBuys(); return; }
@@ -1135,7 +1138,7 @@ async function refund(me, id, btn, signer){
     const ended = await lockEnded(me, id);
     if (ended) { say('#tr-status', ended); return; }
     // the wallet may have changed during that read
-    if ((TW.current() || {}).address !== signer) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it.', true); return; }
+    if (TW.current() !== w) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it.', true); return; }
     say('#tr-status', 'Sign the refund in ' + w.name + '…');
     await call(w, { contract: htlcOf(b), sig: TX.SIG.refund, param: await TX.encodeTerms(b.terms), feeLimit: REFUND_LIMIT,
       // building it takes a while: the buy, the account and the wallet are the

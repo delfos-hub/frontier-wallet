@@ -1816,6 +1816,11 @@ Object.assign(EXTRA, {
   'This payment has just been closed on Tron. There is nothing to sign.': ['Этот платёж только что закрыт в сети Tron. Подписывать ничего не нужно.', 'Ce paiement vient d’être clôturé sur Tron. Il n’y a rien à signer.', 'Questo pagamento è appena stato chiuso su Tron. Non c’è nulla da firmare.', 'Este pago acaba de cerrarse en Tron. No hay nada que firmar.', 'Bu ödeme az önce Tron’da kapatıldı. İmzalanacak bir şey yok.'],
   'The Tron wallet changed since the review: open the refund again to review it.': ['После проверки кошелёк Tron сменился. Снова откройте возврат и проверьте его.', 'Le portefeuille Tron a changé depuis la vérification : rouvrez le remboursement pour le vérifier.', 'Il wallet Tron è cambiato dopo la verifica: riapri il rimborso per verificarlo.', 'La billetera de Tron cambió después de la revisión: abre de nuevo el reembolso para revisarlo.', 'Tron cüzdanı incelemeden sonra değişti: incelemek için iadeyi yeniden açın.']
 });
+// publishing after a wait (#137 review 2)
+Object.assign(EXTRA, {
+  'The offer changed while it was being prepared. Check the amounts and publish again.': ['Предложение изменилось, пока оно готовилось. Проверьте суммы и опубликуйте снова.', 'L’offre a changé pendant sa préparation. Vérifiez les montants et publiez à nouveau.', 'L’offerta è cambiata durante la preparazione. Controlla gli importi e pubblica di nuovo.', 'La oferta cambió mientras se preparaba. Revisa los importes y publica de nuevo.', 'Teklif hazırlanırken değişti. Tutarları kontrol edip yeniden yayınlayın.'],
+  'Another wallet was opened, so this offer was not published. Check the form and publish again.': ['Открыт другой кошелёк, поэтому предложение не опубликовано. Проверьте форму и опубликуйте снова.', 'Un autre portefeuille a été ouvert, l’offre n’a donc pas été publiée. Vérifiez le formulaire et publiez à nouveau.', 'È stato aperto un altro wallet, quindi l’offerta non è stata pubblicata. Controlla il modulo e pubblica di nuovo.', 'Se abrió otra billetera, así que la oferta no se publicó. Revisa el formulario y publica de nuevo.', 'Başka bir cüzdan açıldı, bu yüzden teklif yayınlanmadı. Formu kontrol edip yeniden yayınlayın.']
+});
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 

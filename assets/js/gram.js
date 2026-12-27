@@ -1066,9 +1066,16 @@ function preview(){ showTon(); follow(); }
 $('#gx-post').addEventListener('click', async function(){
   // the price the amount follows may have run out since it was worked out
   follow();
-  const f = readForm();
+  const f = readForm(), who = addrOf();
   if (f.errs.length) { say('#gx-msg', f.errs[0], true); buzz('error'); return; }
   if (!(await needTerms())) { say('#gx-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
+  if (addrOf() !== who) { say('#gx-msg', 'Another wallet was opened, so this offer was not published. Check the form and publish again.', true); return; }
+  // the form as it stands now, not as it was before the terms were read: the
+  // price the amount follows may have run out or moved (#137 review 2)
+  follow();
+  const g = readForm();
+  const fm = g.errs.length ? g.errs[0] : ['total', 'price', 'min', 'max', 'hours', 'ton'].some(k => String(g[k]) !== String(f[k])) ? 'The offer changed while it was being prepared. Check the amounts and publish again.' : '';
+  if (fm) { say('#gx-msg', fm, true); buzz('error'); return; }
   // refused on the cached book: read it again, so the next try sees the pause end
   if (POLICY && POLICY.paused) { say('#gx-msg', pausedMsg(POLICY.paused), true); load(); return; }
   try { localStorage.setItem(tonKey(), f.ton); } catch (e) {}

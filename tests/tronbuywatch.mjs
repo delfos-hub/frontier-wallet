@@ -606,13 +606,17 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     reads[1]('open'); await direct; await flush();
     ok('the first says refunded, the second still open: the wallet is never asked', !E.signed && !E.calls.length && E.buy().stage === 'refunded', JSON.stringify(E.calls));
   }
-  for (const what of ['disconnected', 'another wallet connected']) {
+  for (const what of ['disconnected', 'another wallet connected', 'the same wallet connected again']) {
     let cur = { kind: 'tronlink', name: 'TronLink', address: BUYER_TRON, sign: async t => { E.signed = (E.signed || 0) + 1; return t; } };
     const E = load({ buys: expired(), api: quoteApi, lockState: async () => 'open', tw: () => cur,
-      built: () => { cur = what === 'disconnected' ? null : { ...cur, address: 'TQmTTRt3yszMzTUW1D9WTPEbHT8oTJeK6S' }; } });
+      built: () => { cur = what === 'disconnected' ? null : what === 'the same wallet connected again' ? { ...cur } : { ...cur, address: 'TQmTTRt3yszMzTUW1D9WTPEbHT8oTJeK6S' }; } });
     await click(E, '.tr-refund-buy'); await flush();
     await click(E, '.tr-refund-go'); await flush();
     ok(what + ' while the refund was being built: the wallet is never asked, the refund stays offered', !E.signed && E.buy().stage === 'unanswered' && E.buy().refundable, JSON.stringify(E.buy()));
+    if (what === 'the same wallet connected again') {
+      await click(E, '.tr-refund-buy'); E.M.showWallet(cur = { ...cur }); await flush();
+      ok('and connected again while the review is open: the review closes', !/tr-review/.test(E.html()));
+    }
   }
   {
     const E = load({ buys: expired({ recovered: true }), api: quoteApi, lockState: async () => 'refunded', solidLockState: async () => 'open' });

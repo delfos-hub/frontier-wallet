@@ -771,6 +771,16 @@ function balanceProblem(who, total){
   if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + amt(av || 0n, 6) + ' LUNC now, so this offer was not published.';
   return '';
 }
+// What the seller pressed Publish on, against the form as it stands after a wait
+// (the terms, the rules): the price the amount follows may have run out or moved
+// meanwhile, and the review must show the form's own amount (#137 review 2)
+const FORM_MOVED = 'The offer changed while it was being prepared. Check the amounts and publish again.';
+function formNow(f){
+  follow();
+  const g = readForm();
+  if (g.errs.length) return g.errs[0];
+  return ['total', 'price', 'min', 'max', 'hours', 'addr'].some(k => String(g[k]) !== String(f[k])) ? FORM_MOVED : '';
+}
 async function post(){
   // the form must be the open wallet's: never publish one wallet's offer with
   // another wallet's payout address
@@ -791,6 +801,7 @@ async function post(){
   // this pair's own rules, read now; unread, the offers service still refuses
   try { const p = await api('/tron/policy'); if (p.paused) { say('#tr-msg', pausedMsg(p.paused, 'USDT').replace(' Nothing was paid.', ''), true); return; } } catch (e) {}
   if (moved()) { say('#tr-msg', MOVED, true); return; }
+  { const fm = formNow(f); if (fm) { say('#tr-msg', fm, true); buzz('error'); return; } }
   const expires = now() + f.hours * 3600 - 120;
   const payload = JSON.stringify({
     type: 'htlc-offer-tron', v: 1, network: NET.name, maker: who, maker_tron: f.addr,
