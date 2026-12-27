@@ -18,8 +18,8 @@ export const amt = (r, d) => Number(r || 0) / Math.pow(10, d === undefined ? 6 :
 export const clean = s => String(s || ''), fmt = String, iconHTML = x => '<i>' + x.sym + '</i>', paintIcons = () => {}, usd = v => '$' + v.toFixed(2);
 export const getJSON = async u => W.get(u);
 export const smart = async (c, m) => W.smart(c, m);`);
-w('market.js', `export const DEC = {}, knownAsset = () => null, reserves = async () => null, txCandidates = async (a, stop) => { globalThis.W.tx.push(a); return []; }, mapPrice = async () => null;
-export const poolPrice = async c => { if (globalThis.W.priceHold) await globalThis.W.priceHold; return c === 'terra1late' ? { inLunc: 50000 } : null; };
+w('market.js', `export const DEC = {}, knownAsset = () => null, reserves = async c => (c === 'terra1pair' ? [{ key: 'native:uluna', raw: '1' }, { key: 'cw20:terra1late', raw: '1' }] : null), txCandidates = async (a, stop) => { globalThis.W.tx.push(a); return []; }, mapPrice = async () => null;
+export const poolPrice = async c => { if (globalThis.W.priceHold) await globalThis.W.priceHold; const l = globalThis.W.lateInLunc; return c === 'terra1late' && l !== 0 ? { inLunc: l || 50000 } : null; };
 export async function mapLimit(l, n, f){ const o = []; for (let i = 0; i < l.length; i++) o.push(await f(l[i], i)); return o; }`);
 w('shell.js', `export const $ = s => document.getElementById(s.slice(1)), buzz = () => {}, go = () => {}, tap = () => {};`);
 w('state.js', `export const S = globalThis.W.S;`);
@@ -72,6 +72,7 @@ globalThis.fetch = async url => {
     data = key === 'config' ? { token_contract: 'terra1late' } : key === 'stake' ? { stake: { amount: a ? W.farm[a] : '0' } } : {};
   }
   if (c[1] === 'terra1farm' && key === 'stake' && W.stakeHold) { W.stakeAsked = true; const h = W.stakeHold; W.stakeHold = null; await h; }
+  if (c[1] === 'terra1pair') data = W.pair && who.includes('terra1ttt') ? { lp_tokens: '1000', share_of_pool: '0.1', asset1_amount: W.pair[0], asset2_amount: W.pair[1] } : null;
   if (c[1] === 'terra1slow') { if (W.slowHold) await W.slowHold; data = key === 'config' ? { token_contract: 'terra1late' } : key === 'stake' ? { stake: { amount: '0' } } : {}; }
   if (c[1] === 'terra1late') { if (W.nameHold) await W.nameHold; data = { symbol: 'LATE', decimals: 6 }; }
   if (data === null) return { ok: false, status: 500, text: async () => 'Generic error: nothing here' };
@@ -419,5 +420,33 @@ group('a watched address open before this file has run (#135 review 4)');
   ok('a wallet with a PIN is not read before it opens', W.asked.length === 0 && !home('terra1sss').n);
   await start({ addr: 'terra1rrr', watch: true });
   ok('the watched one is read at once', await wait(() => home('terra1rrr').total === 10), JSON.stringify(home('terra1rrr')));
+}
+
+group('a pair, one side of it not priced yet (#135 review 5)');
+{
+  await settled(); await settled(); skew += 3600e3;
+  const px = 'fw:perm:px:cw20:terra1late';
+  W.S.SAVED = null; W.S.ADDR = 'terra1ttt'; W.lunc = 0.00004; W.pair = ['250000000000', '5000000'];
+  store['fw:earn:found:terra1ttt'] = JSON.stringify({ at: Date.now(), swept: Date.now(), tried: Date.now(), left: [], list: [{ kind: 'pool', contract: 'terra1pair' }] });
+  store[px] = JSON.stringify({ u: 2, at: Date.now() });
+  fire('frontier:wallet');
+  ok('250,000 LUNC and 5 tokens at $2: $20', await wait(() => home('terra1ttt').total === 20), JSON.stringify(home('terra1ttt')));
+  await settled(); fire('frontier:locked'); await settled();
+  // a day later the pool has moved: twice the tokens, each worth a quarter; the quote is late
+  skew += 25 * 3600e3; delete store[px]; W.pair = ['125000000000', '10000000'];
+  let free; W.priceHold = new Promise(r => { free = r; }); W.extra.length = 0;
+  fire('frontier:wallet'); await nap(400);
+  ok('meanwhile twice the side that has a price, $10, never the old price over the new amount', Math.abs(home('terra1ttt').total - 10) < 1e-9 && !W.extra.some(v => v > 20.0001), JSON.stringify([home('terra1ttt').total, W.extra]));
+  ok('and it is marked as waiting for the price', home('terra1ttt').low === true && home('terra1ttt').est === true);
+  fire('frontier:locked'); W.lateInLunc = 12500; W.priceHold = null; free(); await settled();
+  const n = W.asked.length; skew += 60e3; fire('frontier:wallet');
+  await wait(() => W.asked.length > n && home('terra1ttt').low === false);
+  ok('opened again a minute later: read again, $10 with both prices', Math.abs(home('terra1ttt').total - 10) < 1e-9 && home('terra1ttt').est === false && Math.abs(last() - 10) < 1e-9, JSON.stringify(home('terra1ttt')));
+  // a pair whose other side never had a price: an estimate, and no reading at every opening
+  await settled(); fire('frontier:locked'); await settled(); skew += 25 * 3600e3;
+  delete store[px]; delete store['fw:earn:home:terra1ttt']; W.lateInLunc = 0;
+  fire('frontier:wallet'); await wait(() => home('terra1ttt').n === 1); await settled(); await settled();
+  ok('a side that never had a price: the estimate stands', Math.abs(home('terra1ttt').total - 10) < 1e-9 && home('terra1ttt').low === false, JSON.stringify(home('terra1ttt')));
+  W.pair = null;
 }
 report();

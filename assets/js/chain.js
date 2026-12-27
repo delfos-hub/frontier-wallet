@@ -294,7 +294,7 @@ function paintIcons(root){
 // produces three of them - so the caller can say how many times to try.
 const smart = (addr, msg, tries, stop) =>
   getJSON(LCD + '/cosmwasm/wasm/v1/contract/' + addr + '/smart/' + btoa(JSON.stringify(msg)),
-          12000, tries || 3);
+          12000, tries || 3, stop);
 
 // One node, one queue. Every mapLimit caps its own fan-out, but several run at
 // the same time, so nothing ever capped the total - and the total is what a

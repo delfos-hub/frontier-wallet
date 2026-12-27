@@ -770,19 +770,21 @@ const ICON = {
 // `was` (the home card only): the unit prices this very position had on the card
 // before, by token, for a token whose new price has not come yet
 function worth(p, was){
-  let sum = 0, priced = 0, old = false, lent = false;
+  let sum = 0, priced = 0, old = false, lent = 0, lentN = 0;
   for (const x of p.holds) {
-    let d = dollars(x);
-    if (d === null && was && was[x.key] && Date.now() - was[x.key].at < LENT_AGE) { d = was[x.key].u * human(x); lent = true; }
+    const d = dollars(x);
     if (d !== null) { sum += d; priced++; if (OLD[x.key]) old = true; }
+    else if (was && was[x.key] && Date.now() - was[x.key].at < LENT_AGE) { lent += was[x.key].u * human(x); lentN++; }
   }
-  if (lent && priced === p.holds.length) return { usd: sum, complete: false, est: true, old: true };
   // A constant-product pool holds equal value on each side, so a pair with one
   // side unpriced is worth twice the other: what the exchange itself shows
   // (IDEV/LTK on Garuda), marked as an estimate rather than "at least".
   if ((p.kind === 'farm' || p.kind === 'pool') && p.holds.length === 2 && priced === 1 && sum > 0) {
     return { usd: sum * 2, complete: false, est: true, old: old };
   }
+  // only then the price from before: in a pair, the side priced now says more
+  // than an old price over amounts the pool has moved since (#135 review 5)
+  if (lentN) return { usd: sum + lent, complete: false, est: true, old: true };
   return { usd: sum, complete: priced === p.holds.length && p.holds.length > 0, old: old };
 }
 /* What the home card keeps beside its total. A price can be later than the scan
@@ -797,11 +799,15 @@ function homePrices(list, was){
   let low = false;
   list.forEach(p => {
     const w = worth(p), mine = {};
-    if (p.holds.length && !w.complete && !w.est) low = true;
     p.holds.forEach(x => {
       const u = unitUsd(x.key), k = PX[x.key] || permGet('px:' + x.key), b = (was[p.contract] || {})[x.key];
       if (u !== null) mine[x.key] = { u: u, at: (k && k.at) || Date.now() };
-      else if (b && Date.now() - b.at < LENT_AGE) mine[x.key] = b;
+      else {
+        // late: it had a price here before, so one is expected, also when the
+        // other side of the pair stands in for it (#135 review 5)
+        if (!w.est || b) low = true;
+        if (b && Date.now() - b.at < LENT_AGE) mine[x.key] = b;
+      }
     });
     if (Object.keys(mine).length) px[p.contract] = mine;
   });
