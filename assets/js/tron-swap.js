@@ -146,7 +146,7 @@ function wire(){
   if (live) live.addEventListener('click', e => {
     const b = e.target.closest('[data-ttab]');
     if (e.target.closest('#xc-tron-deal')) { openTron('sell'); return; }
-    if (b || e.target.closest('#xc-tron-open')) openTron(b ? b.dataset.ttab : (waitingNow() ? 'sell' : ''));
+    if (b || e.target.closest('#xc-tron-open')) openTron(b ? b.dataset.ttab : (waitingNow() || sentNow() ? 'sell' : ''));
   });
   $('#tr-refresh').addEventListener('click', load);
   $('#tr-sell').addEventListener('input', follow);
@@ -257,10 +257,13 @@ async function homeMarket(force){
 // again at each paint and a window that closed while reads fail drops out
 // of the badge and the prompt (#100 review 3).
 // Counted only as the deal's window has it: the payment confirmed on Tron, and
-// time left to press Confirm (#136 review 3). A lock already sent, still to be
-// checked, counts to the end of its window.
+// time left to press Confirm (#136 review 3).
 const WAITING = new Map();
-const waitingNow = () => (WAITING.get(addrOf()) || []).filter(d => d.until > now() && (d.sent || SEEN_ON_TRON[d.id] === 'open')).length;
+// a Terra lock sent from here whose id is not known yet: looked up with Check,
+// never confirmed a second time, so it is no buyer waiting (#136 review 4)
+const sentOnly = id => !!mineFor(id).tx && !mineFor(id).id;
+const waitingNow = () => (WAITING.get(addrOf()) || []).filter(d => d.until > now() && !sentOnly(d.id) && SEEN_ON_TRON[d.id] === 'open').length;
+const sentNow = () => (WAITING.get(addrOf()) || []).filter(d => sentOnly(d.id)).length;
 function setWaiting(deadlines, who){
   WAITING.set(who, deadlines);
   paintWaiting();
@@ -282,6 +285,7 @@ function homeMine(){
   const WAITING_N = waitingNow();
   if (WAITING_N) d = { t: WAITING_N > 1 ? WAITING_N + ' buyers are waiting for your answer' : 'A buyer is waiting for your answer',
     s: 'They locked USDT on Tron · lock their LUNC within the answer window', go: 'Answer', hot: true };
+  if (!d && sentNow()) d = { t: 'Your LUNC is on its way', s: 'The lock was sent, but its confirmation was not seen here yet.', go: 'Open' };
   if (!d) {
     const run = ownDeals()[0];
     if (run) d = { t: 'Selling ' + amt(run.lunc, 6) + ' LUNC for ' + usdtTxt(run.usdt || (run.terms && run.terms.amount) || 0) + ' USDT',
@@ -993,6 +997,8 @@ async function answerTake(t, b){
       try { sent = await sendSwap(who, [step], m, NET, '', fee, rec); }
       catch (e) { if (/^(rejected \(code|broadcast -> 4)/.test(String(e && e.message))) remember(t.lock_id, { tx: null }, who); throw e; }
       rec(sent.hash);
+      // confirmed: the reminders to confirm it are over, the ones on screen too
+      dismiss(['tron:take:' + t.lock_id, 'tron:soon:' + t.lock_id], who); paintWaiting();
       st(1);
       const res = await sent.wait();
       if (!res) throw new Error('the lock was sent but is not confirmed yet (tx ' + sent.hash.slice(0, 10) + '…). Refresh in a minute, then press Report.');
@@ -1205,11 +1211,11 @@ async function watchTakes(){
     if (addrOf() !== me || !d || !Array.isArray(d.takes)) return;
     TAKES = d.takes; TAKES_FOR = me; STATS = d.stats || STATS;
     const waiting = TAKES.filter(t => t.status === 'pending' && windowLeftOf(t) > 0 && !mineFor(t.lock_id).id);
-    setWaiting(waiting.map(t => { const sent = !!mineFor(t.lock_id).tx; return { id: t.lock_id, sent, until: now() + (sent ? windowLeftOf(t) : confirmLeft(t)) }; }), me);
+    setWaiting(waiting.map(t => ({ id: t.lock_id, until: now() + confirmLeft(t) })), me);
     const gone = [...ALERTED.keys()].filter(id => !waiting.some(t => t.lock_id === id));
     if (gone.length) { dismiss(gone.flatMap(id => ['tron:take:' + id, 'tron:soon:' + id]), me); gone.forEach(id => ALERTED.delete(id)); }
     for (const t of waiting) {
-      if (SEEN.has(t.lock_id)) continue;
+      if (SEEN.has(t.lock_id) || sentOnly(t.lock_id)) continue;
       SEEN.add(t.lock_id);
       ALERTED.set(t.lock_id, me);
       notify({
@@ -1218,18 +1224,18 @@ async function watchTakes(){
         // locked for the seller, not paid yet; and only once Tron said so
         title: () => (SEEN_ON_TRON[t.lock_id] === 'open' ? 'A buyer has locked ' + usdtOf(t) + ' USDT for you' : 'A new buyer: ' + usdtOf(t) + ' USDT'),
         text: () => (SEEN_ON_TRON[t.lock_id] === 'open' ? 'Confirm the deal within ' + left(confirmLeft(t)) + '.' : 'Frontier is checking the payment on Tron.'),
-        valid: () => confirmLeft(t) > 0 && !mineFor(t.lock_id).id && !OVER.includes(SEEN_ON_TRON[t.lock_id]),
+        valid: () => confirmLeft(t) > 0 && !mineFor(t.lock_id).id && !sentOnly(t.lock_id) && !OVER.includes(SEEN_ON_TRON[t.lock_id]),
         actions: [{ label: 'Open', primary: true, run: () => openDeal(t.lock_id, true) }]
       });
     }
     // five minutes before the end, once: a deal still waiting for my answer,
     // that can be answered
     for (const t of waiting) {
-      if (windowLeftOf(t) > 300 || confirmLeft(t) < 20 || SEEN_ON_TRON[t.lock_id] !== 'open') continue;
+      if (windowLeftOf(t) > 300 || confirmLeft(t) < 20 || SEEN_ON_TRON[t.lock_id] !== 'open' || sentOnly(t.lock_id)) continue;
       ALERTED.set(t.lock_id, me);
       notify({ key: 'tron:soon:' + t.lock_id, kind: 'warn', live: true, icon: 'USDT', wallet: me, label: 'Deal · USDT',
         title: () => 'Only ' + left(confirmLeft(t)) + ' left', text: 'Confirm the deal, or it falls through.',
-        valid: () => confirmLeft(t) > 0 && !mineFor(t.lock_id).id,
+        valid: () => confirmLeft(t) > 0 && !mineFor(t.lock_id).id && !sentOnly(t.lock_id),
         actions: [{ label: 'Open', primary: true, run: () => openDeal(t.lock_id, true) }] });
     }
     feedDeals();

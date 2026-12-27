@@ -823,5 +823,22 @@ for (const [st, age, can, words] of [['open', 100, true, /Waiting for your answe
   await E.M.loadPolicy(); await E.M.watchTakes(); await flush();
   ok('a lock already sent keeps its Check', />Check</.test(E.P.el('tr-takes').innerHTML));
 }
+for (const other of [false, true]) {
+  // the same with the buyer's lock open: nobody waits for that answer any more (#136 review 4)
+  const mk = (id, age) => ({ lock_id: id, status: 'pending', created: Math.floor(Date.now() / 1000) - age, lunc: '1000000000', usdt: '250000000', offer_id: 'o', taker_terra: B, terms: { amount: '250000000', recipient: TA, timeout: 0 } });
+  const t = mk('W6', 100), takes = other ? [t, mk('W7', 50)] : [t], cards = [], list = [];
+  const E = load({ api: async p => (p.startsWith('/tron/takes') ? { takes, stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n), lockState: async () => 'open', solidLockState: async () => 'open' });
+  E.P.document.addEventListener('frontier:deals', e => { list.splice(0, 9, ...e.detail.list); });
+  const home = () => [E.P.el('xc-tron-n').hidden ? 0 : Number(E.P.el('xc-tron-n').textContent), E.P.el('xc-tron-deal-t').textContent, E.P.el('xc-tron-deal-go').textContent].join('|');
+  await E.M.loadPolicy(); await E.M.watchTakes(); await flush();
+  t.created = Math.floor(Date.now() / 1000) - 700; await E.M.watchTakes(); await flush();
+  const shown = cards.filter(c => /:W6$/.test(c.key));
+  ok('before it is sent: both reminders, and Home counts it' + (other ? ', two buyers' : ''), shown.length === 2 && shown.every(c => c.valid()) && home().startsWith(other ? '2|2 buyers' : '1|A buyer'), home());
+  E.M.remember('W6', { tx: 'ABCDEF0123456789', lunc: t.lunc, usdt: t.usdt });
+  ok('sent: the reminders on screen are over at once', shown.every(c => !c.valid()));
+  await E.M.watchTakes(); await flush();
+  ok(other ? 'Home counts the one that can still be confirmed' : 'Home asks for no answer: it says the lock is on its way, with Open', home() === (other ? '1|A buyer is waiting for your answer|Answer' : '0|Your LUNC is on its way|Open'), home());
+  ok('no new reminder for it, and its window still has Check', cards.filter(c => /:W6$/.test(c.key)).length === 2 && list.find(v => v.key === 'sell:W6').action.label === 'Check');
+}
 
 report();
