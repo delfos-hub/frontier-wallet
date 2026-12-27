@@ -1713,6 +1713,27 @@ Object.assign(EXTRA, {
   'You can offer up to {a} LUNC (balance after the burn tax, minus your other live Tron offers and takes waiting for you, and {b} LUNC kept for gas).': ['Можно предложить до {a} LUNC. Это баланс после налога на сжигание, за вычетом других активных предложений Tron, ожидающих сделок и {b} LUNC на газ.', 'Vous pouvez proposer jusqu’à {a} LUNC (solde après la taxe de destruction, moins vos autres offres Tron, les achats en attente et {b} LUNC gardés pour les frais).', 'Puoi offrire fino a {a} LUNC (saldo dopo la tassa di burn, meno le altre offerte Tron, gli acquisti in attesa e {b} LUNC per il gas).', 'Puedes ofrecer hasta {a} LUNC (saldo tras el impuesto de quema, menos tus otras ofertas Tron, las compras en espera y {b} LUNC para gas).', 'En fazla {a} LUNC teklif edebilirsiniz (yakım vergisi sonrası bakiye, eksi diğer Tron teklifleriniz, bekleyen alımlar ve gaz için {b} LUNC).'],
   'for {a} USDT': ['за {a} USDT', 'pour {a} USDT', 'per {a} USDT', 'por {a} USDT', 'karşılığı {a} USDT'],
 });
+// Home: this wallet's own swap, and the test coins' row
+Object.assign(EXTRA, {
+  'A buyer is waiting for your answer': ['Покупатель ждёт вашего ответа', 'Un acheteur attend votre réponse', 'Un acquirente aspetta la tua risposta', 'Un comprador espera tu respuesta', 'Bir alıcı yanıtınızı bekliyor'],
+  '{a} buyers are waiting for your answer': ['Вашего ответа ждут покупатели: {a}', '{a} acheteurs attendent votre réponse', '{a} acquirenti aspettano la tua risposta', '{a} compradores esperan tu respuesta', '{a} alıcı yanıtınızı bekliyor'],
+  'They locked USDT on Tron · lock their LUNC within the answer window': ['USDT заблокированы в Tron · заблокируйте LUNC до конца срока ответа', 'Leurs USDT sont bloqués sur Tron · bloquez leurs LUNC avant la fin du délai de réponse', 'I loro USDT sono bloccati su Tron · blocca i loro LUNC entro il tempo di risposta', 'Sus USDT están bloqueados en Tron · bloquea sus LUNC antes de que acabe el plazo de respuesta', 'USDT’leri Tron’da kilitli · yanıt süresi dolmadan LUNC’lerini kilitleyin'],
+  'Lock their LUNC within the answer window, or the take counts against your offer': ['Заблокируйте LUNC до конца срока ответа, иначе это учтут в статистике вашего предложения', 'Bloquez leurs LUNC avant la fin du délai de réponse, sinon cela compte contre votre offre', 'Blocca i loro LUNC entro il tempo di risposta, altrimenti pesa sulla tua offerta', 'Bloquea sus LUNC antes de que acabe el plazo de respuesta, o contará en contra de tu oferta', 'Yanıt süresi dolmadan LUNC’lerini kilitleyin, yoksa teklifinizin aleyhine sayılır'],
+  'Selling {a} LUNC for {b} USDT': ['Продажа {a} LUNC за {b} USDT', 'Vente de {a} LUNC pour {b} USDT', 'Vendita di {a} LUNC per {b} USDT', 'Venta de {a} LUNC por {b} USDT', '{b} USDT karşılığında {a} LUNC satılıyor'],
+  'Selling {a} LUNC for {b} GRAM': ['Продажа {a} LUNC за {b} GRAM', 'Vente de {a} LUNC pour {b} GRAM', 'Vendita di {a} LUNC per {b} GRAM', 'Venta de {a} LUNC por {b} GRAM', '{b} GRAM karşılığında {a} LUNC satılıyor'],
+  'Buying {a} LUNC for {b} GRAM': ['Покупка {a} LUNC за {b} GRAM', 'Achat de {a} LUNC pour {b} GRAM', 'Acquisto di {a} LUNC per {b} GRAM', 'Compra de {a} LUNC por {b} GRAM', '{b} GRAM karşılığında {a} LUNC alınıyor'],
+  'The buyer claimed · your USDT is on its way': ['Покупатель всё забрал · ваши USDT уже в пути', 'L’acheteur a récupéré les LUNC · vos USDT arrivent', 'L’acquirente ha riscosso · i tuoi USDT sono in arrivo', 'El comprador ya cobró · tus USDT están en camino', 'Alıcı LUNC’leri aldı · USDT’niz yolda'],
+  'Your offer is live': ['Ваше предложение активно', 'Votre offre est en ligne', 'La tua offerta è attiva', 'Tu oferta está activa', 'Teklifiniz yayında'],
+  'Your {a} offers are live': ['Ваши активные предложения: {a}', 'Vos {a} offres sont en ligne', 'Le tue {a} offerte sono attive', 'Tus {a} ofertas están activas', '{a} teklifiniz yayında'],
+  '{a} LUNC at 1 USDT = {b} LUNC · waiting for a buyer': ['{a} LUNC по курсу 1 USDT = {b} LUNC · ждём покупателя', '{a} LUNC à 1 USDT = {b} LUNC · en attente d’un acheteur', '{a} LUNC a 1 USDT = {b} LUNC · in attesa di un acquirente', '{a} LUNC a 1 USDT = {b} LUNC · esperando comprador', '{a} LUNC, 1 USDT = {b} LUNC · alıcı bekleniyor'],
+  'No value': ['Без цены', 'Sans valeur', 'Nessun valore', 'Sin valor', 'Değeri yok'],
+  '{a} · Test coins': ['{a} · тестовые монеты', '{a} · jetons de test', '{a} · monete di test', '{a} · monedas de prueba', '{a} · test coinleri'],
+  'Connect a Tron wallet first': ['Сначала подключите кошелёк Tron', 'Connectez d’abord un portefeuille Tron', 'Collega prima un portafoglio Tron', 'Conecta primero una billetera Tron', 'Önce bir Tron cüzdanı bağlayın'],
+  'Get GRAM back': ['Вернуть GRAM', 'Récupérer les GRAM', 'Recupera i GRAM', 'Recuperar los GRAM', 'GRAM’ı geri al'],
+  'Waiting for the seller to lock your LUNC': ['Ждём, когда продавец заблокирует ваши LUNC', 'En attente du blocage de vos LUNC par le vendeur', 'In attesa che il venditore blocchi i tuoi LUNC', 'Esperando a que el vendedor bloquee tus LUNC', 'Satıcının LUNC’nizi kilitlemesi bekleniyor'],
+  'Waiting for the buyer to claim': ['Ждём, когда покупатель их заберёт', 'En attente de l’acheteur', 'In attesa dell’acquirente', 'Esperando al comprador', 'Alıcının alması bekleniyor'],
+});
+
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 

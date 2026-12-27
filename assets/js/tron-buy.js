@@ -300,7 +300,7 @@ function quote(){
   FORM_MSG = msg;
   tell(msg, !!q.err);
   paintPay();
-  $('#tr-bb-pay').textContent = w ? 'Pay with ' + w.name + (w.kind === 'walletconnect' ? ' (phone)' : '') : 'Pay with Tron wallet';
+  $('#tr-bb-pay').textContent = w ? 'Pay with ' + w.name + (w.kind === 'walletconnect' ? ' (phone)' : '') : 'Connect a Tron wallet first';
 }
 
 /* ---------------- paying ---------------- */
