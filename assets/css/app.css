@@ -4009,6 +4009,8 @@ html.dk .nt-card{justify-content:flex-end;padding:24px 40px 0}
   background:var(--rim);padding:1.5px;animation:sw-up .24s cubic-bezier(.2,.9,.3,1) both;
   clip-path:polygon(var(--c) 0,calc(100% - var(--c)) 0,100% var(--c),100% calc(100% - var(--c)),calc(100% - var(--c)) 100%,var(--c) 100%,0 calc(100% - var(--c)),0 var(--c))}
 html.dk .dw-in{--c:22px;margin:auto}
+/* the rail is put away while the window is open: the window covers its place too */
+html.dk .sw-sheet.dw{left:0!important}
 .dw-in.t-ok{--rim:linear-gradient(180deg,#00FFB0,#1E4A52 50%,#1FA9D6)}
 .dw-in.t-warn{--rim:linear-gradient(180deg,#F0CF52,#4A4230 50%,#8D78FF)}
 .dw-c{background:linear-gradient(180deg,#171C46,#0D1230 60%,#0B1B33);padding:16px 20px 22px;box-sizing:border-box;
@@ -4037,7 +4039,7 @@ html.dk .dw-c{padding:22px 34px 32px}
 .dw-in.t-ok .dw-oct.big svg{stroke:var(--green)}
 .dw-steps{list-style:none;margin:0;padding:0;display:flex}
 .dw-steps li{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;font-weight:600;text-align:center;color:#9FB2D6}
-.dw-steps li::before{content:'';position:absolute;top:13px;right:50%;width:100%;height:2px;background:#3A4A72}
+.dw-steps li::before{content:'';position:absolute;top:13px;right:calc(50% + 14px);width:calc(100% - 28px);height:2px;background:#3A4A72}
 .dw-steps li:first-child::before{content:none}
 .dw-steps li.ok::before,.dw-steps li.now::before{background:var(--green)}
 .dw-steps i{position:relative;width:28px;height:28px;display:grid;place-items:center;background:#3A4A72;

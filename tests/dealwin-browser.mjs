@@ -113,6 +113,12 @@ try {
     ok('Open: the deal\'s window, over the same screen', await lit('#st-home') && !await lit('#dw-pill') && !await lit('#nt-card'));
     await page.waitForSelector('#dw-act:not([disabled])');
     ok('nothing runs out of the window', await fits());
+    ok('the window covers the whole page, the rail\'s place too', await page.evaluate(() => { const r = document.querySelector('#dw').getBoundingClientRect(); return r.left <= 0 && Math.round(r.right) >= document.documentElement.clientWidth; }));
+    ok('the line between two steps ends at their marks', await page.evaluate(() => [...document.querySelectorAll('.dw-steps li')].slice(1).every((li, k) => {
+      const box = li.getBoundingClientRect(), c = getComputedStyle(li, '::before'), end = box.right - parseFloat(c.right), from = end - parseFloat(c.width);
+      const here = li.querySelector('i').getBoundingClientRect(), prev = document.querySelectorAll('.dw-steps li')[k].querySelector('i').getBoundingClientRect();
+      return Math.abs(end - here.left) < 1.5 && Math.abs(from - prev.right) < 1.5;
+    })));
     ok('both amounts, four steps, the time and one button', /6\D?840\D?000/.test(await text('#dw-body')) && await page.locator('.dw-steps li').count() === 4 && await lit('.dw-timer') && await lit('#dw-act'));
     await shot('2-seller');
     if (SHOTS) {
