@@ -1840,6 +1840,11 @@ Object.assign(EXTRA, {
   'part|{a} s': ['{a} с', '{a} s', '{a} s', '{a} s', '{a} sn'],
   'part|in {a} s': ['через {a} с', 'dans {a} s', 'tra {a} s', 'en {a} s', '{a} sn sonra']
 });
+// publishing after a wait (#137 review 2)
+Object.assign(EXTRA, {
+  'The offer changed while it was being prepared. Check the amounts and publish again.': ['Предложение изменилось, пока оно готовилось. Проверьте суммы и опубликуйте снова.', 'L’offre a changé pendant sa préparation. Vérifiez les montants et publiez à nouveau.', 'L’offerta è cambiata durante la preparazione. Controlla gli importi e pubblica di nuovo.', 'La oferta cambió mientras se preparaba. Revisa los importes y publica de nuevo.', 'Teklif hazırlanırken değişti. Tutarları kontrol edip yeniden yayınlayın.'],
+  'Another wallet was opened, so this offer was not published. Check the form and publish again.': ['Открыт другой кошелёк, поэтому предложение не опубликовано. Проверьте форму и опубликуйте снова.', 'Un autre portefeuille a été ouvert, l’offre n’a donc pas été publiée. Vérifiez le formulaire et publiez à nouveau.', 'È stato aperto un altro wallet, quindi l’offerta non è stata pubblicata. Controlla il modulo e pubblica di nuovo.', 'Se abrió otra billetera, así que la oferta no se publicó. Revisa el formulario y publica de nuevo.', 'Başka bir cüzdan açıldı, bu yüzden teklif yayınlanmadı. Formu kontrol edip yeniden yayınlayın.']
+});
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 

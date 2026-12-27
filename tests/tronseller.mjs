@@ -44,7 +44,7 @@ function load(env){
   const deps = {
     getJSON: env.getJSON || (async () => ({})), iconHTML: () => '', paintIcons: () => {},
     now: env.now || (() => Math.floor(Date.now() / 1000)), chainSkew: async () => 0, dealRange,
-    swapRates: env.swapRates || (async () => null),
+    swapRates: env.swapRates || (async () => null), rateOk: env.rateOk || (() => true),
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000', htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j', htlc_before: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
     S, sendSwap: env.sendSwap || (async () => ({})), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
@@ -53,7 +53,7 @@ function load(env){
     api: env.api || (async p => p === '/tron/policy' ? {} : p.startsWith('/tron/takes') ? { takes: [], stats: {} } : { offers: [] }),
     consent: env.consent || (async (title, lines, payload, run) => { consented.push(payload); (env.lines || []).push(lines); return run('m', () => {}); }),
     say: env.say ? (sel, text) => { P.el(sel.replace('#', '')).textContent = text; } : () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: env.feeFor || (async () => null), feeLine: () => ['Fee', '-'],
-    lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: async () => true, backNote: () => 'minus the burn tax',
+    lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: env.needTerms || (async () => true), backNote: () => 'minus the burn tax',
     relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, pausedMsg: pauseWords().pausedMsg, pairNotice: pauseWords((id, t) => { P.el(id.replace('#', '')).textContent = t || ''; }).pairNotice, LABS: true,
     checkTronTake: async () => ({ problems: [] }), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
     pinTronPolicy: env.pinTronPolicy || (() => ({ answer_window_sec: 900, min_deal: null, max_deal: null })), lockState: env.lockState || (async () => 'open'), solidLockState: env.solidLockState || env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
@@ -63,7 +63,7 @@ function load(env){
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { summary, answerTake, tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
+    + `\nreturn { summary, loadMarket, setMode: m => { MODE = m; follow(); }, answerTake, tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
@@ -900,6 +900,61 @@ group('counter-audit E05: the last minute of the answer, to the second');
     r = await at(61, { prepare: s });
     ok('E05-05: ' + s + ' s to prepare the transaction, from 61 s: ' + (s === 1 ? 'signed' : 'nothing signed'), r.log === (s === 1 ? 'review,signed' : 'review') , JSON.stringify(r));
   }
+}
+
+group('#137 review 2: the review shows the amount the form shows, after every wait');
+for (const wait of ['the terms', 'the rules']) for (const c of [
+  { what: 'nothing changed', opens: '250' },
+  { what: 'the price ran out', change: st => { st.ok = false; } },
+  { what: 'a new price came', change: async (st, E) => { st.lunc = 0.00005; await E.M.loadMarket(); } },
+  { what: 'the price ran out, the amount typed by hand', hand: '330', opens: '330', change: st => { st.ok = false; } },
+  { what: 'a new price came, the amount typed by hand', hand: '330', opens: '330', change: async (st, E) => { st.lunc = 0.00005; await E.M.loadMarket(); } },
+  { what: 'the total was changed', change: (st, E) => { E.P.el('tr-sell').value = '6000000'; } }]) {
+  const st = { ok: true, lunc: 0.00004 }, lines = [];
+  let E, armed = false;
+  const during = async () => { if (armed && c.change) await c.change(st, E); };
+  E = load({ say: true, lines, store: new Map([['fw:tron:addr:testnet:' + A, TA]]), rateOk: () => st.ok, swapRates: async () => ({ lunc: st.lunc, at: Date.now() }),
+    getJSON: async u => (/\/balances\//.test(u) ? { balance: { amount: '9000000000000' } } : {}),
+    needTerms: async () => { if (wait === 'the terms') await during(); return true; },
+    api: async p => { if (p === '/tron/policy' && wait === 'the rules') await during(); return p.startsWith('/tron/takes') ? { takes: [], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}; } });
+  E.P.fire('frontier:wallet', { addr: A }); await flush();
+  await E.M.load(); await flush(); await E.M.loadPolicy(); await E.M.loadMarket();
+  E.P.el('tr-sell').value = '6250000'; E.M.setMode(c.hand ? null : 0);
+  if (c.hand) E.P.el('tr-get').value = c.hand;
+  const before = E.P.el('tr-get').value;
+  armed = true; await E.M.post().catch(() => {}); await flush();
+  const shown = lines.length ? Object.fromEntries(lines[0])['You receive'] : null;
+  ok('waiting for ' + wait + ', ' + c.what + ': ' + (c.opens ? 'the review, ' + c.opens + ' USDT' : 'no review, back to the form'), before === (c.hand || '250') && (c.opens ? !!shown && shown.includes(c.opens) : !shown && !!E.P.el('tr-msg').textContent), before + ' ' + shown + ' ' + E.P.el('tr-msg').textContent);
+}
+
+group('#138 review: the book and the last minute in words');
+{
+  const off = (id, over) => Object.assign({ id, maker: B, maker_tron: TB, price: '40000000', min_lunc: '1000000000000', max_lunc: '5000000000000', total_lunc: '5000000000000', remaining_lunc: '5000000000000', expires: Math.floor(Date.now() / 1000) + 9000, live: true }, over);
+  const offers = [off('small'), off('fits', { price: '41000000', max_lunc: '9000000000000', total_lunc: '9000000000000', remaining_lunc: '9000000000000' }), off('mine', { maker: A })];
+  const E = load({ usdtFor: REAL_USDT, pinTronPolicy: () => ({ answer_window_sec: 900, min_deal: '250000000', max_deal: '500000000' }), api: async p => (p.startsWith('/tron/takes') ? { takes: [], stats: {} } : p === '/tron/offers' ? { offers } : {}) });
+  E.P.fire('frontier:wallet', { addr: A }); await flush(); await E.M.load(); await flush();
+  const h = E.P.el('tr-book').innerHTML;
+  ok('5,000,000 LUNC left at 40 per million, deals from 250 USDT: not in the book, no Buy', !/data-id="small"/.test(h) && !/200 USDT/.test(h), h);
+  ok('an offer that fits: from 250 USDT, with Buy', /250(\.01)? - 369 USDT/.test(h) && /data-id="fits"/.test(h), h);
+  ok('its own seller still sees theirs, with nothing to buy in it', /your offer/.test(h) && />0 USDT</.test(h), h);
+  ok('counted without the one that is not listed', E.P.el('tr-book-n').textContent === '2 live', E.P.el('tr-book-n').textContent);
+}
+{
+  const E = load({ usdtFor: REAL_USDT });
+  await E.M.loadPolicy();
+  E.P.el('tr-sell').value = '6000125'; E.P.el('tr-get').value = '250'; E.M.summary();
+  const f = E.M.readForm(), shown = REAL_FORMAT(String(Math.round(1e12 / Number(f.price))), 0, 'en');
+  ok('6,000,125 LUNC for 250 USDT: the form shows the rate of the signed price, as the book does', E.P.el('tr-sum').innerHTML.includes('1 USDT = ' + shown + ' LUNC') && shown === '24,000', E.P.el('tr-sum').innerHTML);
+}
+for (const [s, words] of [[61, '1s'], [60, '1s'], [59, null]]) {
+  let clock = Math.floor(Date.now() / 1000); const cards = [];
+  const t = { lock_id: 'V1', status: 'pending', created: clock - 900 + s, lunc: '1000000000', usdt: '2000000', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: clock + 9000 } };
+  const E = load({ now: () => clock, api: async p => (p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n) });
+  await E.M.loadPolicy(); await E.M.watchTakes(); await flush(); E.M.drawTakes();
+  const row = E.P.el('tr-takes').innerHTML, card = cards.find(c => c.key === 'tron:take:V1');
+  ok(s + ' s: ' + (words ? 'the row and the card say ' + words + ', beside the button' : 'too late, no button'), words
+    ? row.includes('Waiting for your answer · ' + words + ' left') && />Answer</.test(row) && card.valid() && card.text() === 'Confirm the deal within ' + words + '.'
+    : /Too late to confirm/.test(row) && !/>Answer</.test(row) && !(card && card.valid()), row + ' ' + (card && card.text()));
 }
 
 report();

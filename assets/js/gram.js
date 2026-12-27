@@ -1022,7 +1022,7 @@ function summary(){
     }
     box.innerHTML =
       '<div><span>You receive</span><b>' + human(f.gram, 9) + ' GRAM' + esc(usdTxt(get, USD.gram)) + '</b></div>' +
-      '<div><span>Your rate</span><b>1 GRAM = ' + lunc0(sell / get) + ' LUNC' + esc(vs) + '</b></div>' +
+      '<div><span>Your rate</span><b>1 GRAM = ' + lunc0(Math.round(1e15 / Number(f.price))) + ' LUNC' + esc(vs) + '</b></div>' +
       '<div><span>Buyers take</span><b>any part from ' + human(f.min, 6) + ' LUNC</b></div>' +
       '<div><span>Live for</span><b>' + f.hours + ' h</b></div>';
     box.hidden = false;
@@ -1067,9 +1067,16 @@ function preview(){ showTon(); follow(); }
 $('#gx-post').addEventListener('click', async function(){
   // the price the amount follows may have run out since it was worked out
   follow();
-  const f = readForm();
+  const f = readForm(), who = addrOf();
   if (f.errs.length) { say('#gx-msg', f.errs[0], true); buzz('error'); return; }
   if (!(await needTerms())) { say('#gx-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
+  if (addrOf() !== who) { say('#gx-msg', 'Another wallet was opened, so this offer was not published. Check the form and publish again.', true); return; }
+  // the form as it stands now, not as it was before the terms were read: the
+  // price the amount follows may have run out or moved (#137 review 2)
+  follow();
+  const g = readForm();
+  const fm = g.errs.length ? g.errs[0] : ['total', 'price', 'min', 'max', 'hours', 'ton'].some(k => String(g[k]) !== String(f[k])) ? 'The offer changed while it was being prepared. Check the amounts and publish again.' : '';
+  if (fm) { say('#gx-msg', fm, true); buzz('error'); return; }
   // refused on the cached book: read it again, so the next try sees the pause end
   if (POLICY && POLICY.paused) { say('#gx-msg', pausedMsg(POLICY.paused), true); load(); return; }
   try { localStorage.setItem(tonKey(), f.ton); } catch (e) {}
@@ -2187,9 +2194,10 @@ function problemHtml(id, b){
 // Whether the buyer's own claim is still offered: a claim too close to the
 // end can land late and still publish the secret, so the button goes at half
 // the claim margin (30 min on mainnet, 2 min 30 s on testnet), on the
-// chain's clock once known (audit E8). The messages use the same cut (DEC13).
+// chain's clock once known (audit E8): now() already goes by it (clock.js), as
+// the last check before signing does. The messages use the same cut (DEC13).
 function selfClaimOpen(timeout){
-  return Number(timeout) - (now() - (CHAIN_SKEW || 0)) >= CLAIM_MARGIN / 2;
+  return Number(timeout) - now() >= CLAIM_MARGIN / 2;
 }
 // What the buyer reads when the relayer cannot take the claim (audit C011,
 // team decision DEC13 of 21 Dec 2026): "claim yourself" only while the
@@ -2231,7 +2239,7 @@ function problemOf(id, b){
 // (it needs a little LUNC for gas), while there is time left
 function selfClaimBtn(id, b){
   if (b.stage !== 'claiming' || !canSign() || !b.terraTimeout) return '';
-  const leftSec = b.terraTimeout - (now() - (CHAIN_SKEW || 0));      // on the chain's clock once known (audit E8)
+  const leftSec = b.terraTimeout - now();
   const late = now() - (b.since || now()) > 180 || leftSec < 2 * CLAIM_MARGIN;
   if (!late || !selfClaimOpen(b.terraTimeout)) return '';
   return '<button class="btn solid gx-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>' +

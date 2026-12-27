@@ -61,4 +61,25 @@ group('E05-12: the last minute is counted in seconds');
   ok('0: expired; an hour and a bit as before', left(0) === 'expired' && left(3700) === '1 h 1 min');
 }
 
+group('#138 review: GRAM, the button, its words and the last check go by one clock');
+{
+  const g = file('gram.js');
+  const lift = h => { const i = g.indexOf(h); return g.slice(i, g.indexOf('\n}', i) + 2); };
+  const last = /if \((Number\(l\.timeout\) - now\(\) < CLAIM_MARGIN \/ 2)\) throw/.exec(g);
+  ok('the last check before signing is where this test reads it', !!last);
+  const bad = []; let n = 0;
+  for (const [name, margin] of [['testnet', 300], ['mainnet', 3600]]) for (const off of [-60, -119, 0, 60, 119]) {
+    for (const over of [-61, -60, -30, -1, 0, 1, 30, 60, 61]) {
+      const d = device(off); d.read(); d.wait(21); d.read();       // two blocks, 21 s apart
+      const end = d.chain() + margin / 2 + over, b = { stage: 'claiming', terraTimeout: end, since: d.C.now() - 600 };
+      const env = { now: d.C.now, CLAIM_MARGIN: margin, CHAIN_SKEW: off, canSign: () => true, esc: x => x, human: x => x, CLAIM_FEE_MAX: 1, BAL: null, NET: { chain: 'c' } };
+      const M = new Function(...Object.keys(env), lift('function selfClaimOpen(') + lift('function selfClaimBtn(') + '\nreturn { open: selfClaimOpen, btn: selfClaimBtn, last: l => !(' + last[1] + ') };')(...Object.values(env));
+      n++;
+      const got = [M.open(end), !!M.btn('x', b), M.last({ timeout: end })];
+      if (got.some(x => x !== (over >= 0))) bad.push([name, off, margin / 2 + over, got.join('/')].join(' '));
+    }
+  }
+  ok(n + ' cases, both networks, a device slow and fast: words, button and last check agree, the limit itself included', !bad.length, bad.slice(0, 5).join(' | '));
+}
+
 report();

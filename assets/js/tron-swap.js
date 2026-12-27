@@ -410,16 +410,18 @@ function drawOffers(){
 const usdtAbout = raw => usdtTxt(String(Math.round(Number(raw) / 1e4) * 1e4));
 function drawBook(){
   const box = $('#tr-book');
-  const list = BOOK.slice().sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1));
+  // an offer whose rest is outside the size a deal can have has nothing to buy:
+  // not listed, except to its own seller (#138 review)
+  const list = BOOK.filter(o => o.maker === addrOf() || dealRange(o, TP)).sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1));
   $('#tr-book-n').textContent = list.length ? list.length + ' live' : '';
   if (!list.length) { box.innerHTML = '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'; return; }
   box.innerHTML = list.map((o, k) => {
     const s = o.maker_stats || {}, ans = Number(s.answered) || 0, all = ans + (Number(s.unanswered) || 0);
-    const mine = o.maker === addrOf(), { lo, hi } = dealRange(o, TP) || { lo: BigInt(o.min_lunc), hi: BigInt(o.max_lunc) };
+    const mine = o.maker === addrOf(), r = dealRange(o, TP), { lo, hi } = r || { lo: 0n, hi: 0n };
     return '<div class="gx-item sx-offer' + (mine ? ' tr-own' : '') + '">' +
       '<div class="gx-l">' + (k === 0 && list.length > 1 ? '<u class="sx-best">Best price</u>' : '') +
         '<b class="sx-price" data-no-i18n>' + luncPerUsdt(o.price) + '</b><em>LUNC per 1 USDT</em>' +
-        '<div class="sx-meta"><strong data-no-i18n>' + (lo === hi ? '' : usdtAbout(usdtFor(lo, o.price)) + ' - ') + usdtAbout(usdtFor(hi, o.price)) + ' USDT</strong>' +
+        '<div class="sx-meta"><strong data-no-i18n>' + (!r ? '0 USDT' : (lo === hi ? '' : usdtAbout(usdtFor(lo, o.price)) + ' - ') + usdtAbout(usdtFor(hi, o.price)) + ' USDT') + '</strong>' +
         '<span>ends in ' + left(o.expires - now()) + '</span><span>' + (all ? ans + ' of ' + all + ' answered' : 'new seller') + '</span></div></div>' +
       (mine ? '<span class="gx-tag tr-yours">your offer</span>' :
         '<button class="btn solid gx-answer tr-buy-btn" type="button" data-id="' + esc(o.id) + '">Buy</button>') +
@@ -438,6 +440,9 @@ function drawBook(){
 // the check (counter-audit E04-05, E05-03)
 const LAST_MINUTE = 60;
 const confirmLeft = t => windowLeftOf(t) - LAST_MINUTE;
+// said in words: at the limit itself there is still that second to press it, and
+// "expired" beside a button that works said the opposite (#138 review)
+const timeToConfirm = t => left(Math.max(1, confirmLeft(t)));
 const windowLeftOf = t => Number(t.created) + (TP ? TP.answer_window_sec : NET.policy.answer_window_sec) - now();
 // why a waiting take cannot be answered now, in the words of its window; ''
 // when it can. Home, the list and the window say the same (#136 review 3)
@@ -500,7 +505,7 @@ function drawTakes(){
   for (const t of pending) {
     const sent = !!mineFor(t.lock_id).tx, why = sent ? '' : whyNot(t), over = why && (OVER.includes(SEEN_ON_TRON[t.lock_id]) || confirmLeft(t) < 0);
     rows.push('<div class="gx-item gx-deal" data-lock="' + esc(t.lock_id) + '">' + pair +
-      '<div class="gx-l">' + head(t) + '<span>' + (sent ? 'Your LUNC lock was sent from here (tx ' + esc(String(mineFor(t.lock_id).tx).slice(0, 10)) + '…) · check it to find its lock' : why || 'Waiting for your answer · ' + left(confirmLeft(t)) + ' left') + '</span>' + stepper(why ? 0 : 1) + '</div>' +
+      '<div class="gx-l">' + head(t) + '<span>' + (sent ? 'Your LUNC lock was sent from here (tx ' + esc(String(mineFor(t.lock_id).tx).slice(0, 10)) + '…) · check it to find its lock' : why || 'Waiting for your answer · ' + timeToConfirm(t) + ' left') + '</span>' + stepper(why ? 0 : 1) + '</div>' +
       (over ? '' : '<button class="btn solid gx-answer tr-answer" type="button" data-lock="' + esc(t.lock_id) + '">' + (sent ? 'Check' : why ? 'Open' : 'Answer') + '</button>') + '</div>');
   }
   for (const t of answering) {
@@ -754,7 +759,7 @@ function summary(){
     const minUsdt = usdtFor(f.min, f.price);
     box.innerHTML =
       '<div><span>You receive</span><b>' + usdtTxt(usdtFor(f.total, f.price)) + ' USDT on Tron</b></div>' +
-      '<div><span>Your rate</span><b>1 USDT = ' + amt(String(Math.round(sell / get)), 0) + ' LUNC' + esc(vs) + '</b></div>' +
+      '<div><span>Your rate</span><b>1 USDT = ' + luncPerUsdt(f.price) + ' LUNC' + esc(vs) + '</b></div>' +
       '<div><span>Buyers take</span><b>any part from ' + amt(f.min, 6) + ' LUNC (' + usdtTxt(minUsdt) + ' USDT)</b></div>' +
       '<div><span>Buyers pay</span><b>the Delfos fee (' + (TRON.fee_bps / 100) + '%, at least ' + usdtTxt(TRON.min_fee) + ' USDT) and the Tron network fee on top: you get the full amount</b></div>' +
       '<div><span>Live for</span><b>' + f.hours + ' h</b></div>';
@@ -779,6 +784,16 @@ function balanceProblem(who, total){
   if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + amt(av || 0n, 6) + ' LUNC now, so this offer was not published.';
   return '';
 }
+// What the seller pressed Publish on, against the form as it stands after a wait
+// (the terms, the rules): the price the amount follows may have run out or moved
+// meanwhile, and the review must show the form's own amount (#137 review 2)
+const FORM_MOVED = 'The offer changed while it was being prepared. Check the amounts and publish again.';
+function formNow(f){
+  follow();
+  const g = readForm();
+  if (g.errs.length) return g.errs[0];
+  return ['total', 'price', 'min', 'max', 'hours', 'addr'].some(k => String(g[k]) !== String(f[k])) ? FORM_MOVED : '';
+}
 async function post(){
   // the form must be the open wallet's: never publish one wallet's offer with
   // another wallet's payout address
@@ -799,6 +814,7 @@ async function post(){
   // this pair's own rules, read now; unread, the offers service still refuses
   try { const p = await api('/tron/policy'); if (p.paused) { say('#tr-msg', pausedMsg(p.paused, 'USDT').replace(' Nothing was paid.', ''), true); return; } } catch (e) {}
   if (moved()) { say('#tr-msg', MOVED, true); return; }
+  { const fm = formNow(f); if (fm) { say('#tr-msg', fm, true); buzz('error'); return; } }
   const expires = now() + f.hours * 3600 - 120;
   const payload = JSON.stringify({
     type: 'htlc-offer-tron', v: 1, network: NET.name, maker: who, maker_tron: f.addr,
@@ -1254,7 +1270,7 @@ async function watchTakes(){
         label: 'New buyer · USDT',
         // locked for the seller, not paid yet; and only once Tron said so
         title: () => (SEEN_ON_TRON[t.lock_id] === 'open' ? 'A buyer has locked ' + usdtOf(t) + ' USDT for you' : 'A new buyer: ' + usdtOf(t) + ' USDT'),
-        text: () => (SEEN_ON_TRON[t.lock_id] === 'open' ? 'Confirm the deal within ' + left(confirmLeft(t)) + '.' : 'Frontier is checking the payment on Tron.'),
+        text: () => (SEEN_ON_TRON[t.lock_id] === 'open' ? 'Confirm the deal within ' + timeToConfirm(t) + '.' : 'Frontier is checking the payment on Tron.'),
         valid: () => confirmLeft(t) >= 0 && !mineFor(t.lock_id).id && !sentOnly(t.lock_id) && !OVER.includes(SEEN_ON_TRON[t.lock_id]),
         actions: [{ label: 'Open', primary: true, run: () => openDeal(t.lock_id, true) }]
       });
@@ -1265,7 +1281,7 @@ async function watchTakes(){
       if (windowLeftOf(t) > 300 || confirmLeft(t) < 20 || SEEN_ON_TRON[t.lock_id] !== 'open' || sentOnly(t.lock_id)) continue;
       ALERTED.set(t.lock_id, me);
       notify({ key: 'tron:soon:' + t.lock_id, kind: 'warn', live: true, icon: 'USDT', wallet: me, label: 'Deal · USDT',
-        title: () => 'Only ' + left(confirmLeft(t)) + ' left', text: 'Confirm the deal, or it falls through.',
+        title: () => 'Only ' + timeToConfirm(t) + ' left', text: 'Confirm the deal, or it falls through.',
         valid: () => confirmLeft(t) >= 0 && !mineFor(t.lock_id).id && !sentOnly(t.lock_id),
         actions: [{ label: 'Open', primary: true, run: () => openDeal(t.lock_id, true) }] });
     }

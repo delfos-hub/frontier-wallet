@@ -124,6 +124,22 @@ try {
       await page.fill('#' + pre + '-get', '700'); price = 0; await at(16 * 60e3); await refresh(); await page.fill('#' + pre + '-sell', '6250000');
       ok('an amount typed by hand stays', await val('get') === '700', await val('get'));
     }
+    // the terms left open while the price runs out: no review of an old amount (#137 review 2)
+    if (width === 1440) {
+      const at = ms => page.evaluate(ms => { window.__skew += ms; }, ms), msg = () => page.locator('#gx-msg').innerText();
+      for (const hand of [false, true]) {
+        price = 0.00004; await at(16 * 60e3); await page.locator('#gx-refresh').evaluate(b => b.click()); await page.waitForTimeout(500);
+        await page.evaluate(() => { const t = document.querySelector('#gx-ton'); t.value = 'kQDv5WLiT79cdIQjT9KE1BWeyomLMz7H8iRnW5_ef7LkgU7j'; t.dispatchEvent(new Event('input')); document.querySelector('.gx-chip[data-pct="0"]').click(); });
+        await page.fill('#gx-sell', '6250000'); if (hand) await page.fill('#gx-get', '330');
+        price = 0; await at(14 * 60e3 + 50e3);
+        await press('#gx-post'); await page.waitForSelector('#gx-terms:not([hidden])');
+        await at(11e3); await press('#gx-terms-ok'); await page.waitForTimeout(300);
+        const open = await lit('#gx-sheet');
+        if (hand) { ok('gram: an amount typed by hand goes on to the review', open && /330 GRAM/.test(await page.locator('#gx-lines').innerText()), await msg()); await press('#gx-sheet-x'); }
+        else ok('gram: the price ran out while the terms were open: no review, the amount cleared', !open && await page.locator('#gx-get').inputValue() === '' && !!await msg(), open + ' ' + await msg());
+        await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (/terms/.test(k)) localStorage.removeItem(k); });
+      }
+    }
     // USDT not offered on this network: no switch at all
     await page.evaluate(() => { document.querySelector('#xc-tron-live').hidden = true; document.dispatchEvent(new CustomEvent('frontier:wallet', { detail: {} })); });
     await page.evaluate(async () => (await import(performance.getEntriesByType('resource').map(r => r.name).find(n => /\/shell\.js/.test(n)))).go('gram'));
