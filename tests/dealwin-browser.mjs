@@ -209,6 +209,9 @@ try {
     await press('#dw-pill');
     await press('#dw-act');
     ok('which leads to the review on the swap screen', !await lit('#dw') && await lit('#st-tron') && await page.locator('#tr-buys .tr-refund-cancel').count() === 1);
+    const over = await page.evaluate(() => { const d = document.querySelector('#tr-buys .tr-review').closest('.gx-deal'), r = e => e.getBoundingClientRect(), t = r(d.querySelector('.gx-l')), v = r(d.querySelector('.tr-review')), c = r(d); return { under: v.top >= t.bottom - 1, wide: v.width > c.width * .85, text: t.width > c.width * .5, inside: v.right <= c.right && v.left >= c.left }; });
+    ok('the review is under the deal, over the whole card, never over its text', over.under && over.wide && over.text && over.inside, JSON.stringify(over));
+    await page.locator('#tr-buys').scrollIntoViewIfNeeded(); await shot('6-refund-review');
     await press('#tr-buys .tr-refund-cancel');
     await press('#tr-buys .gx-deal');
     ok('a press on the card opens the window', await lit('#dw'));

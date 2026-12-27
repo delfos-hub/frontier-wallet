@@ -573,6 +573,27 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     ok('cancelled: no prompt, the card as it was, the refund still offered', !E.calls.length && E.html() === before && /Get my USDT back/.test(before));
     ok('and the buy unchanged', E.buy().stage === 'unanswered' && E.buy().refundable === true);
   }
+  // the relayer sends it back in the same minute the button appears (trial of 27 Dec)
+  {
+    let st = 'refunded';
+    const E = load({ buys: expired(), api: quoteApi, lockState: async () => st });
+    await click(E, '.tr-refund-buy'); await flush();
+    ok('already back when the refund is opened: no review, no prompt, the buy is over', !/tr-review/.test(E.html()) && !E.calls.length && E.buy().stage === 'refunded', E.html());
+  }
+  {
+    let st = 'open';
+    const E = load({ buys: expired(), api: quoteApi, lockState: async () => st });
+    await click(E, '.tr-refund-buy'); await flush();
+    ok('still open: the review', /tr-review/.test(E.html()));
+    st = 'refunded';
+    await click(E, '.tr-refund-go'); await flush();
+    ok('back while the review was open: nothing to sign', !E.calls.length && E.buy().stage === 'refunded', JSON.stringify(E.calls));
+  }
+  {
+    const E = load({ buys: expired(), api: quoteApi, lockState: async () => { throw new Error('TronGrid down'); } });
+    await click(E, '.tr-refund-buy'); await flush(); await click(E, '.tr-refund-go'); await flush();
+    ok('Tron not readable: the refund can still be sent', E.calls.some(c => c[0] === 'build'));
+  }
   {
     // the quote not readable: only the cap is shown, never a made-up cost
     const E = load({ buys: expired(), api: async () => { throw new Error('down'); } });

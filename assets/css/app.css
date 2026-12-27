@@ -4233,6 +4233,12 @@ html.dk body.has-deal .to-top{bottom:92px}
 .sx .gx-more summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;font-weight:600;color:#fff}
 .sx .gx-more summary::before{content:none}
 .sx .gx-sum{border-radius:0;gap:10px}
+/* the refund's review takes the width of the card, under the deal it is about */
+.sx .gx-deal:has(>.tr-review){flex-wrap:wrap;cursor:default}
+.sx .gx-deal>.tr-review{flex:1 0 100%;margin-top:4px;padding-top:14px;border-top:1px solid rgba(140,160,255,.16)}
+.sx .gx-deal>.tr-review .gx-answer{width:100%;margin-top:4px}
+.sx .gx-deal>.tr-review .gx-link{align-self:center;margin:0 auto;min-height:44px;padding:0 18px}
+@media (max-width:480px){.sx .gx-deal>.tr-review>div{flex-direction:column;gap:2px}.sx .gx-deal>.tr-review>div b{text-align:left}}
 .sx .gx-sum div{padding:0;background:none;font-size:14px}.sx .gx-sum span{color:#9FB2D6}.sx .gx-sum b{color:#fff;overflow-wrap:anywhere}
 .sx .gx-hint{font-size:13px!important;line-height:1.5;color:#9FB2D6}
 .sx .gx-duty{margin:12px 0 0;font-size:13px;color:#9FB2D6}

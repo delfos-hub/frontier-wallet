@@ -1802,6 +1802,12 @@ Object.assign(EXTRA, {
   'The relayer is not answering yet. Open the deal to follow it.': ['Ретранслятор пока не отвечает. Откройте сделку, чтобы следить за ней.', 'Le relais ne répond pas encore. Ouvrez l’échange pour le suivre.', 'Il relayer non risponde ancora. Apri l’accordo per seguirlo.', 'El relayer aún no responde. Abre la operación para seguirla.', 'Aktarıcı henüz yanıt vermiyor. Takip etmek için işlemi açın.'],
 });
 
+Object.assign(EXTRA, {
+  '{a} (the one this buy was locked on)': ['{a} (на нём заблокирована эта покупка)', '{a} (celui où cet achat a été bloqué)', '{a} (quello su cui è stato bloccato questo acquisto)', '{a} (en el que se bloqueó esta compra)', '{a} (bu alımın kilitlendiği sözleşme)'],
+  'Your USDT is already back. There is nothing to sign.': ['Ваши USDT уже вернулись. Подписывать ничего не нужно.', 'Vos USDT sont déjà revenus. Il n’y a rien à signer.', 'I tuoi USDT sono già tornati. Non c’è nulla da firmare.', 'Tus USDT ya han vuelto. No hay nada que firmar.', 'USDT’niz zaten geri döndü. İmzalanacak bir şey yok.'],
+  'This payment has just been closed on Tron. There is nothing to sign.': ['Этот платёж только что закрыт в сети Tron. Подписывать ничего не нужно.', 'Ce paiement vient d’être clôturé sur Tron. Il n’y a rien à signer.', 'Questo pagamento è appena stato chiuso su Tron. Non c’è nulla da firmare.', 'Este pago acaba de cerrarse en Tron. No hay nada que firmar.', 'Bu ödeme az önce Tron’da kapatıldı. İmzalanacak bir şey yok.'],
+  'The Tron wallet changed since the review: open the refund again to review it.': ['После проверки кошелёк Tron сменился. Снова откройте возврат и проверьте его.', 'Le portefeuille Tron a changé depuis la vérification : rouvrez le remboursement pour le vérifier.', 'Il wallet Tron è cambiato dopo la verifica: riapri il rimborso per verificarlo.', 'La billetera de Tron cambió después de la revisión: abre de nuevo el reembolso para revisarlo.', 'Tron cüzdanı incelemeden sonra değişti: incelemek için iadeyi yeniden açın.']
+});
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 

@@ -1051,6 +1051,24 @@ let REVIEW = null;
 const backOf = b => (b.terms && b.terms.amount != null && b.terms.fee != null)
   ? BigInt(b.terms.amount) + BigInt(b.terms.fee) : BigInt(b.usdt) + BigInt(b.fee);
 const REFUND_ENERGY = 35000n;                            // energy of a refund when the quote gives none, an estimate
+/* Read from Tron just before the buyer is asked to sign: the relayer sends the
+   USDT back at the same minute the button appears, and a second refund can only
+   fail and cost its energy. No answer from the node is not a reason to hold the
+   refund back. */
+const BACK = 'Your USDT is already back. There is nothing to sign.';
+async function lockEnded(me, id){
+  const b = buysOf(me)[id];
+  if (!b || b.stage !== 'unanswered') return !!b && FINAL[b.stage] ? BACK : '';
+  let st = 'open';
+  try { st = await endOf(b, id); } catch (e) {}
+  if (st === 'refunded') {
+    saveBuyOf(me, id, { stage: 'refunded', problem: null });
+    usdtBack(me, id, b);
+    return BACK;
+  }
+  if (st === 'claimed') saveBuyOf(me, id, b.terraLockId ? { stage: 'claiming', since: now() } : { stage: 'done', problem: null });
+  return st === 'claimed' || st === 'unsure' ? 'This payment has just been closed on Tron. There is nothing to sign.' : '';
+}
 async function openRefundReview(me, id){
   const b = buysOf(me)[id];
   if (!b) return;
@@ -1059,6 +1077,8 @@ async function openRefundReview(me, id){
   const w = TW.current();
   REVIEW = { me: me, id: id, energyPrice: null, signer: w ? w.address : null };
   drawBuys();
+  const ended = await lockEnded(me, id);
+  if (ended) { if (REVIEW && REVIEW.id === id) REVIEW = null; say('#tr-status', ended); drawBuys(); return; }
   // the energy price, for the estimate; without it only the cap is shown
   try { const q = await api('/tron/quote?offer=' + encodeURIComponent(b.offerId || '')); if (REVIEW && REVIEW.id === id && q && Number(q.energy_price) > 0) { REVIEW.energyPrice = Number(q.energy_price); REVIEW.energy = Number(q.refund_energy) > 0 ? BigInt(q.refund_energy) : REFUND_ENERGY; } } catch (e) {}
   if (REVIEW && REVIEW.id === id) drawBuys();
@@ -1091,6 +1111,10 @@ async function refund(me, id, btn, signer){
   if (!signer || w.address !== signer) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it with ' + short(w.address) + '.', true); drawBuys(); return; }
   btn.disabled = true;
   try {
+    const ended = await lockEnded(me, id);
+    if (ended) { say('#tr-status', ended); return; }
+    // the wallet may have changed during that read
+    if ((TW.current() || {}).address !== signer) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it.', true); return; }
     say('#tr-status', 'Sign the refund in ' + w.name + '…');
     await call(w, { contract: htlcOf(b), sig: TX.SIG.refund, param: await TX.encodeTerms(b.terms), feeLimit: REFUND_LIMIT },
       (txid, signed) => saveBuyOf(me, id, { stage: 'refunding', refundTx: txid, refundAt: now(), problem: null,
