@@ -804,4 +804,24 @@ for (const st of ['refunded', 'claimed']) {
   }
 }
 
+group('Home and the list say what the window says (#136 review 3)');
+for (const [st, age, can, words] of [['open', 100, true, /Waiting for your answer/], ['refunded', 100, false, /went back to the buyer/], ['claimed', 100, false, /already closed/],
+  ['open', 900 - 59, false, /Too late to confirm/], ['none', 100, false, /not on Tron yet/]]) {
+  const t = { lock_id: 'W5', status: 'pending', created: Math.floor(Date.now() / 1000) - age, lunc: '1000000000', usdt: '250000000', offer_id: 'o', taker_terra: B, terms: { amount: '250000000', recipient: TA, timeout: 0 } };
+  const E = load({ api: async p => (p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), lockState: async () => st, solidLockState: async () => st });
+  E.P.el('st-tron').classList.add('on');
+  await E.M.loadPolicy(); await E.M.watchTakes(); await flush();
+  const home = E.P.el('xc-tron-deal').hidden ? '' : E.P.el('xc-tron-deal-t').textContent, list = E.P.el('tr-takes').innerHTML, name = st + ', ' + (900 - age) + ' s left';
+  ok(name + ': home ' + (can ? 'invites' : 'does not invite') + ' to answer', /waiting for your answer/.test(home) === can && E.P.el('xc-tron-n').hidden === !can, home);
+  ok(name + ': the list too, and says why', />Answer</.test(list) === can && words.test(list), list);
+}
+{
+  // sent, its id not known yet: Check stays, whatever Tron says of the buyer's lock
+  const t = { lock_id: 'W6', status: 'pending', created: Math.floor(Date.now() / 1000) - 850, lunc: '1000000000', usdt: '250000000', offer_id: 'o', taker_terra: B, terms: { amount: '250000000', recipient: TA, timeout: 0 } };
+  const E = load({ api: async p => (p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), lockState: async () => 'refunded', solidLockState: async () => 'refunded' });
+  E.P.el('st-tron').classList.add('on'); E.M.remember('W6', { tx: 'ABCDEF0123456789', lunc: t.lunc, usdt: t.usdt });
+  await E.M.loadPolicy(); await E.M.watchTakes(); await flush();
+  ok('a lock already sent keeps its Check', />Check</.test(E.P.el('tr-takes').innerHTML));
+}
+
 report();

@@ -99,6 +99,15 @@ try {
     await press('#dw-more');
     ok('which opens it', /325/.test(await text('.dw-side.get')) && await lit('#dw-more'));
     await press('#dw-more');
+    if (width === 390) {
+      // three sales (#136 review 3): the line leads to every one of them
+      takes = [sale, other, Object.assign({}, sale, { lock_id: H('4'), created: now() - 200, usdt: '400000000', terms: terms({ amount: '400000000' }) })];
+      await page.waitForFunction(() => /\b2\b/.test(document.querySelector('#dw-more>span').textContent), null, { timeout: 25000 });
+      const seen = [];
+      for (let i = 0; i < 6; i++) { await press('#dw-more'); seen.push((await text('.dw-side.get b'))); }
+      ok('three sales: six presses go round all three, twice', ['250', '325', '400'].every(x => seen.filter(y => y === x).length === 2) && seen.every((x, i) => !i || x !== seen[i - 1]), seen.join());
+      while (!/250/.test(await text('.dw-side.get'))) await press('#dw-more');
+    }
     takes = [sale];
     await page.waitForFunction(() => document.querySelector('#dw-more').hidden, null, { timeout: 25000 });
     ok('Open: the deal\'s window, over the same screen', await lit('#st-home') && !await lit('#dw-pill') && !await lit('#nt-card'));
@@ -166,6 +175,19 @@ try {
     ok('time enough: the relayer claims, no button', !await lit('#dw-act'));
     await put('claiming', Object.assign({}, LOCKED, { terraTimeout: now() + 290 }));
     ok('under the margin: the claim by hand, at once (#136 review)', await lit('#dw-act') && await fits());
+    // #136 review 3: a claim with 45 seconds left, and another purchase waiting for its seller
+    await page.evaluate(([k, a, b, x, y]) => { localStorage.setItem(k, JSON.stringify({ [b]: y, [a]: x })); document.dispatchEvent(new CustomEvent('frontier:lang')); },
+      ['fw:tron:buys:testnet:' + me, id, H('5'),
+        Object.assign({ created: now() - 90, sentAt: now() - 90, offerId: 'o1', lunc: '6840000000000', usdt: '250000000', fee: '1000000', hash: H('a'), secret: H('e'), terms: terms() }, LOCKED, { terraTimeout: now() + 195, relay: 'held' }),
+        { created: now() - 60, sentAt: now() - 60, stage: 'announced', offerId: 'o1', lunc: '1000000000000', usdt: '30000000', fee: '1000000', hash: H('b'), secret: H('f'), terms: terms({ amount: '30000000' }) }]);
+    await press('#dw-min');
+    ok('the strip is about the claim, with its time', await lit('#dw-pill.ask') && /^0:[0-4]\d$/.test(await text('#dw-pill b')), await text('#dw-pill'));
+    await press('#dw-pill');
+    ok('and opens it, with the button', /251/.test(await text('.dw-side')) && await lit('#dw-act'));
+    await page.evaluate(k => document.dispatchEvent(new CustomEvent('frontier:deal-open', { detail: { key: k }, cancelable: true })), 'buy:' + H('5'));
+    ok('the other purchase open: its window says a deal needs you', /31/.test(await text('.dw-side')) && await lit('#dw-more'));
+    await press('#dw-more');
+    ok('one press leads to the claim', /251/.test(await text('.dw-side')) && await lit('#dw-act'));
     await put('done', { sellerPaid: true });
     ok('done: green, all steps, one button', await page.locator('.dw-in.t-ok .dw-steps li.ok').count() === 3 && await fits() && !await lit('#dw-act'));
     await shot('4-done');

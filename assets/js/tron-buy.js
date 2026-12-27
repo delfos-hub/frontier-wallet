@@ -939,6 +939,10 @@ function viewOf(id, b){
     // the lock every minute counts (#136 review)
     const mine = selfClaimOk(b), slow = mine || b.unsure || b.relay === 'held' || b.relay === 'late' || !!problem || (b.since && now() - b.since > 180);
     return Object.assign(v, { step: 2, title: 'The seller confirmed the deal', text: slow ? line(b) : 'The LUNC arrives in about a minute.',
+      // mine to claim, with a time to do it in: it comes before any other deal
+      // (#136 review 3). The limits are the card's own (selfClaimOk)
+      ask: mine, timer: mine ? { label: 'Time left', until: Number(b.terraTimeout) - CLAIM_MARGIN / 2 } : null,
+      next: b.terraTimeout ? [CLAIM_MARGIN, CLAIM_MARGIN / 2].map(m => Number(b.terraTimeout) - m).find(x => x > now()) || 0 : 0,
       cards: ['tron:locked:' + id], safe: slow ? '' : 'Keep Frontier open until the LUNC arrives.',
       action: mine ? { label: 'Claim the LUNC myself', run: () => selfClaim(addrOf(), id, { disabled: false }) } : null });
   }

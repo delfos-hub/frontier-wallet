@@ -89,11 +89,16 @@ const first = list => list.slice().sort((a, b) => (b.ask ? 1 : 0) - (a.ask ? 1 :
    window itself, so it covers nothing, and it is under the PIN sheet with the
    rest. The first time one shows up there it rings: its card has to wait. */
 const RUNG = new Set();
+// Which ones were on screen since the window opened, the latest last: a press
+// goes to the most urgent one not looked at yet, then to the one looked at
+// longest ago, so with three deals none is passed over (#136 review 3)
+const LOOKED = new Set();
 function others(){
   const b = $('#dw-more'), list = OPEN ? all().filter(v => v.ask && v.key !== OPEN) : [];
   b.hidden = !list.length;
   if (!list.length) return;
-  const v = first(list);
+  LOOKED.delete(OPEN); LOOKED.add(OPEN);
+  const v = first(list.filter(x => !LOOKED.has(x.key))) || [...LOOKED].map(k => list.find(x => x.key === k)).find(Boolean);
   const h = '<i class="dw-dot"></i><span>' + (list.length > 1 ? list.length + ' other deals need you' : 'Another deal needs you') + '</span>' +
     (v.timer ? '<span class="dw-pt" data-until="' + Number(v.timer.until) + '"><b data-no-i18n></b></span>' : '');
   if (b.dataset.h !== h) { b.dataset.h = h; b.innerHTML = h; }
@@ -138,6 +143,7 @@ function hide(){
   $('#dw').hidden = true;
   $('#dw').dataset.key = '';
   OPEN = ''; LAST = ''; WAS = '';
+  LOOKED.clear();
   if (FROM && FROM.isConnected && !FROM.closest('[hidden]')) FROM.focus({ preventScroll: true });
   FROM = null;
 }
