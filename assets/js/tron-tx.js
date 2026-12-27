@@ -76,8 +76,11 @@ export function tronTimeoutFor(p, now){
 // the buy's registration (intent) must still be open when the lock lands: the
 // Worker then reads that lock in a run, even past the intent's time, and makes
 // the take and tells the seller if the buyer has closed the page (#101 review)
-export function intentCoversLock(ttl, at, now){
-  return !ttl || !at || at + Number(ttl) - now >= SIGN_WINDOW_MS / 1000 + BROADCAST_SEC;
+// ends: when it ends by the service's own answer; the time since it was asked
+// here, only for a record from before that was kept (counter-audit E05-01)
+export function intentCoversLock(ttl, at, now, ends){
+  const end = Number(ends) > 0 ? Number(ends) : ttl && at ? at + Number(ttl) : 0;
+  return !end || end - now >= SIGN_WINDOW_MS / 1000 + BROADCAST_SEC;
 }
 export function lockTimeLeftOk(p, timeout, now){
   return Number(timeout) - now >= p.min_tron_left_sec + SIGN_WINDOW_MS / 1000 + BROADCAST_SEC;
@@ -106,7 +109,7 @@ export async function buyerTerms({ policy, offer, me, lunc, refundTo, networkFee
 // sides. Below it the buyer claims the LUNC themselves (selfClaimProblems).
 export const HANDOFF_ALLOWANCE = 60;
 export const handoffLeft = (timeout, now, claimMargin, allowance = HANDOFF_ALLOWANCE) => Number(timeout) - now > claimMargin + allowance;
-export function sellerLockProblems({ reads, b, me, taxBps, terraGap, claimMargin, now, allowance = HANDOFF_ALLOWANCE }){
+export function sellerLockProblems({ reads, b, me, taxBps, terraGap, claimMargin, now }){
   if (!reads.length || reads.some(r => !r)) return ['the seller’s lock could not be read' + (reads.length > 1 ? ' from both nodes' : '') + ' right now'];
   if (reads.length > 1 && JSON.stringify(reads[0]) !== JSON.stringify(reads[1])) return ['two nodes disagree about the seller’s lock'];
   const l = reads[0], p = [];
@@ -116,7 +119,10 @@ export function sellerLockProblems({ reads, b, me, taxBps, terraGap, claimMargin
   if (l.recipient !== me) p.push('it does not pay you');
   if (JSON.stringify(l.asset) !== JSON.stringify({ native: { denom: 'uluna' } })) p.push('it is not LUNC');
   if (BigInt(l.amount || 0) * keep / 10000n < BigInt(b.lunc)) p.push('too little LUNC after the burn tax');
-  if (!handoffLeft(l.timeout, now, claimMargin, allowance)) p.push('it ends too soon to claim safely');
+  // time for the buyer's own claim is enough: whether the relayer still has
+  // time for it is decided apart (handToRelayer). A lock first seen with less
+  // than the relayer needs used to leave the buyer without the button (E05-06)
+  if (!selfClaimLeft(l.timeout, now, claimMargin)) p.push('it ends too soon to claim safely');
   if (Number(l.timeout) + terraGap > Number(b.terms.timeout)) p.push('it ends too late for the seller to be paid');
   return p;
 }

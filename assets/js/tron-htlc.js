@@ -136,6 +136,18 @@ export function luncBoundsFor(price, minDeal, maxDeal){
   const hi = maxDeal && BigInt(maxDeal) > 0n ? BigInt(maxDeal) * U / p : 0n;
   return { lo, hi };
 }
+// What one deal on this offer can be now, both ends included: the seller's own
+// range, what is left of the offer, and the deal size the service admits
+// (counter-audit E04-03: a form open to the seller's range alone had the buyer
+// sign a registration the service could only refuse). null: no deal fits.
+export function dealRange(o, policy){
+  const b = luncBoundsFor(o.price, policy && policy.min_deal, policy && policy.max_deal);
+  let lo = BigInt(o.min_lunc), hi = BigInt(o.max_lunc);
+  if (o.remaining_lunc !== undefined && o.remaining_lunc !== null && BigInt(o.remaining_lunc) < hi) hi = BigInt(o.remaining_lunc);
+  if (b.lo > lo) lo = b.lo;
+  if (b.hi && b.hi < hi) hi = b.hi;
+  return lo <= hi ? { lo, hi } : null;
+}
 // the Delfos fee on that much USDT: fee_bps, at least min_fee (the Worker's tronFeeFor)
 export const tronFeeFor = (p, usdt) => { const f = BigInt(usdt) * BigInt(p.fee_bps) / 10000n; return f > BigInt(p.min_fee) ? f : BigInt(p.min_fee); };
 // taker_ref = sha256("<taker Terra>|<offer id>|<uluna>"), as on TON

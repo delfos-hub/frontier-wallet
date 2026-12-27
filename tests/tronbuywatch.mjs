@@ -53,6 +53,7 @@ function load(env){
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
     sign: async tx => { if (env.sign) await env.sign(tx); return Object.assign({}, tx, { signature: ['s'] }); } };
   const deps = {
+    now: env.now || (() => Math.floor(Date.now() / 1000)), chainSkew: async () => 0, dealRange: REAL_HTLC.dealRange,
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: env.net || 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
@@ -80,7 +81,7 @@ function load(env){
   if (env.form) { M.setBuying({ id: 'o1', price: '1', min_lunc: '1', max_lunc: '50' }); M.setQuote({ offer: 'o1', network_fee: '1', energy_price: 1 }); }
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
   const press = async () => { await M.refund(A, ID, { disabled: false }, BUYER_TRON); await flush(); };   // signed by the wallet its review showed
-  return { M, buy, html, press, calls, store, notes, el };
+  return { M, buy, html, press, calls, store, notes, el, heard: () => env.heard };
 }
 const down = status => async () => { throw Object.assign(new Error('offers service: ' + status), { status }); };
 const hasRefund = h => /tr-refund-buy/.test(h);
@@ -356,7 +357,7 @@ group('#101 review 2: a purchase keeps the contract it locked in');
   ok('a refund on its way is reconciled on its own contract too', /lockState\(netOf\(b\), id\)/.test(src) && !/lockState\(TRON, /.test(src));
 }
 ok('a purchase is saved with the contract it locks in', /payer: w\.address, htlc: TRON\.htlc, stage: 'paying'/.test(src));
-ok('the lock is not signed when the approve left too little time for the announcement', /if \(!TX\.lockTimeLeftOk\(p, bt\.terms\.timeout, now\(\)\) \|\| !TX\.intentCoversLock\(p\.intent_ttl_sec, kept2\.intentAt, now\(\)\)\)[\s\S]{0,120}stage: 'cancelled'[\s\S]{0,400}sig: TX\.SIG\.lock/.test(src));
+ok('the lock is not signed when the approve left too little time for the announcement', /const inTime = \(\) => TX\.lockTimeLeftOk\(p, bt\.terms\.timeout, now\(\)\) && TX\.intentCoversLock\(.*kept2\.intentEnds\);\s*if \(!inTime\(\)\) \{ saveBuyOf\(me, id, \{ stage: 'cancelled' \}\)[\s\S]{0,500}sig: TX\.SIG\.lock[\s\S]{0,200}ready: \(\) => \{ if \(!inTime\(\)\) throw/.test(src));
 
 group('#101 review 3: the countdown belongs to its wallet');
 {
@@ -775,7 +776,7 @@ group('#102 review 2: the last offer picked, and the whole TRX need confirmed');
   // 1. pick A, then B; B's details answer first, A's later
   {
     const wait = {}, asked = [];
-    const E = mk({ api: p => { asked.push(p); return new Promise(r => { wait[p] = r; }); } });
+    const E = mk({ api: p => { if (p === '/tron/policy') return Promise.resolve({}); asked.push(p); return new Promise(r => { wait[p] = r; }); } });
     const a = E.M.openBuy('A'), b = E.M.openBuy('B');
     wait['/tron/offers/B'](offer('B')); await flush();
     wait['/tron/offers/A'](offer('A')); await a; await b; await flush();
@@ -1782,6 +1783,116 @@ group('the deal window: a card of a stage that is over goes (#136 review)');
   const E = load({ buys: record('unanswered', t0() - 60), api: down(503), lockState: async () => 'refunded', gone });
   await E.M.watchBuys(); await flush();
   ok('back: the cards before it are taken away, its own is not', gone.includes('tron:noanswer:' + ID) && gone.includes('tron:locked:' + ID) && !gone.slice(-3).includes('tron:refunded:' + ID), gone.join());
+}
+
+group('counter-audit E04: a buy the service would refuse is never registered, and the cost is the latest one');
+{
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000',
+    fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800, min_deal: '250000000', max_deal: '500000000' };
+  // 20,000 LUNC per USDT: the profile allows 5 to 10 million LUNC, the seller 2 to 11
+  const offer = (over = {}) => Object.assign({ id: 'o1', price: '50000000', maker_tron: MY_TRON, live: true, min_lunc: '2000000000000', max_lunc: '11000000000000',
+    remaining_lunc: '25000000000000', expires: t0() + 86400 }, over);
+  const run = async (lunc, { fresh = offer(), policy = POLICY, first = 20000000, then = 20000000, book = offer() } = {}) => {
+    const asked = []; let quotes = 0, seen = null;
+    const E = load({ buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' }, toRaw: v => String(BigInt(v) * 1000000n), pin: () => policy, formatRaw: REAL_FORMAT,
+      usdtFor: REAL_HTLC.usdtFor, tronFeeFor: REAL_HTLC.tronFeeFor, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER }, lockState: async () => 'none', sign: async () => { throw new Error('User rejected the request'); },
+      api: async p => {
+        asked.push(p);
+        if (p.startsWith('/tron/offers/')) return asked.filter(x => x === p).length === 1 ? book : fresh;
+        if (p.startsWith('/tron/quote')) return { network_fee: String(quotes++ ? then : first), energy_price: 100, trx_usd: 0.25 };
+        if (p === '/tron/intents') { seen = E.el('tr-bb-sum').innerHTML; return {}; }
+        return {};
+      } });
+    await E.M.openBuy('o1'); await flush();
+    const range = E.el('tr-bb-range').textContent, start = E.el('tr-bb-lunc').value;
+    E.el('tr-bb-lunc').value = lunc; E.M.quote();
+    const off = E.el('tr-bb-pay').disabled, before = E.el('tr-bb-sum').innerHTML;
+    await E.M.pay(); await flush();
+    return { E, off, range, start, before, seen, registered: asked.includes('/tron/intents'), msg: E.el('tr-bb-msg').textContent };
+  };
+  let r = await run('5000000');
+  ok('E04-03: the form shows the range one deal can have, and starts at its least', r.range === 'From 5,000,000 to 10,000,000 LUNC' || /^From 4,999,999\.980001 to 10,000,000 LUNC$/.test(r.range), r.range + ' ' + r.start);
+  for (const [n, yes] of [['4999999', false], ['5000000', true], ['10000000', true], ['10000001', false], ['2000000', false]]) {
+    r = await run(n);
+    ok('E04-03: ' + n + ' LUNC: ' + (yes ? 'registered' : 'Pay is off, nothing registered'), r.off === !yes && r.registered === yes, r.msg);
+  }
+  r = await run('6000000', { fresh: offer({ remaining_lunc: '25000000000000', max_lunc: '5500000000000' }) });
+  ok('E04-03: the range changed since the form was opened: said with both ends, nothing registered', !r.registered && /^One deal on this offer can be from [\d.,]+ to 5,500,000 LUNC\. Nothing was paid\.$/.test(r.msg), r.msg);
+  r = await run('6000000', { book: offer(), fresh: offer({ remaining_lunc: '6000000000000', min_lunc: '6000000000000', max_lunc: '6000000000000', price: '50000000' }), policy: POLICY });
+  ok('and an amount still inside it goes on', r.registered, r.msg);
+  r = await run('5000000', { first: 30000000, then: 20000000 });
+  const keep = h => ((h || '').match(/at least ([\d.,]+) TRX/) || [])[1];
+  ok('E04-02: the network fee fell at the click: the cost on screen is the new one when the buy is registered', r.registered && Number(keep(r.before)) - Number(keep(r.seen)) === 10, keep(r.before) + ' ' + keep(r.seen));
+}
+
+group('counter-audit E05: the buyer\u2019s limits, to the second');
+{
+  let clock = t0(); const now = () => clock;
+  const POLICY = { answer_window_sec: 900, t_terra_sec: 1200, terra_gap_sec: 900, min_tron_left_sec: 3300, fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
+  // E05-01: the registration runs 1800 s; the lock is signed up to 720 s before its end
+  const offer = { id: 'o1', price: '50000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000000000', remaining_lunc: '50000000000000', expires: t0() + 86400 };
+  const pay = async (approve, prepare, ends) => {
+    clock = t0(); const at = clock, signed = [];
+    let E; let approved = false;
+    E = load({ buys: {}, now, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' }, toRaw: () => '5000000000000', pin: () => POLICY, usdtFor: REAL_HTLC.usdtFor, tronFeeFor: REAL_HTLC.tronFeeFor, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO, relayer: RELAYER }, lockState: async () => 'none',
+      allowance: async () => (approved ? 10n ** 12n : 0n), waitReceipt: async () => { clock = at + approve; approved = true; return { ok: true, result: 'SUCCESS' }; },
+      built: spec => { if (/^lock/.test(spec.sig)) clock += prepare; },
+      sign: async () => { signed.push(E.calls.filter(c => c[0] === 'build').pop()[1].split('(')[0]); },
+      api: async p => (p.startsWith('/tron/offers/') ? offer : p.startsWith('/tron/quote') ? { network_fee: '13960000', energy_price: 100 } : p === '/tron/intents' ? (ends ? { expires: at + ends } : {}) : {}) });
+    E.M.setBuying(offer); E.M.setQuote({ network_fee: '13960000', energy_price: 100, offer: 'o1' });
+    E.el('tr-bb-lunc').value = '5000000'; E.M.quote();
+    await E.M.pay(); await flush();
+    return { signed: signed.join(), msg: E.el('tr-bb-msg').textContent, stage: (Object.values(E.M.buysOf(A))[0] || {}).stage };
+  };
+  for (const [s, yes] of [[1079, true], [1080, true], [1081, false]]) {
+    const r = await pay(s, 0);
+    ok('E05-01: the approve takes until ' + s + ' s: the lock is ' + (yes ? 'signed' : 'not signed, and the reason is given'), r.signed === (yes ? 'approve,lock' : 'approve') && (yes || (r.stage === 'cancelled' && /Nothing was locked: press Pay again/.test(r.msg))), JSON.stringify(r));
+  }
+  let r = await pay(1079, 2);
+  ok('E05-01: two seconds more to prepare the lock, from 1,079 s: not signed', r.signed === 'approve' && r.stage === 'cancelled' && /^The approval took too long[^.]*\. Nothing was locked: press Pay again\.$/.test(r.msg), JSON.stringify(r));
+
+  // E05-06: the seller's lock first seen late, down to where the buyer can still claim
+  for (const [left, seen, own] of [[361, true, false], [360, true, true], [359, true, true], [195, true, true], [151, true, true], [150, false, false], [149, false, false]]) {
+    clock = t0(); const end = clock + left, sent = [];
+    const E = load({ now, buys: record('announced', clock + 4000, { created: clock - 1000, hash: 'ab'.repeat(32), usdt: '381' }), lockState: async () => 'open', fetch: async (u, o) => { sent.push(u); throw new Error('relayer down'); },
+      api: async p => (p.startsWith('/tron/takes/') ? { status: 'locked', terra_lock_id: 41, taker_terra: A, created: clock - 900 } : {}),
+      getJSON: async () => ({ data: { id: 41, status: 'open', hash: 'ab'.repeat(32), recipient: A, asset: { native: { denom: 'uluna' } }, amount: '20000000', timeout: end } }) });
+    await E.M.watchBuys(); await flush();
+    const b = E.buy(), h = E.html();
+    ok('E05-06: first seen with ' + left + ' s left: ' + (seen ? 'followed' + (own ? ', the buyer can claim' : '') : 'refused, the USDT comes back'),
+      (b.stage === 'claiming') === seen && (!seen || Number(b.terraTimeout) === end) && (!own || /tr-selfclaim/.test(h)) && (seen || (/ends too soon/.test(b.problem) && !/tr-selfclaim/.test(h))), b.stage + ' ' + b.problem + ' ' + h.slice(0, 300));
+  }
+
+  // E05-05 and E05-13: the buyer's own claim
+  const claim = async (left, prepare, extra = {}) => {
+    clock = t0(); const log = [], end = clock + left;
+    const E = load(Object.assign({ now, buys: record('claiming', clock + 4000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: end, since: clock - 300, relay: 'accepted' }), api: async () => ({}),
+      getJSON: async () => ({ data: { status: 'open', hash: 'ab'.repeat(32), recipient: A, timeout: end } }),
+      consent: async (a, b, c, go) => { log.push('review'); try { await go('m', () => {}); } catch (e) { log.push(e.message); } },
+      sendSwap: async (from, steps, m, net, memo, fee, rec, last) => { clock += prepare; if (last) last(); log.push('signed'); return { hash: 'AB'.repeat(32), wait: async () => ({}) }; } }, extra));
+    return { E, log, end };
+  };
+  for (const s of [1, 2, 3]) {
+    const c = await claim(152, s);
+    await c.E.M.selfClaim(A, ID, { disabled: false }); await flush();
+    ok('E05-05: 152 s left, ' + s + ' s to prepare the claim: ' + (s === 1 ? 'signed' : 'nothing signed'), c.log.includes('signed') === (s === 1) && (s === 1 || /too close/.test(c.log[1] || '')), JSON.stringify(c.log));
+  }
+  {
+    const c = await claim(152, 0);
+    c.E.el('st-tron').classList.contains = () => true;
+    const before = /tr-selfclaim/.test(c.E.html());
+    clock += 2;
+    c.E.heard()['frontier:deals-ask']();
+    ok('E05-13: the button goes from the list when its time is up, without waiting for the next read', before && !/tr-selfclaim/.test(c.E.el('tr-buys').innerHTML));
+    await c.E.M.selfClaim(A, ID, { disabled: false }); await flush();
+    ok('E05-13: pressed on an old drawing: no review, the reason said', !c.log.length && /ends too soon to claim the LUNC safely/.test(c.E.el('tr-status').textContent), JSON.stringify(c.log) + c.E.el('tr-status').textContent);
+  }
+  // E04-07: the seller answered, so nobody is told they did not
+  for (const [id, re, not] of [[7, /The LUNC was not claimed in time\. Your USDT can come back/, /did not answer/], [undefined, /The seller did not answer\. Your USDT can come back/, /not claimed in time/]]) {
+    clock = t0();
+    const h = load({ now, buys: record('unanswered', clock + 3000, { terraLockId: id }), api: async () => ({}), lockState: async () => 'open' }).html();
+    ok('E04-07: ' + (id ? 'answered, the LUNC not claimed: said as it is' : 'no answer: said as before'), re.test(h) && !not.test(h), h.slice(0, 500));
+  }
 }
 
 report();

@@ -26,15 +26,15 @@ import { S } from './state.js';
 import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
-import { api, consent, say, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
+import { now } from './clock.js';
+import { api, consent, say, left, esc, feeFor, feeLine, lockIdOf, clockProblem, chainSkew, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS } from './gram.js';
-import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor, luncBoundsFor } from './tron-htlc.js';
+import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor, luncBoundsFor, dealRange } from './tron-htlc.js';
 
 const NET = GRAM_NET;
 const TRON = NET.tron || null;
 const addrOf = () => S.ADDR || (S.SAVED && S.SAVED.addr) || '';
 const canSign = () => !!(S.SAVED && S.SAVED.blob);
-const now = () => Math.floor(Date.now() / 1000);
 const ceilDiv = (a, b) => (a + b - 1n) / b;
 const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
 const sha256hex = async u => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', u)), b => b.toString(16).padStart(2, '0')).join('');
@@ -263,7 +263,7 @@ const WAITING = new Map();
 // a Terra lock sent from here whose id is not known yet: looked up with Check,
 // never confirmed a second time, so it is no buyer waiting (#136 review 4)
 const sentOnly = id => !!mineFor(id).tx && !mineFor(id).id;
-const waitingNow = () => (WAITING.get(addrOf()) || []).filter(d => d.until > now() && !sentOnly(d.id) && SEEN_ON_TRON[d.id] === 'open').length;
+const waitingNow = () => (WAITING.get(addrOf()) || []).filter(d => d.until >= now() && !sentOnly(d.id) && SEEN_ON_TRON[d.id] === 'open').length;
 const sentNow = () => (WAITING.get(addrOf()) || []).filter(d => sentOnly(d.id)).length;
 function setWaiting(deadlines, who){
   WAITING.set(who, deadlines);
@@ -415,11 +415,11 @@ function drawBook(){
   if (!list.length) { box.innerHTML = '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'; return; }
   box.innerHTML = list.map((o, k) => {
     const s = o.maker_stats || {}, ans = Number(s.answered) || 0, all = ans + (Number(s.unanswered) || 0);
-    const mine = o.maker === addrOf();
+    const mine = o.maker === addrOf(), { lo, hi } = dealRange(o, TP) || { lo: BigInt(o.min_lunc), hi: BigInt(o.max_lunc) };
     return '<div class="gx-item sx-offer' + (mine ? ' tr-own' : '') + '">' +
       '<div class="gx-l">' + (k === 0 && list.length > 1 ? '<u class="sx-best">Best price</u>' : '') +
         '<b class="sx-price" data-no-i18n>' + luncPerUsdt(o.price) + '</b><em>LUNC per 1 USDT</em>' +
-        '<div class="sx-meta"><strong data-no-i18n>' + (o.min_lunc === o.max_lunc ? '' : usdtAbout(usdtFor(o.min_lunc, o.price)) + ' - ') + usdtAbout(usdtFor(o.max_lunc, o.price)) + ' USDT</strong>' +
+        '<div class="sx-meta"><strong data-no-i18n>' + (lo === hi ? '' : usdtAbout(usdtFor(lo, o.price)) + ' - ') + usdtAbout(usdtFor(hi, o.price)) + ' USDT</strong>' +
         '<span>ends in ' + left(o.expires - now()) + '</span><span>' + (all ? ans + ' of ' + all + ' answered' : 'new seller') + '</span></div></div>' +
       (mine ? '<span class="gx-tag tr-yours">your offer</span>' :
         '<button class="btn solid gx-answer tr-buy-btn" type="button" data-id="' + esc(o.id) + '">Buy</button>') +
@@ -433,7 +433,9 @@ function drawBook(){
    deal is over when Tron says the USDT was claimed (paid to my address), or
    my LUNC came back. My record stays as one line. */
 // time to answer a take, and to press Confirm: under a minute the answer is
-// refused (answerTake), so nothing invites to it any more (#136 review)
+// refused (answerTake), so nothing invites to it any more (#136 review). At
+// sixty seconds sharp both still hold: one rule for the button, the review and
+// the check (counter-audit E04-05, E05-03)
 const LAST_MINUTE = 60;
 const confirmLeft = t => windowLeftOf(t) - LAST_MINUTE;
 const windowLeftOf = t => Number(t.created) + (TP ? TP.answer_window_sec : NET.policy.answer_window_sec) - now();
@@ -442,7 +444,7 @@ const windowLeftOf = t => Number(t.created) + (TP ? TP.answer_window_sec : NET.p
 function whyNot(t){
   const on = SEEN_ON_TRON[t.lock_id];
   return on === 'refunded' ? 'The payment went back to the buyer' : on === 'claimed' ? 'This payment is already closed on Tron'
-    : confirmLeft(t) <= 0 ? 'Too late to confirm' : on === 'open' ? '' : on === 'unconfirmed' ? 'The payment is being confirmed'
+    : confirmLeft(t) < 0 ? 'Too late to confirm' : on === 'open' ? '' : on === 'unconfirmed' ? 'The payment is being confirmed'
     : on === 'none' ? 'The payment is not on Tron yet' : on === 'unread' ? 'The payment could not be checked yet' : 'Frontier is checking the payment on Tron.';
 }
 const STATUS = {};                       // lock id -> { terra, tron, terraId, timeout } from the chains
@@ -496,7 +498,7 @@ function drawTakes(){
   const pair = '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'USDT' }) + iconHTML({ sym: 'LUNC' }) + '</span>';
   const head = t => '<b>' + amt(t.lunc, 6) + ' LUNC</b> for ' + usdtTxt(t.usdt || (t.terms && t.terms.amount) || 0) + ' USDT';
   for (const t of pending) {
-    const sent = !!mineFor(t.lock_id).tx, why = sent ? '' : whyNot(t), over = why && (OVER.includes(SEEN_ON_TRON[t.lock_id]) || confirmLeft(t) <= 0);
+    const sent = !!mineFor(t.lock_id).tx, why = sent ? '' : whyNot(t), over = why && (OVER.includes(SEEN_ON_TRON[t.lock_id]) || confirmLeft(t) < 0);
     rows.push('<div class="gx-item gx-deal" data-lock="' + esc(t.lock_id) + '">' + pair +
       '<div class="gx-l">' + head(t) + '<span>' + (sent ? 'Your LUNC lock was sent from here (tx ' + esc(String(mineFor(t.lock_id).tx).slice(0, 10)) + '…) · check it to find its lock' : why || 'Waiting for your answer · ' + left(confirmLeft(t)) + ' left') + '</span>' + stepper(why ? 0 : 1) + '</div>' +
       (over ? '' : '<button class="btn solid gx-answer tr-answer" type="button" data-lock="' + esc(t.lock_id) + '">' + (sent ? 'Check' : why ? 'Open' : 'Answer') + '</button>') + '</div>');
@@ -508,7 +510,7 @@ function drawTakes(){
     const expired = s.terra === 'open' && s.timeout && now() >= s.timeout;
     rows.push('<div class="gx-item gx-deal" data-lock="' + esc(t.lock_id) + '">' + pair +
       '<div class="gx-l">' + head(t) + '<span>' + (expired
-        ? 'Your LUNC lock #' + id + ' was not claimed in time: it can come back to you now, ' + backNote()
+        ? unclaimedLine(id, s)
         : 'LUNC locked (#' + id + '), the answer still has to be reported') + '</span>' + stepper(1) + '</div>' +
       (expired
         ? '<button class="btn solid gx-answer tr-refund" type="button" data-id="' + esc(String(id)) + '" data-lock="' + esc(t.lock_id) + '">Refund</button>'
@@ -518,7 +520,7 @@ function drawTakes(){
     const s = STATUS[d.lock_id] || {};
     let line = 'Your LUNC is locked · waiting for the buyer to claim', step = 2, btn = '<span class="gx-tag pending">live</span>';
     if (s.terra === 'open' && s.timeout && now() >= s.timeout) {
-      line = 'Your LUNC lock #' + d.terra_lock_id + ' was not claimed in time: it can come back to you now, ' + backNote();
+      line = unclaimedLine(d.terra_lock_id, s);
       btn = '<button class="btn solid gx-answer tr-refund" type="button" data-id="' + d.terra_lock_id + '" data-lock="' + esc(d.lock_id) + '">Refund</button>';
     } else if (s.terra === 'claimed') {
       step = 3;
@@ -543,6 +545,12 @@ const WATCHED_AT = {};
 // another address than this wallet's (#95 and #136 reviews)
 const refundToOf = l => (l && typeof l.refund_to === 'string' && /^terra1[0-9a-z]{38,58}$/.test(l.refund_to) ? l.refund_to : null);
 const wentTo = (to, me) => (to === me ? 'It is on your Frontier address.' : to ? 'It is on the address named in the lock: ' + short(to) + '.' : 'It is on the refund address named in the lock.');
+// a lock not claimed, and where its LUNC goes: the address read from the lock,
+// by name when it is not this wallet's (counter-audit E04-08)
+const unclaimedLine = (id, s) => 'Your LUNC lock #' + id + ' was not claimed in time. ' +
+  (s.to === addrOf() ? 'The LUNC can come back to you now, ' : s.to ? 'The LUNC can go back to ' + short(s.to) + ' now, ' : 'The LUNC can go back now to the address named in the lock, ') + backNote();
+// the same in the window and on the card: "you" only when the lock pays this wallet
+const takeBackText = s => (!s.to ? 'It can go back now to the address named in the lock.' : s.to === addrOf() ? 'You can take it back now.' : 'It can go back to ' + short(s.to) + ' now.');
 async function followDeals(){
   if (FOLLOWING) return;
   FOLLOWING = true;
@@ -561,7 +569,7 @@ async function followDeals(){
       try { tl = await terraLockRead(d.terra_lock_id); } catch (e) { continue; }
       const st = tl && tl.status;
       const was = STATUS[d.lock_id] || {};
-      const s = STATUS[d.lock_id] = Object.assign({}, was, { terra: st, timeout: Number(tl && tl.timeout) || was.timeout });
+      const s = STATUS[d.lock_id] = Object.assign({}, was, { terra: st, timeout: Number(tl && tl.timeout) || was.timeout, to: refundToOf(tl) || was.to || null });
       if (was.terra !== st) changed = true;
       if (st === 'refunded') {
         setFinal(d.lock_id, 'refunded', me); changed = true;
@@ -572,7 +580,7 @@ async function followDeals(){
         continue;
       }
       if (st === 'open' && s.timeout && now() >= s.timeout) notify({ key: 'tron:unclaimed:' + d.lock_id, wallet: me, kind: 'warn', icon: 'LUNC', label: 'Deal · USDT',
-        title: 'The buyer did not take the LUNC', text: 'You can take it back now.',
+        title: 'The buyer did not take the LUNC', text: takeBackText(STATUS[d.lock_id]),
         live: true, valid: () => (STATUS[d.lock_id] || {}).terra === 'open', actions: [{ label: 'Open', primary: true, run: () => openWin(d.lock_id) }] });
       if (st !== 'claimed') continue;
       if (!s.since) s.since = now();
@@ -745,7 +753,7 @@ function summary(){
     if (MARKET) { const d = (get / (sell * MARKET) - 1) * 100; vs = Math.abs(d) < 0.5 ? ' (at market)' : ' (' + (d > 0 ? '+' : '') + d.toFixed(1) + '% vs market)'; }
     const minUsdt = usdtFor(f.min, f.price);
     box.innerHTML =
-      '<div><span>You receive</span><b>' + usdtTxt(f.usdt) + ' USDT on Tron</b></div>' +
+      '<div><span>You receive</span><b>' + usdtTxt(usdtFor(f.total, f.price)) + ' USDT on Tron</b></div>' +
       '<div><span>Your rate</span><b>1 USDT = ' + amt(String(Math.round(sell / get)), 0) + ' LUNC' + esc(vs) + '</b></div>' +
       '<div><span>Buyers take</span><b>any part from ' + amt(f.min, 6) + ' LUNC (' + usdtTxt(minUsdt) + ' USDT)</b></div>' +
       '<div><span>Buyers pay</span><b>the Delfos fee (' + (TRON.fee_bps / 100) + '%, at least ' + usdtTxt(TRON.min_fee) + ' USDT) and the Tron network fee on top: you get the full amount</b></div>' +
@@ -799,7 +807,9 @@ async function post(){
   });
   const lines = [
     ['You sell', amt(f.total, 6) + ' LUNC'],
-    ['You receive', 'up to ' + usdtTxt(usdtFor(f.total, f.price)) + ' USDT'],
+    // each deal is rounded up on its own, so many small ones add up to a hair more (E04-04)
+    ['You receive', usdtTxt(usdtFor(f.total, f.price)) + ' USDT if all of it sells'],
+    ['Rounding', 'each deal is rounded up to the next 0.000001 USDT'],
     ['Buyers take', 'from ' + amt(f.min, 6) + ' LUNC'],
     ['USDT goes to', f.addr + ' (Tron)'],
     ['Ends', new Date(expires * 1000).toLocaleString()],
@@ -826,7 +836,7 @@ async function post(){
     }, null, {
       steps: ['Signing the offer', 'Publishing it to buyers'],
       done: () => ({ title: 'Offer published',
-        text: 'Buyers see it now: ' + amt(f.total, 6) + ' LUNC for up to ' + usdtTxt(usdtFor(f.total, f.price)) + ' USDT, paid to ' + short(f.addr) + '. When one locks USDT you hear a chime here.' })
+        text: 'Buyers see it now: ' + amt(f.total, 6) + ' LUNC for ' + usdtTxt(usdtFor(f.total, f.price)) + ' USDT, paid to ' + short(f.addr) + '. When one locks USDT you hear a chime here.' })
     });
     $('#tr-sell').value = ''; $('#tr-get').value = ''; $('#tr-min').value = ''; MODE = 0;
     await load();
@@ -979,10 +989,14 @@ async function answerTake(t, b){
     if (addrOf() !== who) { say('#tr-status', 'Another wallet was opened, so nothing was locked.', true); return; }
     if (bal !== null && bal < c.gross) { say('#tr-status', 'You need ' + amt(c.gross, 6) + ' LUNC on ' + NET.chain + ' for this lock.', true); return; }
     say('#tr-status', '');
-    const p = TP;
+    const p = TP, TOO_LATE = 'the answer window for this take is closing. Nothing was locked.';
+    const tooLate = () => t.status === 'pending' && windowLeftOf(t) < LAST_MINUTE;
     const step = { contract: NET.htlc, msg: { lock: { hash: t.hash, recipient: t.taker_terra, refund_to: null, timeout: c.timeout } },
                    funds: [{ denom: 'uluna', amount: String(c.gross) }] };
     const fee = await feeFor([step]);
+    // the fee can take a while to work out: no review for a deal whose time has
+    // run out meanwhile (E05-09)
+    if (tooLate()) { say('#tr-status', TOO_LATE, true); feedDeals(); return; }
     const lines = [
       ['Buyer locked', usdtTxt(t.terms.amount) + ' USDT ✓ checked on Tron'],
       ['You lock', amt(c.gross, 6) + ' LUNC (incl. burn tax)'],
@@ -1000,10 +1014,16 @@ async function answerTake(t, b){
       if (clk) throw new Error(clk + '. Nothing was locked.');
       step.msg.lock.timeout = terraTimeoutFor(p, t.terms.timeout, now());
       if (step.msg.lock.timeout < answerFloorFor(p, now())) throw new Error('too late to answer this take safely now. Nothing was locked.');
-      if (t.status === 'pending' && windowLeftOf(t) < LAST_MINUTE) throw new Error('the answer window for this take is closing. Nothing was locked.');
+      if (tooLate()) throw new Error(TOO_LATE);
       const rec = h => remember(t.lock_id, { tx: h, at: now(), timeout: step.msg.lock.timeout, lunc: t.lunc, usdt: t.terms.amount, offer_id: t.offer_id, htlc: TRON.htlc }, who);
+      // once more after the fee is worked out, right before signing (E05-05)
+      const lastCheck = () => {
+        if (addrOf() !== who) throw new Error('Another wallet was opened, so nothing was locked.');
+        if (tooLate()) throw new Error(TOO_LATE);
+        if (step.msg.lock.timeout < answerFloorFor(p, now())) throw new Error('too late to answer this take safely now. Nothing was locked.');
+      };
       let sent;
-      try { sent = await sendSwap(who, [step], m, NET, '', fee, rec); }
+      try { sent = await sendSwap(who, [step], m, NET, '', fee, rec, lastCheck); }
       catch (e) { if (/^(rejected \(code|broadcast -> 4)/.test(String(e && e.message))) remember(t.lock_id, { tx: null }, who); throw e; }
       rec(sent.hash);
       // confirmed: the reminders to confirm it are over, the ones on screen too
@@ -1141,9 +1161,9 @@ function viewOf(t){
   const rows = to ? [['USDT goes to', short(to)]] : [];
   const terra = rec.id || t.terra_lock_id;
   if (terra && s.terra === 'open' && s.timeout && now() >= s.timeout)
-    return Object.assign(v, { ask: true, tone: 'warn', back: { amount: lunc, sym: 'LUNC' }, steps: null, title: 'The buyer did not take the LUNC', text: 'You can take it back now.',
+    return Object.assign(v, { ask: true, tone: 'warn', back: { amount: lunc, sym: 'LUNC' }, steps: null, title: 'The buyer did not take the LUNC', text: takeBackText(s),
       rows: [['Comes back', backNote()]], cards: v.cards.concat('tron:unclaimed:' + id),
-      action: { label: busy ? 'One moment…' : 'Take the LUNC back', off: busy, run: () => fromWin(id, () => refund({ dataset: { id: String(terra), lock: id }, disabled: false })) } });
+      action: { label: busy ? 'One moment…' : s.to === addrOf() ? 'Take the LUNC back' : 'Send the LUNC back', off: busy, run: () => fromWin(id, () => refund({ dataset: { id: String(terra), lock: id }, disabled: false })) } });
   if (s.terra === 'claimed')
     return Object.assign(v, { step: 3, title: 'The buyer has the LUNC', text: 'Your USDT is on its way to your Tron address.', rows,
       note: s.since && now() - s.since > 1800 ? 'It is taking longer than usual. Tell the Delfos team if the USDT does not arrive.' : v.note });
@@ -1160,9 +1180,9 @@ function viewOf(t){
   const on = SEEN_ON_TRON[id], again = { label: busy ? 'One moment…' : 'Check again', off: busy, run: () => fromWin(id, () => seeOnTron([t], addrOf())) };
   if (on === 'refunded') return Object.assign(v, { tone: 'warn', live: false, step: 0, rows: [], note: '', title: 'The payment went back to the buyer', text: 'There is nothing to confirm. Your LUNC was not touched.' });
   if (on === 'claimed') return Object.assign(v, { tone: 'warn', live: false, step: 0, rows, title: 'This payment is already closed on Tron', text: 'There is nothing to confirm. If you did not answer this deal, tell the Delfos team.' });
-  if (confirmLeft(t) <= 0) return Object.assign(v, { tone: 'warn', live: false, rows: [], title: 'Too late to confirm', text: 'Less than a minute was left, too little to lock the LUNC safely. The buyer gets the USDT back.' });
+  if (confirmLeft(t) < 0) return Object.assign(v, { tone: 'warn', live: false, rows: [], title: 'Too late to confirm', text: 'Less than a minute was left, too little to lock the LUNC safely. The buyer gets the USDT back.' });
   if (TAX_BPS !== null) rows.unshift(['You spend, with the network tax', amt(ceilDiv(BigInt(t.lunc) * 10000n, 10000n - BigInt(TAX_BPS)), 6) + ' LUNC']);
-  Object.assign(v, { ask: true, rows, timer: { label: 'Time left', until: now() + confirmLeft(t) }, next: now() + confirmLeft(t),
+  Object.assign(v, { ask: true, rows, timer: { label: 'Time left', until: now() + confirmLeft(t) }, next: now() + confirmLeft(t) + 1,
     safe: 'If the buyer does not take the LUNC, you can take it back.' });
   const off = { label: 'Confirm', off: true, run: () => {} };
   if (on === 'open') return Object.assign(v, { title: 'The buyer has locked the USDT for you', text: 'Confirm the deal, and the LUNC goes to the buyer. When they take it, the USDT comes to you.',
@@ -1218,6 +1238,8 @@ async function watchTakes(){
     let d;
     try { d = await api('/tron/takes?maker=' + encodeURIComponent(me)); } catch (e) { return; }
     if (addrOf() !== me || !d || !Array.isArray(d.takes)) return;
+    // the time their limits are measured by (clock.js), when there is one to answer
+    if (d.takes.some(t => t.status === 'pending')) { try { await chainSkew(); } catch (e) {} if (addrOf() !== me) return; }
     TAKES = d.takes; TAKES_FOR = me; STATS = d.stats || STATS;
     const waiting = TAKES.filter(t => t.status === 'pending' && windowLeftOf(t) > 0 && !mineFor(t.lock_id).id);
     setWaiting(waiting.map(t => ({ id: t.lock_id, until: now() + confirmLeft(t) })), me);
@@ -1233,7 +1255,7 @@ async function watchTakes(){
         // locked for the seller, not paid yet; and only once Tron said so
         title: () => (SEEN_ON_TRON[t.lock_id] === 'open' ? 'A buyer has locked ' + usdtOf(t) + ' USDT for you' : 'A new buyer: ' + usdtOf(t) + ' USDT'),
         text: () => (SEEN_ON_TRON[t.lock_id] === 'open' ? 'Confirm the deal within ' + left(confirmLeft(t)) + '.' : 'Frontier is checking the payment on Tron.'),
-        valid: () => confirmLeft(t) > 0 && !mineFor(t.lock_id).id && !sentOnly(t.lock_id) && !OVER.includes(SEEN_ON_TRON[t.lock_id]),
+        valid: () => confirmLeft(t) >= 0 && !mineFor(t.lock_id).id && !sentOnly(t.lock_id) && !OVER.includes(SEEN_ON_TRON[t.lock_id]),
         actions: [{ label: 'Open', primary: true, run: () => openDeal(t.lock_id, true) }]
       });
     }
@@ -1244,7 +1266,7 @@ async function watchTakes(){
       ALERTED.set(t.lock_id, me);
       notify({ key: 'tron:soon:' + t.lock_id, kind: 'warn', live: true, icon: 'USDT', wallet: me, label: 'Deal · USDT',
         title: () => 'Only ' + left(confirmLeft(t)) + ' left', text: 'Confirm the deal, or it falls through.',
-        valid: () => confirmLeft(t) > 0 && !mineFor(t.lock_id).id && !sentOnly(t.lock_id),
+        valid: () => confirmLeft(t) >= 0 && !mineFor(t.lock_id).id && !sentOnly(t.lock_id),
         actions: [{ label: 'Open', primary: true, run: () => openDeal(t.lock_id, true) }] });
     }
     feedDeals();

@@ -14,6 +14,7 @@
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
+import { deviceNow, now, setSkew } from './clock.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -29,7 +30,6 @@ const NET = GRAM_NET;
 const MAX_PIN_TRIES = 5;
 const addrOf = () => S.ADDR || (S.SAVED && S.SAVED.addr) || '';
 const canSign = () => !!(S.SAVED && S.SAVED.blob);
-const now = () => Math.floor(Date.now() / 1000);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 
 // raw integer string -> "1,234.5" (BigInt, so nothing is lost on the way)
@@ -44,7 +44,8 @@ const gramFor = (lunc, price) => ceilDiv(lunc * price, 1000000000000n);
 function left(sec){
   if (sec <= 0) return 'expired';
   const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
-  return h ? h + ' h ' + m + ' min' : m + ' min';
+  // the last minute in seconds: "0 min" with a button still on said nothing (E05-12)
+  return h ? h + ' h ' + m + ' min' : m ? m + ' min' : Math.ceil(sec) + ' s';
 }
 // a TON address as typed: user-friendly (48 base64url chars) or raw 0:<hex>
 const tonOk = a => /^[A-Za-z0-9_-]{48}$/.test(a) || /^0:[0-9a-fA-F]{64}$/.test(a);
@@ -1377,14 +1378,18 @@ function lockIdOf(res){
 /* The chain's own clock (latest Terra block) for the checks a wrong device
    clock would turn against the user (audit E3, E8). Blocks come every few
    seconds, so the block time trails real time by seconds; 2 min is allowed. */
-let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0;
+let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300;
 const CLOCK_TOL = 120;
 async function chainSkew(fresh){
-  if (!fresh && CHAIN_SKEW !== null && now() - CHAIN_SKEW_AT < 300) return CHAIN_SKEW;
+  if (!fresh && CHAIN_SKEW !== null && deviceNow() - CHAIN_SKEW_AT < CHAIN_SKEW_FOR) return CHAIN_SKEW;
   const d = await getJSON(NET.lcd + '/cosmos/base/tendermint/v1beta1/blocks/latest', 8000, 2);
   const t = Date.parse((((d || {}).block || {}).header || {}).time) / 1000;
   if (!Number.isFinite(t)) throw new Error('no block time');
-  CHAIN_SKEW = now() - Math.floor(t); CHAIN_SKEW_AT = now();
+  CHAIN_SKEW_AT = deviceNow();
+  CHAIN_SKEW = CHAIN_SKEW_AT - Math.floor(t);
+  // the time every limit is measured by (clock.js); a clock that looks fast is
+  // read once more soon, before it is believed
+  CHAIN_SKEW_FOR = setSkew(CHAIN_SKEW, CHAIN_SKEW_AT) ? 20 : 300;
   return CHAIN_SKEW;
 }
 async function clockProblem(fresh){
@@ -2809,5 +2814,5 @@ async function terraPolicy(){
   if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
   return POLICY;
 }
-export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, needTerms, backNote,
+export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, chainSkew, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS };
