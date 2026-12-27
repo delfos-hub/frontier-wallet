@@ -91,7 +91,11 @@ function showWallet(w){
   $('#tr-tw-off').hidden = !w;
   // a refund review shows its signer: another wallet (or none) closes it
   if (REVIEW && REVIEW.signer !== (w ? w.address : null)) { REVIEW = null; drawBuys(); }
-  if (BUYING) quote();
+  if (!BUYING) return;
+  quote();
+  // connected after the offer was opened: what this wallet has approved already
+  // is not known yet, and the form would go on asking for an approve and its TRX
+  if (w && !SIGNING && !(ALLOW && ALLOW.addr === w.address)) loadQuote(BUYING.id);
 }
 async function connectTL(){
   const b = $('#tr-tw-tl');

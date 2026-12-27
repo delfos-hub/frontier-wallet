@@ -434,10 +434,10 @@ group('audit C021: a revised quote names the part that moved, and whether an app
     fee_to: FEE_TO, relayer: RELAYER, intent_ttl_sec: 1800 };
   const offer = (id, over = {}) => Object.assign({ id, price: '38000000', maker_tron: MY_TRON, live: true, min_lunc: '1000000', max_lunc: '50000000',
     remaining_lunc: '50000000', expires: t0() + 86400 }, over);
-  const world = ({ allowance = 10n ** 12n, shown = { fee: 10360000, energy: 100 }, atPay = { fee: 10360000, energy: 100 } } = {}) => {
+  const world = ({ allowance = 10n ** 12n, shown = { fee: 10360000, energy: 100 }, atPay = { fee: 10360000, energy: 100 }, extra = {} } = {}) => {
     const c = { intents: 0, quote: shown };
     // the real usdtFor and tronFeeFor: the need on screen is the need signed
-    const E = load({ usdtFor: HT.usdtFor, tronFeeFor: HT.tronFeeFor, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' }, pin: () => POLICY,
+    const E = load({ ...extra, usdtFor: HT.usdtFor, tronFeeFor: HT.tronFeeFor, tron: { fee_bps: 30, min_fee: '1000000', fee_to: FEE_TO }, buys: {}, S: { ADDR: A, SAVED: { blob: 'x', addr: A }, MNEMONIC: 'm' }, pin: () => POLICY,
       // once an approve was signed the cap it set is what Tron holds
       lockState: async () => 'none', toRaw: () => '10000000', allowance: async () => (c.E && c.builds().some(b => /approve/.test(b[1])) ? 10n ** 12n : allowance),
       api: async p => {
@@ -455,6 +455,15 @@ group('audit C021: a revised quote names the part that moved, and whether an app
     c.msg = () => E.el('tr-bb-msg').textContent;
     return c;
   };
+  // 0. the offer opened first, the Tron wallet connected after (seen on testnet, 27 Dec 2026)
+  {
+    const cur = { w: null }, tl = a => ({ kind: 'tronlink', name: 'TronLink', address: a });
+    const c = world({ extra: { tw: () => cur.w } });
+    await c.load(); await flush();
+    ok('no wallet yet: the approve is counted', /approve and lock/.test(c.E.el('tr-bb-sum').innerHTML));
+    cur.w = tl(BUYER_TRON); c.E.M.showWallet(cur.w); await flush(); await flush();
+    ok('connected, with enough approved already: the form says so at once', /lock only: enough is approved already/.test(c.E.el('tr-bb-sum').innerHTML), c.E.el('tr-bb-sum').innerHTML.match(/Approval and lock.*?<\/b>/)[0]);
+  }
   // the USDT this buy needs (to the seller and the Delfos fee), micro-USDT, as the review states it
   let NEED;
   {
