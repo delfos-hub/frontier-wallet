@@ -12,6 +12,14 @@ const SCREENS = [
 
 document.querySelectorAll('.sx-ic[data-sym]').forEach(el => { el.innerHTML = iconHTML({ sym: el.dataset.sym }); paintIcons(el); });
 
+document.querySelectorAll('[data-sx]').forEach(el => { el.innerHTML = el.dataset.sx.split(',').map(sym => iconHTML({ sym })).join(''); paintIcons(el); });
+
+// the network's sign, large and faint, behind the rate: the same drawing as on Home
+SCREENS.forEach(s => {
+  const m = s.el.querySelector('.sx-mark'), g = document.querySelector('#xc-chains [data-chain="' + (s.net === 'gram' ? 'ton' : 'tron') + '"] .xch-logo svg');
+  if (m && g) m.appendChild(g.cloneNode(true));
+});
+
 // A swap is offered in the switch exactly when its card on Home is: the card's
 // own buttons open it, with the side (buy or sell) kept
 const opener = (net, side) => {
@@ -51,7 +59,13 @@ SCREENS.forEach(s => {
     const b = e.target.closest('.sx-net-b');
     if (!b || b.dataset.net === s.net) return;
     const o = opener(b.dataset.net, s.el.dataset.side);
-    if (o) o.click();
+    if (!o) return;
+    // one place with a switch: it stays scrolled where it was, on the shorter
+    // of the two screens as well
+    const y = window.scrollY, to = SCREENS.find(x => x.net === b.dataset.net);
+    if (to) to.el.style.minHeight = y ? y + window.innerHeight + 'px' : '';
+    o.click();
+    window.scrollTo(0, y);
   });
   const again = new MutationObserver(() => draw(s));
   again.observe(s.sell, { attributes: true, attributeFilter: ['hidden'] });

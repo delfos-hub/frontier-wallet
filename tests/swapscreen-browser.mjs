@@ -24,6 +24,8 @@ const browser = await chromium.launch({ executablePath: process.env.FW_CHROME })
 try {
   for (const [width, height] of [[320, 640], [390, 844], [1440, 900]]) {
     const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
+    // no tutorial strip: it goes away once a page was visited, that is not a jump of the switch
+    await context.addInitScript(() => { try { localStorage.setItem('fw:tours', JSON.stringify({ off: true, seen: [] })); } catch (e) {} });
     const page = await context.newPage(), errors = [];
     page.setDefaultTimeout(15000);
     page.on('pageerror', e => errors.push(e.message));
@@ -72,6 +74,21 @@ try {
     await page.waitForSelector('#tr-book .sx-make');
     await press('#tr-book .sx-make');
     ok('no offers: the button opens the seller\'s side', await lit('#tr-pane-sell') && !await lit('#tr-pane-buy'));
+    // the switch: what is under it stays where it is, at once and once all is read
+    const places = () => page.evaluate(() => { const st = document.querySelector('.step.on'); return ['.sx-net', '.sx-hero', '.gx-tabs', '.sx-cols:not([hidden]) .sx-side', '.sx-cols:not([hidden])'].map(q => { const e = st.querySelector(q), r = e.getBoundingClientRect(); return [r.left, r.top, r.width].map(Math.round).join(); }).join(' | '); });
+    const colour = () => page.evaluate(() => getComputedStyle(document.querySelector('.step.on')).getPropertyValue('--n1').trim());
+    // the notices belong to the rules of each network, not served here
+    await page.addStyleTag({ content: '#gx-notice,#tr-notice{display:none!important}' });
+    const moved = [], red = await colour();
+    for (const t of ['buy', 'sell']) {
+      await press('#st-tron .gx-tab[data-ttab="' + t + '"]'); await page.waitForTimeout(60); const at = await places();
+      await press('#st-tron .sx-net-b[data-net="gram"]');
+      for (const ms of [0, 500]) { await page.waitForTimeout(ms); const now = await places(); if (now !== at) moved.push(t + ' ' + ms + ': ' + at + ' -> ' + now); }
+      if (t === 'buy') ok('each network in its own colour, on one screen each', red && await colour() && red !== await colour());
+      await press('#st-gram .sx-net-b[data-net="tron"]');
+      { const now = await places(); if (now !== at) moved.push(t + ' back: ' + at + ' -> ' + now); }
+    }
+    ok('nothing jumps when the network is switched', !moved.length, moved.join('\n'));
     await press('#st-tron .sx-net-b[data-net="gram"]');
     ok('GRAM: its screen, on the same side', await lit('#st-gram') && await lit('#gx-pane-sell') && !await lit('#st-tron'));
     await press('#st-gram .sx-net-b[data-net="tron"]');

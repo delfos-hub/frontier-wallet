@@ -23,7 +23,7 @@ const ROOM = {
   home: ['#7B5CFF', '#00D4FF'], stake: ['#3ECF8E', '#00D4FF'], gov: ['#B04AE8', '#7B5CFF'],
   activity: ['#00D4FF', '#3B82F6'], settings: ['#3B82F6', '#7B5CFF'], swap: ['#00D4FF', '#7B5CFF'],
   send: ['#E8C840', '#7B5CFF'], receive: ['#3ECF8E', '#7B5CFF'], p2p: ['#00D4FF', '#3ECF8E'],
-  gram: ['#2AA1FF', '#E8C840'], earn: ['#3ECF8E', '#7B5CFF'], token: ['#7B5CFF', '#00D4FF'], dev: ['#FFB547', '#7B5CFF'], tsend: ['#FFB547', '#00D4FF']
+  gram: ['#2AA1FF', '#7B5CFF'], tron: ['#FF3B4E', '#7B5CFF'], earn: ['#3ECF8E', '#7B5CFF'], token: ['#7B5CFF', '#00D4FF'], dev: ['#FFB547', '#7B5CFF'], tsend: ['#FFB547', '#00D4FF']
 };
 
 const scene = document.createElement('div');
@@ -115,6 +115,9 @@ function enter(step){
     clearTimeout(scene._lightT);
     scene._lightT = setTimeout(() => { light(); scene.classList.remove('sc-dim'); }, 210);
   }
+  // the two swaps are one place with a switch (swapscreen.js): the light
+  // changes, the screen stays where it is
+  if ((prev === 'gram' && name === 'tron') || (prev === 'tron' && name === 'gram')) return;
   if (STILL || !prev || document.body.classList.contains('fw-enter')) return;
   // which way: the tabs sit side by side; anything else is a door further in,
   // and coming back to a tab is a step back out
