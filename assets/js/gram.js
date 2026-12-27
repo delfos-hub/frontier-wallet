@@ -13,6 +13,7 @@
    Consent: as in p2p.js, nothing is signed without the PIN typed for that
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
+import { rateOk, swapRates } from './swaprate.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -592,10 +593,11 @@ let MY_OFFERS = [];
 function drawOffers(list){
   MY_OFFERS = list;
   const box = $('#gx-offers');
-  if (!list.length) { box.innerHTML = '<div class="gx-none">No live offers. Create one below.</div>'; return; }
+  if (!list.length) { box.innerHTML = '<div class="gx-none">No live offers.</div>'; return; }
   box.innerHTML = list.map(o =>
     '<div class="gx-item">' +
-      '<div class="gx-l"><b>1 GRAM = ' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + ' LUNC</b>' +
+      '<div class="gx-l"><b class="sx-price" data-no-i18n>' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + '</b><em>LUNC per 1 GRAM</em>' +
+        '<i class="sx-bar"><i style="width:' + (Number(o.total_lunc) > 0 ? Math.max(0, Math.min(100, Math.round(Number(o.remaining_lunc) / Number(o.total_lunc) * 100))) : 0) + '%"></i></i>' +
         '<span>' + human(o.remaining_lunc, 6) + ' of ' + human(o.total_lunc, 6) + ' LUNC left \u00b7 ' +
         human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' per take \u00b7 ends in ' + left(o.expires - now()) + '</span></div>' +
       '<button class="dust gx-cancel" type="button" data-id="' + esc(o.id) + '">cancel</button>' +
@@ -891,13 +893,10 @@ let HOURS = 24;
 let MY_LIVE = 0n;            // uluna still offered in my live offers
 
 async function loadMarket(){
-  try {
-    const d = await getJSON('https://api.coingecko.com/api/v3/simple/price?ids=terra-luna,the-open-network&vs_currencies=usd', 8000, 2);
-    USD.lunc = d['terra-luna'] && d['terra-luna'].usd || null;
-    USD.gram = d['the-open-network'] && d['the-open-network'].usd || null;
-    MARKET = USD.lunc && USD.gram ? USD.lunc / USD.gram : null;
-    MARKET_AT = new Date();
-  } catch (e) { MARKET = null; }
+  const r = await swapRates();
+  USD = { lunc: r && r.lunc, gram: r && r.gram };
+  MARKET = USD.lunc && USD.gram ? USD.lunc / USD.gram : null;
+  MARKET_AT = r ? new Date(r.at) : null;
   rates();
   follow();
 }
@@ -909,7 +908,7 @@ const usdP = n => '$' + (n >= 1 ? n.toLocaleString('en-US', { maximumFractionDig
 const lunc0 = n => Math.round(n).toLocaleString('en-US');
 function rates(){
   const box = $('#gx-rates');
-  if (!MARKET) { box.innerHTML = '<span>Market prices are not available right now. You can still set the GRAM amount yourself.</span>'; return; }
+  if (!MARKET) { box.innerHTML = '<span>The market price is not available right now. It is asked for again every minute.</span>'; return; }
   box.innerHTML =
     '<b>1 GRAM \u2248 ' + lunc0(1 / MARKET) + ' LUNC</b>' +
     '<span>GRAM ' + usdP(USD.gram) + ' \u00b7 LUNC ' + usdP(USD.lunc) + ' \u00b7 ' +
@@ -949,7 +948,9 @@ function available(){
 }
 
 // the GRAM field follows the market while a market button is on
+let AUTO = false;            // the amount asked was worked out from the market price
 function follow(){
+  if (MARKET && !rateOk(MARKET_AT)) { MARKET = null; rates(); }
   const sell = numOf('sell', 6) || 0;
   $('#gx-mkt').textContent = MARKET && sell
     ? 'Market \u2248 ' + dec(sell * MARKET, 4) + ' GRAM' : (MARKET ? 'Market price loaded' : 'No market price right now');
@@ -957,7 +958,10 @@ function follow(){
     b.disabled = !MARKET;
     b.classList.toggle('on', MODE !== null && Number(b.dataset.pct) === MODE);
   });
-  if (MODE !== null && MARKET && sell) $('#gx-get').value = dec(sell * MARKET * (1 + MODE / 100), 6);
+  if (MODE !== null && MARKET && sell) { $('#gx-get').value = dec(sell * MARKET * (1 + MODE / 100), 6); AUTO = true; }
+  // no price any more: an amount worked out from the last one says nothing
+  // about the LUNC in the form now. One typed by hand stays (#137 review)
+  else if (MODE !== null && !MARKET && AUTO) { $('#gx-get').value = ''; AUTO = false; }
   summary();
 }
 
@@ -1041,7 +1045,7 @@ $('#gx-ton').addEventListener('change', () => { if (tonOk(TON_ADDR())) { try { l
 $('#gx-ton').addEventListener('input', summary);
 
 $('#gx-sell').addEventListener('input', follow);
-$('#gx-get').addEventListener('input', () => { MODE = null; follow(); });
+$('#gx-get').addEventListener('input', () => { MODE = null; AUTO = false; follow(); });
 $('#gx-min').addEventListener('input', summary);
 $('#gx-max-btn').addEventListener('click', () => {
   const av = available();
@@ -1060,9 +1064,18 @@ document.querySelectorAll('.gx-chip[data-h]').forEach(b => b.addEventListener('c
 function preview(){ showTon(); follow(); }
 
 $('#gx-post').addEventListener('click', async function(){
-  const f = readForm();
+  // the price the amount follows may have run out since it was worked out
+  follow();
+  const f = readForm(), who = addrOf();
   if (f.errs.length) { say('#gx-msg', f.errs[0], true); buzz('error'); return; }
   if (!(await needTerms())) { say('#gx-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
+  if (addrOf() !== who) { say('#gx-msg', 'Another wallet was opened, so this offer was not published. Check the form and publish again.', true); return; }
+  // the form as it stands now, not as it was before the terms were read: the
+  // price the amount follows may have run out or moved (#137 review 2)
+  follow();
+  const g = readForm();
+  const fm = g.errs.length ? g.errs[0] : ['total', 'price', 'min', 'max', 'hours', 'ton'].some(k => String(g[k]) !== String(f[k])) ? 'The offer changed while it was being prepared. Check the amounts and publish again.' : '';
+  if (fm) { say('#gx-msg', fm, true); buzz('error'); return; }
   // refused on the cached book: read it again, so the next try sees the pause end
   if (POLICY && POLICY.paused) { say('#gx-msg', pausedMsg(POLICY.paused), true); load(); return; }
   try { localStorage.setItem(tonKey(), f.ton); } catch (e) {}
@@ -1882,16 +1895,17 @@ function drawBook(){
   const box = $('#gx-book');
   const list = BOOK.slice().sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1));
   $('#gx-book-n').textContent = list.length ? list.length + ' live' : '';
-  if (!list.length) { box.innerHTML = '<div class="gx-none">No offers right now. Pull to refresh in a minute, or sell LUNC yourself on the Sell tab.</div>'; return; }
-  box.innerHTML = list.map(function (o) {
+  if (!list.length) { box.innerHTML = '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'; return; }
+  box.innerHTML = list.map(function (o, k) {
     // numbers only: the Worker's data never reaches the page as markup (audit round 3, B2)
     const st = o.maker_stats || {};
     const ans = Math.max(0, Math.floor(Number(st.answered) || 0)), miss = Math.max(0, Math.floor(Number(st.unanswered) || 0));
     const rec = (ans || miss) ? ans + ' of ' + (ans + miss) + ' answered' : 'new seller';
-    return '<div class="gx-item gx-offer">' +
-      '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'LUNC' }) + '</span>' +
-      '<div class="gx-l"><b>1 GRAM = ' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + ' LUNC</b>' +
-        '<span>' + human(o.max_lunc, 6) + ' LUNC available \u00b7 from ' + human(o.min_lunc, 6) + ' \u00b7 ' + rec + '</span></div>' +
+    return '<div class="gx-item gx-offer sx-offer">' +
+      '<div class="gx-l">' + (k === 0 && list.length > 1 ? '<u class="sx-best">Best price</u>' : '') +
+        '<b class="sx-price" data-no-i18n>' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + '</b><em>LUNC per 1 GRAM</em>' +
+        '<div class="sx-meta"><strong data-no-i18n>' + human(o.min_lunc, 6) + ' - ' + human(o.max_lunc, 6) + ' LUNC</strong>' +
+        '<span>' + rec + '</span></div></div>' +
       '<button class="btn solid gx-answer gx-buy-btn" type="button" data-id="' + esc(o.id) + '">Buy</button>' +
     '</div>';
   }).join('');
@@ -2211,7 +2225,8 @@ function relayerDownText(b, timeout){
 function problemOf(id, b){
   if (b.stage !== 'claiming') return b.problem || '';
   const why = b.claimWhy || (/claim the LUNC yourself (now|when)/.test(b.problem || '') ? 'late' : '');
-  const text = why && b.terraTimeout ? (why === 'down' ? relayerDownText(b, b.terraTimeout) : lateClaimText(b, b.terraTimeout, why === 'withheld')) : b.problem || '';
+  let text = why && b.terraTimeout ? (why === 'down' ? relayerDownText(b, b.terraTimeout) : lateClaimText(b, b.terraTimeout, why === 'withheld')) : b.problem || '';
+  if (why === 'down' && selfClaimBtn(id, b)) text = text.replace(' If it stays down, claim the LUNC yourself when the button appears.', ' You can claim the LUNC yourself now.');      // the button is there
   return UNREAD.has(id) ? (text ? text + ' ' : '') + UNREAD_TEXT : text;
 }
 // the relayer is late: the buyer can claim the LUNC with this wallet's own key

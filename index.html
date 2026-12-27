@@ -828,22 +828,29 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 </div>
 
 <!-- ================= GRAM <-> LUNC (maker) ================= -->
-<section class="step wpad" id="st-gram">
-  <div class="p2p-top">
+<section class="step wpad sx" id="st-gram" data-side="buy">
+  <div class="p2p-top sx-top">
     <div class="back" data-go="home"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></div>
-    <h2>GRAM &#8644; LUNC</h2><span class="xc-badge gx-testnet">Testnet</span>
+    <h2>Swap to LUNC</h2><span class="xc-badge gx-testnet">Testnet</span>
+    <div class="sx-net"><button type="button" class="sx-net-b" data-net="tron"><span class="sx-ic" data-sym="USDT"></span><span data-no-i18n>USDT <small>Tron</small></span></button><button type="button" class="sx-net-b on" data-net="gram" aria-current="true"><span class="sx-ic" data-sym="GRAM"></span><span data-no-i18n>GRAM <small>TON</small></span></button></div>
+    <div class="gx-bar sx-bal"><span class="sx-ic" data-sym="LUNC"></span><span class="sx-bal-t"><small>Your LUNC</small><b id="gx-bal">&ndash;</b><i id="gx-me"></i></span><button class="sx-ref" id="gx-refresh" type="button" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg></button><span id="gx-chain" hidden></span></div>
   </div>
-  <p class="gx-intro">Swap GRAM (formerly TON) and LUNC in an atomic swap: no bridge, no custodian. The buyer locks GRAM on TON first; the seller locks LUNC only after checking that lock, and either both sides are paid or both get their coins back.<span class="gx-testnet"> Testnet: rebel-2 and TON testnet, test coins only.</span></p>
-  <div class="gx-bar"><span>Your LUNC on <span id="gx-chain"></span> <b id="gx-bal">&ndash;</b><i id="gx-me"></i></span><button class="dust" id="gx-refresh" type="button">refresh</button></div>
+  <div class="sx-hero"><span class="sx-mark" aria-hidden="true"></span>
+    <div class="sx-pair"><span class="sx-oct"><i class="sx-ic" data-sym="GRAM"></i></span><img src="assets/letters/spike.png" alt=""><span class="sx-oct"><i class="sx-ic" data-sym="LUNC"></i></span></div>
+    <div class="sx-rate"><small>Market rate</small><div class="gx-rates" id="gx-rates"><span>Loading market prices</span></div></div>
+    <ol class="sx-steps" data-side="buy"><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7l11-3v3M16 13.5h.01"/></svg></i><b>You pay GRAM</b><span>The contract holds it</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></i><b>The seller answers</b><span>If not, your money comes back</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><b>You receive LUNC</b><span>Straight to this wallet</span></li></ol><ol class="sx-steps" data-side="sell"><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7l11-3v3M16 13.5h.01"/></svg></i><b>A buyer pays GRAM</b><span>The contract holds it</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></i><b>You confirm</b><span>Your LUNC is locked for them</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><b>You receive GRAM</b><span>To your TON address</span></li></ol>
+  </div>
   <div class="gx-msg" id="gx-notice"></div>
   <div class="gx-msg" id="gx-status"></div>
 
   <div class="gx-tabs"><button class="gx-tab on" type="button" data-tab="buy">Buy LUNC <small>(sell GRAM)</small></button><button class="gx-tab" type="button" data-tab="sell">Sell LUNC <small>(buy GRAM)</small></button></div>
 
-  <div id="gx-pane-buy">
+  <div id="gx-pane-buy" class="sx-cols">
+    <div class="sx-side">
     <div class="gx-hero" id="gx-hero" hidden></div>
+    <div class="sx-pick"><h2>Buy LUNC</h2><p>Choose an offer to see the amount and the fees.</p></div>
     <div class="gx-item gx-tc">
-      <span class="xc-ico gx-deal-ico" id="gx-tc-ico"></span>
+      <span class="xc-ico gx-deal-ico" id="gx-tc-ico" data-sx="GRAM,LUNC"></span>
       <div class="gx-l"><b id="gx-tc-name">TON wallet</b><span id="gx-tc-addr">Pays the GRAM. Not connected.</span></div>
       <button class="btn solid gx-answer" id="gx-tc-btn" type="button">Connect</button>
     </div>
@@ -860,32 +867,18 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
       <p class="gx-hint" id="gx-bb-trust">After you pay, your wallet hands this swap’s secret to the Delfos relayer, which claims your LUNC for you. If it has not after a few minutes, Frontier offers to claim it yourself, which needs a little LUNC for gas. Keep Frontier open until the purchase completes. Terms, section 6.</p>
       <div class="gx-msg" id="gx-bb-msg"></div>
     </div>
-
+    </div>
+    <div class="sx-main">
     <div class="head gx-head" id="gx-buys-head" hidden><h2>Your buys</h2></div>
     <div class="gx-list" id="gx-buys"></div>
     <div class="head gx-head"><h2>Offers</h2><span class="gx-rec" id="gx-book-n"></span></div>
     <div class="gx-list" id="gx-book"></div>
-    <div class="gx-ton"><span>Relayer</span><b id="gx-relay-url"></b><button class="gx-link" id="gx-relay-edit" type="button">change</button></div>
-  </div>
-
-  <div id="gx-pane-sell" hidden>
-
-  <div class="head"><h2>My offers</h2></div>
-  <div class="gx-list" id="gx-offers"></div>
-  <div class="head gx-head"><h2>Active deals</h2><span class="gx-rec" id="gx-record"></span></div>
-  <div class="gx-list" id="gx-takes"></div>
-  <div class="gx-alerts" id="gx-tg-line" hidden>
-    <div class="gx-alerts-l">
-      <b id="gx-tg-label">Telegram alerts</b>
-      <span id="gx-tg-sub">Get a message from the wallet bot when a buyer locks GRAM, or when your LUNC from a buy waits to be claimed, even with the wallet closed.</span>
     </div>
-    <button class="gx-switch" id="gx-tg-btn" type="button" role="switch" aria-checked="false" aria-labelledby="gx-tg-label"><i></i></button>
   </div>
-  <div class="gx-msg" id="gx-tg-msg"></div>
 
-  <div class="head"><h2>New offer</h2></div>
-  <div class="gx-form">
-    <div class="gx-rates" id="gx-rates"><span>Loading market prices</span></div>
+  <div id="gx-pane-sell" class="sx-cols" hidden>
+    <div class="sx-side">
+  <div class="gx-form"><h2>New offer</h2>
     <div class="gx-amt">
       <div class="gx-amt-top"><span>You sell</span><button class="gx-chip" id="gx-max-btn" type="button">Max</button></div>
       <div class="gx-amt-in"><input type="text" id="gx-sell" inputmode="decimal" autocomplete="off" placeholder="0">
@@ -925,27 +918,56 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
     <p class="gx-duty" id="gx-duty2"></p>
     <div class="gx-msg" id="gx-msg"></div>
   </div>
+    </div>
+    <div class="sx-main">
+    <div class="sx-deals">
+  <div class="head gx-head"><h2>Active deals</h2><span class="gx-rec" id="gx-record"></span></div>
+  <div class="gx-list" id="gx-takes"></div>
+    </div>
+    <div class="sx-mine">
+  <div class="head"><h2>My offers</h2></div>
+  <div class="gx-list" id="gx-offers"></div>
+  <div class="gx-alerts" id="gx-tg-line" hidden>
+    <div class="gx-alerts-l">
+      <b id="gx-tg-label">Telegram alerts</b>
+      <span id="gx-tg-sub">Get a message from the wallet bot when a buyer locks GRAM, or when your LUNC from a buy waits to be claimed, even with the wallet closed.</span>
+    </div>
+    <button class="gx-switch" id="gx-tg-btn" type="button" role="switch" aria-checked="false" aria-labelledby="gx-tg-label"><i></i></button>
   </div>
+  <div class="gx-msg" id="gx-tg-msg"></div>
+    </div>
+    </div>
+  </div>
+  <details class="sx-how"><summary>How the swap works</summary><ol class="sx-steps" data-side="buy"><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7l11-3v3M16 13.5h.01"/></svg></i><b>You pay GRAM</b><span>The contract holds it</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></i><b>The seller answers</b><span>If not, your money comes back</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><b>You receive LUNC</b><span>Straight to this wallet</span></li></ol><ol class="sx-steps" data-side="sell"><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7l11-3v3M16 13.5h.01"/></svg></i><b>A buyer pays GRAM</b><span>The contract holds it</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></i><b>You confirm</b><span>Your LUNC is locked for them</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><b>You receive GRAM</b><span>To your TON address</span></li></ol></details>
+  <details class="sx-how sx-adv"><summary>Swap settings</summary><div class="gx-ton"><span>Relayer</span><b id="gx-relay-url"></b><button class="gx-link" id="gx-relay-edit" type="button">change</button></div></details>
   <p class="gx-terms-line">Swaps follow the <a href="terms.html" id="gx-terms-link">Terms of Use</a>, version <span id="gx-terms-ver"></span>.</p>
+  <p class="gx-terms-line gx-testnet">Testnet: rebel-2 and TON testnet, test coins only.</p>
 </section>
 
 <!-- ================= USDT <-> LUNC (tron-swap.js) =================
      The seller's side: offers for USDT on Tron, answered with a LUNC lock on
      Terra after the buyer's Tron lock is checked on Tron. The buyer pays from
      a Tron wallet (TronLink, WalletConnect): next update. -->
-<section class="step wpad" id="st-tron">
-  <div class="p2p-top">
+<section class="step wpad sx" id="st-tron" data-side="buy">
+  <div class="p2p-top sx-top">
     <div class="back" data-go="home"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></div>
-    <h2>USDT &#8644; LUNC</h2><span class="xc-badge gx-testnet">Testnet</span>
+    <h2>Swap to LUNC</h2><span class="xc-badge gx-testnet">Testnet</span>
+    <div class="sx-net"><button type="button" class="sx-net-b on" data-net="tron" aria-current="true"><span class="sx-ic" data-sym="USDT"></span><span data-no-i18n>USDT <small>Tron</small></span></button><button type="button" class="sx-net-b" data-net="gram"><span class="sx-ic" data-sym="GRAM"></span><span data-no-i18n>GRAM <small>TON</small></span></button></div>
+    <div class="gx-bar sx-bal"><span class="sx-ic" data-sym="LUNC"></span><span class="sx-bal-t"><small>Your LUNC</small><b id="tr-bal">&ndash;</b><i id="tr-me"></i></span><button class="sx-ref" id="tr-refresh" type="button" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg></button><span id="tr-chain" hidden></span></div>
   </div>
-  <p class="gx-intro">Swap USDT on Tron and LUNC in an atomic swap: no bridge, no custodian. The buyer locks USDT on Tron first; the seller locks LUNC only after checking that lock on Tron, and either both sides are paid or both get their coins back.<span class="gx-testnet"> Testnet: rebel-2 and Tron Nile, test coins only.</span></p>
-  <div class="gx-bar"><span>Your LUNC on <span id="tr-chain"></span> <b id="tr-bal">&ndash;</b><i id="tr-me"></i></span><button class="dust" id="tr-refresh" type="button">refresh</button></div>
+  <div class="sx-hero"><span class="sx-mark" aria-hidden="true"></span>
+    <div class="sx-pair"><span class="sx-oct"><i class="sx-ic" data-sym="USDT"></i></span><img src="assets/letters/spike.png" alt=""><span class="sx-oct"><i class="sx-ic" data-sym="LUNC"></i></span></div>
+    <div class="sx-rate"><small>Market rate</small><div class="gx-rates" id="tr-rates"><span>Loading market prices</span></div></div>
+    <ol class="sx-steps" data-side="buy"><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7l11-3v3M16 13.5h.01"/></svg></i><b>You pay USDT</b><span>The contract holds it</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></i><b>The seller answers</b><span>If not, your money comes back</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><b>You receive LUNC</b><span>Straight to this wallet</span></li></ol><ol class="sx-steps" data-side="sell"><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7l11-3v3M16 13.5h.01"/></svg></i><b>A buyer pays USDT</b><span>The contract holds it</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></i><b>You confirm</b><span>Your LUNC is locked for them</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><b>You receive USDT</b><span>To your Tron address</span></li></ol>
+  </div>
   <div class="gx-msg" id="tr-notice"></div>
   <div class="gx-msg" id="tr-status"></div>
 
   <div class="gx-tabs"><button class="gx-tab tr-tab on" type="button" data-ttab="buy">Buy LUNC <small>(pay USDT)</small></button><button class="gx-tab tr-tab" type="button" data-ttab="sell">Sell LUNC <small>(get USDT)</small></button></div>
 
-  <div id="tr-pane-buy">
+  <div id="tr-pane-buy" class="sx-cols">
+    <div class="sx-side">
+    <div class="sx-pick"><h2>Buy LUNC</h2><p>Choose an offer to see the amount and the fees.</p></div>
     <!-- the buyer (tron-buy.js): a Tron wallet pays the USDT, this wallet receives the LUNC -->
     <div class="gx-item gx-tc" id="tr-tw">
       <span class="xc-ico gx-deal-ico" id="tr-next-ico"></span>
@@ -975,22 +997,18 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
       <p class="gx-hint">If more spending approval is needed, your Tron wallet will ask you to authorize the swap contract to spend USDT. You then confirm the lock. Frontier checks the seller&rsquo;s LUNC lock and sends this swap&rsquo;s secret to the Delfos relayer. It collects your LUNC and pays the seller. Keep Frontier open until the purchase is complete.</p>
       <div class="gx-msg" id="tr-bb-msg"></div>
     </div>
-
+    </div>
+    <div class="sx-main">
     <div class="head gx-head" id="tr-buys-head" hidden><h2>Your buys</h2></div>
     <div class="gx-list" id="tr-buys"></div>
     <div class="head gx-head"><h2>Offers</h2><span class="gx-rec" id="tr-book-n" data-i18n-scope="book"></span></div>
     <div class="gx-list" id="tr-book"></div>
+    </div>
   </div>
 
-  <div id="tr-pane-sell" hidden>
-  <div class="head"><h2>My offers</h2></div>
-  <div class="gx-list" id="tr-offers"></div>
-  <div class="head gx-head"><h2>Active deals</h2><span class="gx-rec" id="tr-record"></span></div>
-  <div class="gx-list" id="tr-takes"></div>
-
-  <div class="head"><h2>New offer</h2></div>
-  <div class="gx-form">
-    <div class="gx-rates" id="tr-rates"><span>Loading market prices</span></div>
+  <div id="tr-pane-sell" class="sx-cols" hidden>
+    <div class="sx-side">
+  <div class="gx-form"><h2>New offer</h2>
     <div class="gx-amt">
       <div class="gx-amt-top"><span>You sell</span><button class="gx-chip" id="tr-max-btn" type="button">Max</button></div>
       <div class="gx-amt-in"><input type="text" id="tr-sell" inputmode="decimal" autocomplete="off" placeholder="0">
@@ -1029,8 +1047,23 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
     <p class="gx-duty">Once the buyer locks USDT, lock the LUNC you are selling within the response period. If you miss the deadline, the request counts as unanswered against your offers. When the buyer claims the LUNC, the Delfos relayer releases the USDT to your Tron address.</p>
     <div class="gx-msg" id="tr-msg"></div>
   </div>
+    </div>
+    <div class="sx-main">
+    <div class="sx-deals">
+  <div class="head gx-head"><h2>Active deals</h2><span class="gx-rec" id="tr-record"></span></div>
+  <div class="gx-list" id="tr-takes"></div>
+    </div>
+    <div class="sx-mine">
+  <div class="head"><h2>My offers</h2></div>
+  <div class="gx-list" id="tr-offers"></div>
+
+    </div>
+    </div>
   </div>
+  <details class="sx-how"><summary>How the swap works</summary><ol class="sx-steps" data-side="buy"><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7l11-3v3M16 13.5h.01"/></svg></i><b>You pay USDT</b><span>The contract holds it</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></i><b>The seller answers</b><span>If not, your money comes back</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><b>You receive LUNC</b><span>Straight to this wallet</span></li></ol><ol class="sx-steps" data-side="sell"><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7l11-3v3M16 13.5h.01"/></svg></i><b>A buyer pays USDT</b><span>The contract holds it</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></i><b>You confirm</b><span>Your LUNC is locked for them</span></li><li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><b>You receive USDT</b><span>To your Tron address</span></li></ol></details>
+
   <p class="gx-terms-line">Swaps follow the <a href="terms.html">Terms of Use</a>.</p>
+  <p class="gx-terms-line gx-testnet">Testnet: rebel-2 and Tron Nile, test coins only.</p>
 </section>
 
 <!-- A buyer is waiting: shown over any screen. -->
@@ -1053,7 +1086,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
       <button class="sw-x" id="gx-sheet-x" type="button">Cancel</button></div>
     <div class="gx-sheet-body" id="gx-sheet-body">
       <p class="gx-sheet-note" id="gx-sheet-note">A signed message, not a transaction: it moves no funds. This is exactly what will be signed.</p>
-      <div class="p2p-lines" id="gx-lines"></div>
+      <div class="p2p-lines" id="gx-lines" data-i18n-scope="sheet"></div>
       <details class="gx-raw"><summary>Signed text</summary><pre id="gx-signed"></pre></details>
     </div>
     <div class="gx-sheet-foot">
@@ -1472,6 +1505,7 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
 <script type="module" src="assets/js/dealwin.js"></script>
 <script type="module" src="assets/js/tron-swap.js"></script>
 <script type="module" src="assets/js/tron-buy.js"></script>
+<script type="module" src="assets/js/swapscreen.js"></script>
 <script type="module" src="assets/js/incoming.js"></script>
 <script type="module" src="assets/js/token.js"></script>
 <script type="module" src="assets/js/defi.js"></script>

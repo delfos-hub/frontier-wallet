@@ -4009,6 +4009,8 @@ html.dk .nt-card{justify-content:flex-end;padding:24px 40px 0}
   background:var(--rim);padding:1.5px;animation:sw-up .24s cubic-bezier(.2,.9,.3,1) both;
   clip-path:polygon(var(--c) 0,calc(100% - var(--c)) 0,100% var(--c),100% calc(100% - var(--c)),calc(100% - var(--c)) 100%,var(--c) 100%,0 calc(100% - var(--c)),0 var(--c))}
 html.dk .dw-in{--c:22px;margin:auto}
+/* the rail is put away while the window is open: the window covers its place too */
+html.dk .sw-sheet.dw{left:0!important}
 .dw-in.t-ok{--rim:linear-gradient(180deg,#00FFB0,#1E4A52 50%,#1FA9D6)}
 .dw-in.t-warn{--rim:linear-gradient(180deg,#F0CF52,#4A4230 50%,#8D78FF)}
 .dw-c{background:linear-gradient(180deg,#171C46,#0D1230 60%,#0B1B33);padding:16px 20px 22px;box-sizing:border-box;
@@ -4037,7 +4039,7 @@ html.dk .dw-c{padding:22px 34px 32px}
 .dw-in.t-ok .dw-oct.big svg{stroke:var(--green)}
 .dw-steps{list-style:none;margin:0;padding:0;display:flex}
 .dw-steps li{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;font-weight:600;text-align:center;color:#9FB2D6}
-.dw-steps li::before{content:'';position:absolute;top:13px;right:50%;width:100%;height:2px;background:#3A4A72}
+.dw-steps li::before{content:'';position:absolute;top:13px;right:calc(50% + 14px);width:calc(100% - 28px);height:2px;background:#3A4A72}
 .dw-steps li:first-child::before{content:none}
 .dw-steps li.ok::before,.dw-steps li.now::before{background:var(--green)}
 .dw-steps i{position:relative;width:28px;height:28px;display:grid;place-items:center;background:#3A4A72;
@@ -4100,3 +4102,184 @@ html.dk body.has-deal .to-top{bottom:92px}
 .dw-more>span:first-of-type{flex:1;min-width:0}
 .dw-more b{font:700 18px 'Rajdhani','Exo 2',sans-serif;color:#F0CF52;font-variant-numeric:tabular-nums}
 .dw-more:focus-visible{outline:2px solid #69eaff;outline-offset:-3px}
+
+/* ══ the swap screens: USDT on Tron and GRAM on TON (swapscreen.js) ══ */
+/* each network in its own light, as on Home: Tron red, TON blue */
+#st-tron{--n1:#FF4D5E;--n2:#6B2140;--on:linear-gradient(90deg,#D3263A,#8A2BB8);--deep:linear-gradient(120deg,#421224,#20103A 48%,#0D1230);--soft:linear-gradient(180deg,#251235,#110F2C 60%,#0D1230);--glow:rgba(255,45,64,.2)}
+#st-gram{--n1:#2FB4FF;--n2:#1E4A80;--on:linear-gradient(90deg,#0A7FCB,#4A48D8);--deep:linear-gradient(120deg,#0A3157,#141C4C 48%,#0D1230);--soft:linear-gradient(180deg,#0F2348,#0D1534 60%,#0D1230);--glow:rgba(0,152,234,.2)}
+.step.sx::before{content:"";position:absolute;z-index:-1;left:0;right:0;top:0;height:420px;background:radial-gradient(50% 50% at 50% 30%,var(--glow),transparent);pointer-events:none}
+.sx [hidden]{display:none!important}
+.sx .sx-ic{display:grid;place-items:center;flex:none;font-style:normal}
+.sx .sx-ic .sym{width:24px;height:24px;font-size:10px}
+.sx-top.p2p-top{flex-wrap:wrap;gap:12px;margin:0 0 14px}
+.sx-top h2{font-size:22px!important}
+.sx-top .xc-badge{margin-left:0!important}
+.sx .sx-net{order:3;flex:1 1 100%;display:flex;gap:4px;padding:4px;background:#0B1030;clip-path:polygon(11px 0,calc(100% - 11px) 0,100% 11px,100% calc(100% - 11px),calc(100% - 11px) 100%,11px 100%,0 calc(100% - 11px),0 11px)}
+.sx-net-b{flex:1;min-height:44px;border:0;background:none;display:flex;align-items:center;justify-content:center;gap:10px;font:700 15px 'Exo 2',system-ui,sans-serif;color:#9FB2D6;cursor:pointer;clip-path:polygon(8px 0,calc(100% - 8px) 0,100% 8px,100% calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,0 calc(100% - 8px),0 8px)}
+.sx-net-b.on{background:var(--on);color:#fff}
+.sx .sx-bal{flex:1 1 100%;margin:0;gap:10px;justify-content:flex-start;color:#9FB2D6}
+.sx-ref{margin-left:auto}
+.sx-bal-t{display:flex;flex-direction:column;align-items:flex-start;line-height:1.2}
+.sx-bal-t small{font-size:12px;font-weight:600}
+.sx .sx-bal b{margin:0;font:700 20px 'Rajdhani','Exo 2',sans-serif;color:#fff;white-space:nowrap}
+.sx .sx-bal i:not(.sx-ic){display:none}
+.sx-ref{width:44px;height:44px;margin-right:-10px;padding:0;border:0;background:none;display:grid;place-items:center;cursor:pointer;color:#9FB2D6}
+.sx-ref svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sx-ref:hover{color:#fff}
+/* a panel: the rim is the box, the inside lies on it */
+.sx :is(.sx-hero,.gx-form,.gx-buybox,.sx-pick,.gx-hero,.sx-empty,.gx-item,.gx-amt,.gx-alerts,.tr-wc){--c:16px;--rim:linear-gradient(180deg,var(--n1),var(--n2) 45%,#7B5CFF);--in:var(--soft);position:relative;isolation:isolate;overflow:visible;border:0;border-radius:0;box-shadow:none;background:var(--rim);
+  clip-path:polygon(var(--c) 0,calc(100% - var(--c)) 0,100% var(--c),100% calc(100% - var(--c)),calc(100% - var(--c)) 100%,var(--c) 100%,0 calc(100% - var(--c)),0 var(--c))}
+.sx :is(.sx-hero,.gx-form,.gx-buybox,.sx-pick,.gx-hero,.sx-empty,.gx-item,.gx-amt,.gx-alerts,.tr-wc)::before{content:'';position:absolute;inset:1.5px;z-index:-1;background:var(--in);clip-path:inherit}
+.sx :is(.gx-item,.gx-amt,.gx-alerts,.tr-wc){--c:12px;--rim:#26315E;--in:#0A0E28}
+.sx .gx-amt:focus-within{--rim:#7B5CFF}
+.sx .sx-hero{--in:var(--deep);display:flex;align-items:center;gap:16px;padding:12px 16px;margin-bottom:10px}
+.sx-mark{position:absolute;z-index:-1;right:-20px;top:50%;width:190px;height:190px;margin-top:-95px;opacity:.2;pointer-events:none;-webkit-mask:linear-gradient(90deg,transparent,#000);mask:linear-gradient(90deg,transparent,#000)}
+.sx-mark svg{display:block;width:100%;height:100%}
+.sx-mark svg>path:first-child{fill:none}
+.sx-net small{font-size:12px;font-weight:600;opacity:.8;margin-left:3px}
+.sx-pair{display:flex;align-items:center;gap:4px;flex:none}
+.sx-pair>img{width:10px;height:76px}
+.sx-oct{width:48px;height:48px;padding:2px;box-sizing:border-box;background:linear-gradient(180deg,var(--n1),#7B5CFF);clip-path:polygon(30% 0,70% 0,100% 30%,100% 70%,70% 100%,30% 100%,0 70%,0 30%)}
+.sx .sx-oct>i{width:100%;height:100%;background:linear-gradient(180deg,#0A0D26,#141A44);clip-path:polygon(30% 0,70% 0,100% 30%,100% 70%,70% 100%,30% 100%,0 70%,0 30%)}
+.sx .sx-oct .sym{width:28px;height:28px}
+.sx-rate{min-width:0}
+.sx-rate small{font-size:13px;font-weight:600;color:#9FB2D6}
+.sx .gx-rates{margin:2px 0 0;padding:0;border:0;gap:4px}
+.sx .gx-rates b{font-size:20px;line-height:1.15;white-space:nowrap}
+.sx .gx-rates span{font-size:13px;color:#9FB2D6}
+.sx-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px}
+.sx[data-side="buy"] .sx-steps[data-side="sell"],.sx[data-side="sell"] .sx-steps[data-side="buy"]{display:none!important}
+.sx-hero>.sx-steps{display:none}
+.sx-steps li{display:grid;grid-template-columns:44px 1fr;column-gap:12px;align-items:center}
+.sx-steps i{grid-row:1/3;width:44px;height:44px;display:grid;place-items:center;position:relative;isolation:isolate;background:linear-gradient(180deg,var(--n1),#7B5CFF);clip-path:polygon(30% 0,70% 0,100% 30%,100% 70%,70% 100%,30% 100%,0 70%,0 30%)}
+.sx-steps i::before{content:'';position:absolute;inset:2px;z-index:-1;background:linear-gradient(180deg,#0A0D26,#141A44);clip-path:inherit}
+.sx-steps svg{width:22px;height:22px;fill:none;stroke:#C9BEFF;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sx-steps b{align-self:end;font-size:15px;color:#fff}.sx-steps span{align-self:start;font-size:13px;color:#9FB2D6}
+.sx-how{margin:4px 4px 10px;font-size:14px;color:#C6D3EE}
+.sx-how summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;list-style:none;font-weight:600;color:#fff}
+.sx-how summary::-webkit-details-marker{display:none}
+.sx-how summary::after,.sx .gx-more summary::after{content:'';width:8px;height:8px;margin:-4px 6px 0 0;border:solid #9FB2D6;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.sx-how[open] summary::after,.sx .gx-more[open] summary::after{transform:rotate(-135deg);margin-top:4px}
+.sx-how .gx-ton{margin:0 0 10px;flex-wrap:wrap}.sx-how .gx-ton b{overflow-wrap:anywhere}
+.sx .gx-msg:empty{min-height:0;margin:0}
+/* what comes and goes has its place kept: nothing under it moves when it is
+   read, or when the switch goes from one swap to the other */
+.sx :is(#gx-status,#tr-status){min-height:20px!important;margin:0 4px 10px!important;line-height:20px}
+.sx .gx-rates{min-height:46px}
+@media (max-width:360px){.sx .gx-rates{min-height:61px}}
+.sx :is(#gx-book,#tr-book):empty{min-height:256px;background:#0A0E28;opacity:.6;clip-path:polygon(12px 0,calc(100% - 12px) 0,100% 12px,100% calc(100% - 12px),calc(100% - 12px) 100%,12px 100%,0 calc(100% - 12px),0 12px);animation:sxWait 1.4s ease-in-out infinite alternate}
+@keyframes sxWait{to{opacity:.95}}
+@media (prefers-reduced-motion:reduce){.sx :is(#gx-book,#tr-book):empty{animation:none}}
+.sx .gx-tabs{margin:0 0 16px;border:0;border-radius:0;background:#0B1030;clip-path:polygon(11px 0,calc(100% - 11px) 0,100% 11px,100% calc(100% - 11px),calc(100% - 11px) 100%,11px 100%,0 calc(100% - 11px),0 11px)}
+.sx .gx-tab{min-height:44px;font-size:15px;border-radius:0;color:#9FB2D6;clip-path:polygon(8px 0,calc(100% - 8px) 0,100% 8px,100% calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,0 calc(100% - 8px),0 8px)}
+.sx .gx-tab small{display:block;margin-top:1px;font-size:12px;font-weight:500;opacity:.85}
+.sx .gx-tab.on{background:var(--on);color:#fff}
+.sx-cols{display:flex;flex-direction:column;gap:16px}
+.sx :is(.sx-side,.sx-main){min-width:0}
+/* a phone: my deals, the form, my offers */
+[id$="-pane-sell"].sx-cols>.sx-main{display:contents}
+.sx-deals{order:-1}
+.sx h2{font-size:20px;font-weight:700;color:#fff}
+.sx .head{margin:0 0 12px}
+.sx .gx-rec{font-size:13px;font-weight:600;color:#9FB2D6;text-align:right}
+.sx .gx-head h2{white-space:nowrap}
+.sx .gx-list{gap:12px;margin-bottom:20px}
+.sx .gx-none{margin:0;font-size:14px;line-height:1.45;color:#9FB2D6}
+.sx :is(.gx-form,.gx-buybox){padding:20px 18px 22px;margin:0}
+.sx .gx-form>h2{margin:0 0 16px}
+.sx .sx-pick{display:none}
+.sx .gx-item{padding:14px 16px;gap:14px;align-items:center}
+.sx .gx-l{font-size:14px;color:#C6D3EE}
+.sx .gx-l span{font-size:13px;color:#9FB2D6}
+.sx .gx-l em{font-style:normal;font-size:13px;color:#9FB2D6;margin-left:8px;white-space:nowrap}
+.sx .sx-price{font:700 28px/1 'Rajdhani','Exo 2',sans-serif;color:#fff}
+.sx-best{display:table;margin:0 0 8px;padding:3px 10px;font-size:12px;font-weight:700;text-decoration:none;color:#08111E;background:var(--green);clip-path:polygon(5px 0,calc(100% - 5px) 0,100% 5px,100% calc(100% - 5px),calc(100% - 5px) 100%,5px 100%,0 calc(100% - 5px),0 5px)}
+.sx .sx-offer:has(.sx-best),.sx .sx-offer.sel{--rim:#5B49C9}
+.sx .sx-offer.sel{--rim:linear-gradient(180deg,var(--n1),#7B5CFF)}
+.sx-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:10px;font-size:14px}
+.sx-meta strong{font-weight:600;color:#fff}.sx .sx-meta span{display:inline;margin:0;font-size:14px}
+.sx-bar{display:block;height:6px;margin:12px 0 8px;background:#1A2150;clip-path:polygon(3px 0,calc(100% - 3px) 0,100% 3px,100% calc(100% - 3px),calc(100% - 3px) 100%,3px 100%,0 calc(100% - 3px),0 3px)}
+.sx-bar i{display:block;height:100%;background:linear-gradient(90deg,#7B5CFF,#1FA9D6)}
+.sx .tr-own{--rim:rgba(0,255,176,.45)}
+.sx .sx-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:40px 24px;text-align:center}
+.sx-empty b{font-size:21px;color:#fff}.sx-empty span{max-width:380px;font-size:15px;color:#C6D3EE}
+.sx .sx-empty .btn{width:auto;margin:12px 0 0;padding:0 24px}
+.sx .btn.solid,.sx .btn.gx-answer,.sx .tr-wc .btn{border:0;border-radius:0;box-shadow:none;clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 10px,100% calc(100% - 10px),calc(100% - 10px) 100%,10px 100%,0 calc(100% - 10px),0 10px)}
+.sx .btn.solid{min-height:52px;font-size:16px;font-weight:700;background:linear-gradient(90deg,#5B3DF0,#7B5CFF 55%,#4A78F0);color:#fff}
+.sx .btn.solid:disabled{background:#1A2150;color:#9FB2D6;opacity:1}
+.sx .gx-item .gx-answer{min-height:44px;padding:0 18px;font-size:15px;border-radius:0}
+.sx .gx-item .gx-answer:not(.solid){background:#1A2150;color:#DCE6FF}
+.sx .gx-item .dust{min-height:44px;padding:0 16px;border:0;border-radius:0;background:#1A2150;color:#DCE6FF;font-size:14px;font-weight:700;clip-path:polygon(9px 0,calc(100% - 9px) 0,100% 9px,100% calc(100% - 9px),calc(100% - 9px) 100%,9px 100%,0 calc(100% - 9px),0 9px)}
+.sx .sx-offer.sel .gx-answer{background:#1A2150;color:#DCE6FF}
+.sx .gx-tc{flex-wrap:wrap;margin-bottom:14px}
+.sx .gx-tc .gx-l{flex:1 1 calc(100% - 70px)}
+.sx .gx-tc .xc-ico{min-width:43px;min-height:26px}
+.sx .gx-tc .tr-tw-btns{flex-wrap:wrap}
+.sx .gx-amt{padding:14px 16px}
+.sx .gx-amt-top{font-size:13px;letter-spacing:0;text-transform:none;font-weight:600;color:#9FB2D6}
+.sx .gx-mkt{font-size:13px;color:#9FB2D6}
+.sx .gx-amt-in input[type=text]{font-size:34px;line-height:1.1}
+.sx .gx-tok{border:0;background:none;padding:0;font-size:15px}
+.sx .gx-swap-ico{margin:-8px 0;pointer-events:none}
+.sx .gx-swap-ico svg{border:0;border-radius:0;background:#1A2150;stroke:#C9BEFF;clip-path:polygon(30% 0,70% 0,100% 30%,100% 70%,70% 100%,30% 100%,0 70%,0 30%)}
+.sx .gx-chip{min-height:40px;padding:0 16px;border:0;border-radius:0;background:#1A2150;color:#DCE6FF;font-size:14px;font-weight:700;clip-path:polygon(8px 0,calc(100% - 8px) 0,100% 8px,100% calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,0 calc(100% - 8px),0 8px)}
+.sx .gx-chip.on{background:#4B38C4;color:#fff}
+.sx .gx-amt-top .gx-chip{min-height:32px;padding:0 12px;font-size:13px;letter-spacing:0;clip-path:polygon(6px 0,calc(100% - 6px) 0,100% 6px,100% calc(100% - 6px),calc(100% - 6px) 100%,6px 100%,0 calc(100% - 6px),0 6px)}
+.sx .gx-ton{font-size:14px;color:#9FB2D6}
+.sx .gx-link{min-height:32px;font-size:14px;font-weight:600;color:#7BE7FF}
+.sx .field label,.sx .gx-more label{font-size:13px;letter-spacing:0;text-transform:none;font-weight:600;color:#9FB2D6}
+.sx .field input{border-radius:0;border:1px solid #2B3A6B;background:#0A0E28;font-size:15px}
+.sx .gx-more{font-size:14px}
+.sx .gx-more summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;font-weight:600;color:#fff}
+.sx .gx-more summary::before{content:none}
+.sx .gx-sum{border-radius:0;gap:10px}
+/* the refund's review takes the width of the card, under the deal it is about */
+.sx .gx-deal:has(>.tr-review){flex-wrap:wrap;cursor:default}
+.sx .gx-deal>.tr-review{flex:1 0 100%;margin-top:4px;padding-top:14px;border-top:1px solid rgba(140,160,255,.16)}
+.sx .gx-deal>.tr-review .gx-answer{width:100%;margin-top:4px}
+.sx .gx-deal>.tr-review .gx-link{align-self:center;margin:0 auto;min-height:44px;padding:0 18px}
+@media (max-width:480px){.sx .gx-deal>.tr-review>div{flex-direction:column;gap:2px}.sx .gx-deal>.tr-review>div b{text-align:left}}
+.sx .gx-sum div{padding:0;background:none;font-size:14px}.sx .gx-sum span{color:#9FB2D6}.sx .gx-sum b{color:#fff;overflow-wrap:anywhere}
+.sx .gx-hint{font-size:13px!important;line-height:1.5;color:#9FB2D6}
+.sx .gx-duty{margin:12px 0 0;font-size:13px;color:#9FB2D6}
+.sx .gx-alerts-l span{font-size:13px;color:#9FB2D6}
+/* the deal's window has the steps; the row says where it stands */
+#st-tron .gx-list .gx-steps{display:none}
+#st-tron .gx-deal{cursor:pointer}
+.sx .gx-terms-line{margin:14px 8px 6px;font-size:13px;color:#9FB2D6}
+.sx :is(button,summary,a,input):focus-visible{outline:2px solid #69eaff;outline-offset:-3px}
+.sx .gx-amt-in input:focus-visible{outline:0}      /* its box lights up instead */
+/* the rate takes two lines in one network and three in the other: same height, so the switch moves nothing */
+@media (max-width:480px){.sx .sx-hero{min-height:115px}}
+@media (max-width:374px){.sx .gx-rates b{font-size:16px}.sx .sx-pair>img{height:60px}.sx-oct{width:40px;height:40px}.sx .sx-oct .sym{width:23px;height:23px}.sx .sx-hero{gap:10px;padding:10px 12px}.sx .sx-price{font-size:25px}.sx .gx-item{padding:12px;gap:10px}.sx .gx-item .gx-answer{padding:0 14px}.sx-top h2{font-size:19px!important}}
+/* a computer: one bar on top, the form on the left, the lists on the right */
+html.dk :is(#st-gram,#st-tron){max-width:min(1160px,calc(100vw - 80px))!important}
+html.dk .sx-top.p2p-top{display:grid;grid-template-columns:auto auto minmax(0,1fr) 300px 300px;margin-bottom:22px}
+html.dk .sx-top h2{font-size:26px!important;white-space:nowrap}
+html.dk .sx .sx-net{order:0;grid-column:4;grid-row:1}
+html.dk .sx-top .xc-badge{justify-self:start}
+html.dk .sx .sx-bal{grid-column:5;grid-row:1;justify-self:end}html.dk .sx-ref{margin-left:0}html.dk .sx .sx-bal b{font-size:22px}
+html.dk .sx .sx-hero{--c:20px;gap:26px;padding:20px 28px;margin-bottom:12px}
+html.dk .sx-oct{width:64px;height:64px}html.dk .sx .sx-oct .sym{width:37px;height:37px}html.dk .sx-pair>img{width:12px;height:104px}
+html.dk .sx-rate{flex:0 0 272px}
+html.dk .sx-mark{right:auto;left:150px;width:330px;height:330px;margin-top:-165px;opacity:.16}
+html.dk .sx .gx-rates{min-height:56px}
+html.dk .sx .gx-rates b{font-size:28px;white-space:nowrap}
+html.dk .sx-hero>.sx-steps{display:flex;flex:1;flex-direction:row;gap:10px;padding-left:26px;border-left:1px solid #2B3A6B}
+html.dk .sx-hero .sx-steps li{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;font-size:14px}
+html.dk .sx-hero .sx-steps b,html.dk .sx-hero .sx-steps span{align-self:center}
+html.dk .sx-hero .sx-steps b{margin-top:4px}
+html.dk .sx-hero .sx-steps li+li::before{content:'';position:absolute;top:21px;right:calc(50% + 34px);width:calc(100% - 68px);max-width:60px;height:2px;background:#3A4A72}
+html.dk .sx-how:not(.sx-adv){display:none}
+html.dk .sx .gx-tabs{width:440px;margin:0 auto 22px;box-sizing:border-box}
+html.dk .sx-how.sx-adv{max-width:440px;margin:10px auto}
+@media (min-width:1080px){
+  html.dk .sx-cols{display:grid;grid-template-columns:440px minmax(0,1fr);gap:24px;align-items:start}
+  html.dk [id$="-pane-sell"].sx-cols>.sx-main{display:block}
+  html.dk .sx:not(.sx-picked) .sx-pick{display:flex;flex-direction:column;gap:6px;padding:22px 24px;margin-bottom:14px}
+  html.dk .sx-pick h2{margin:0}html.dk .sx-pick p{margin:0;font-size:15px;line-height:1.45;color:#C6D3EE}
+  html.dk .sx .sx-offer .gx-l,html.dk .sx .tr-offer .gx-l{padding:2px 4px}
+  html.dk .sx .sx-best{float:none;display:inline-block;margin:0 12px 6px 0;vertical-align:middle}
+  html.dk .sx .sx-price{font-size:32px;vertical-align:middle}
+  html.dk .sx .sx-empty,html.dk .sx :is(#gx-book,#tr-book):empty{min-height:300px}
+}
