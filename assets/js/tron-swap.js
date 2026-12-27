@@ -1178,10 +1178,11 @@ async function lookAtTron(id, me){
   if (err) throw err;
   return st;
 }
-// Home, the list and the window are painted from it together
+// Home, the list and the window are painted from it together, the list also
+// while its tab is closed
 function paintSeen(){
   paintWaiting();
-  if ($('#st-tron').classList.contains('on')) drawTakes(); else feedDeals();
+  drawTakes();
 }
 async function seeOnTron(list, me){
   const ask = list.filter(t => SEEN_ON_TRON[t.lock_id] !== 'open' && !OVER.includes(SEEN_ON_TRON[t.lock_id]));

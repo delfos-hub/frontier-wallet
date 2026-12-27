@@ -1014,6 +1014,13 @@ group('#139 review: the seller\u2019s views move together, and an end stays');
   };
   const none = x => !x.win && !x.list && !x.home;
   for (const end of ['refunded', 'claimed']) {
+    const w = world(); await w.E.M.loadPolicy(); await w.E.M.watchTakes(); w.E.M.drawTakes(); await flush();
+    const tab = w.E.P.el('st-tron').classList; tab.remove('on');
+    const before = w.all(); w.solid = end;
+    await w.E.M.answerTake(w.t); await flush();
+    ok(end + ' found by the click with the Tron tab closed: the three views at once, no repaint asked', before.list && none(w.all()), JSON.stringify([before, w.all()]));
+  }
+  for (const end of ['refunded', 'claimed']) {
     const w = world(); w.E.P.el('st-tron').classList.add('on');
     await w.E.M.loadPolicy(); await w.E.M.watchTakes(); await flush();
     ok('open: the window, the list and Home invite', w.all().win && w.all().list && w.all().home, JSON.stringify(w.all()));

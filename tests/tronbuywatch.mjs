@@ -24,6 +24,10 @@ const A = 'terra1' + 'a'.repeat(38);
 const BUYER_TRON = 'TLJpMBDgaXN7XufujoNFEwB4kjfKQgoM4N', MY_TRON = 'TWmetQX33vzLWBf4N8JwdnQYPri4ydNtWD';
 const FEE_TO = 'TKsU8iuie9RWvysdNEmPbXH4c5L9ozzJLp', RELAYER = 'TG8HLGQcipX7tYXf5hDFf2oCazjFahTrBp', HTLC = 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1', HTLC_NEW = 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j';
 const ID = 'f8e4f2127e39875b9d8b96151dbdee8742c065a67d7a7afbaa512bfc5b19ff84';
+// one time for the whole suite, moved only by the tests: the limits checked here
+// are one second wide, and a real clock can pass a second inside a test
+let clockMs = Math.floor(Date.now() / 1000) * 1000;
+Date.now = () => clockMs;
 const t0 = () => Math.floor(Date.now() / 1000);
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 const KEY = 'fw:tron:buys:testnet:' + A;
@@ -1305,7 +1309,7 @@ group('audit C023 and C024: the buyer’s own claim, reviewed before any estimat
 group('#105 review: the claim is checked again after the last wait, and goes out from the reviewed account');
 {
   const ME = A, OTHER = 'terra1' + 'y'.repeat(38);
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const sleep = async ms => { clockMs += ms; await flush(); };
   const attempt = async ({ left = 151, during = null, wait = 0 } = {}) => {
     const S = { ADDR: ME, SAVED: { blob: 'x', addr: ME }, MNEMONIC: 'm' };
     const sends = [], errs = [];
