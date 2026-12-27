@@ -185,7 +185,7 @@ async function priceRows(list, found, px){
   // for. Only the drawing is stale, not the data.
   // tried, whatever the answer. Without this a row with no price is
   // indistinguishable from a row whose price has not been asked for yet.
-  todo.forEach((r, i) => { if (quick[i]) r.pool = quick[i]; r.tried = true; r.asking = false; });
+  todo.forEach((r, i) => { if (quick[i]) readPool(r, quick[i]); r.tried = true; r.asking = false; });
   if (mine !== PRICING) return;   // a newer pass owns the screen
   renderTokens(list, found, px, LAST.hint);
 
@@ -207,7 +207,7 @@ async function priceRows(list, found, px){
   // against LUNC at all - it trades against cUSTC - and that used to mean
   // waiting for a sweep to build a graph. The map already knows both legs.
   const hop = await mapLimit(rest, 4, r => mapPrice(keyOfRow(r)).catch(() => null));
-  rest.forEach((r, i) => { if (hop[i]) r.pool = hop[i]; });
+  rest.forEach((r, i) => { if (hop[i]) readPool(r, hop[i]); });
 
   // Whatever two hops could not reach is where the full graph would have been
   // the only answer, and that is still not worth building while someone is
@@ -225,7 +225,7 @@ async function priceRows(list, found, px){
     const slow = await mapLimit(left, 4, r => (r.contract
       ? poolPrice(r.contract)
       : Promise.resolve(null)).catch(() => null));
-    left.forEach((r, i) => { if (slow[i]) r.pool = slow[i]; });
+    left.forEach((r, i) => { if (slow[i]) readPool(r, slow[i]); });
   }
   rest.forEach(r => { r.tried = true; r.asking = false; if (r.pool) r.deferred = false; });
   if (mine !== PRICING) return;
@@ -262,6 +262,16 @@ function fiatOf(t){
   if (u != null) return (t.v || 0) * u;
   if (t.pool && px.LUNC) return (t.v || 0) * t.pool.inLunc * px.LUNC;
   return null;
+}
+
+/* The same, from a price that is from now: a fixed one, the feed's, or a pool
+   read here within POOL_TTL. A row drawn from the saved list keeps the pool of
+   that day, twelve hours old perhaps: good enough to show the row, not to value
+   today's reserves of a position with it (#135 review 7). */
+function fiatNow(t){
+  const px = (LAST && LAST.px) || {};
+  if (!t) return null;
+  return unitOf(t, px) != null || (t.pool && Date.now() - (POOL_AT.get(t.pool) || 0) < POOL_TTL) ? fiatOf(t) : null;
 }
 
 let SUNSET_CLOSED = false;
@@ -313,7 +323,10 @@ const PRICE_SEEN = {};
    are already on screen. */
 const POOL_SEEN = {};
 const POOL_TTL = 3 * 60 * 1000;
-let FROM_SNAP = false;
+// when each pool was read from the chain, by this page. One that is not in
+// here came with the saved list, whichever pass draws it (#135 review 7)
+const POOL_AT = new WeakMap();
+function readPool(r, pool){ r.pool = pool; POOL_AT.set(pool, Date.now()); }
 function reusePools(rows){
   const now = Date.now();
   rows.forEach(function (r) {
@@ -575,9 +588,8 @@ function renderTokens(list, found, px, hint){
   rows.forEach(function (r) {
     const k = r.t.sym;
     const key = rowKey(r.t);
-    if (r.t.pool && !FROM_SNAP && (!POOL_SEEN[key] || POOL_SEEN[key].pool !== r.t.pool)) {
-      POOL_SEEN[key] = { pool: r.t.pool, at: Date.now() };
-    }
+    // the saved list's pools are hours old: shown, not reused
+    if (r.t.pool && POOL_AT.has(r.t.pool)) POOL_SEEN[key] = { pool: r.t.pool, at: POOL_AT.get(r.t.pool) };
     if (r.fiat !== null) {
       // kept per unit, not as a dollar total: after a send the balance has
       // changed and the old total would be wrong for it. The first price a
@@ -723,9 +735,7 @@ async function loadBalances(addr, force){
       snap.found.__addr = addr;
       snap.found.__gen = gen;
       SWEEPING = false;              // that reading was complete when it was saved
-      FROM_SNAP = true;              // its pools are hours old: shown, not reused
-      try { renderTokens(list, snap.found, snap.px || {}, ''); }
-      finally { FROM_SNAP = false; }
+      renderTokens(list, snap.found, snap.px || {}, '');
       SWEEPING = true;
     }
   } catch (e) { /* a bad snapshot is not worth failing the open over */ }
@@ -1356,7 +1366,7 @@ const tokKey = t => !t ? '' : (t.contract ? 'cw20:' + t.contract : 'native:' + t
   });
 })();
 
-export { fiatOf, forget, registry, remember, heldTokens, luncRaw, luncUsd, openWallet, refreshBalances, setExtraUsd, sortHeld, tokKey, walletUsd };
+export { fiatNow, fiatOf, forget, registry, remember, heldTokens, luncRaw, luncUsd, openWallet, refreshBalances, setExtraUsd, sortHeld, tokKey, walletUsd };
 
 // A sweep is two hundred requests. It is worth doing on demand and worth not
 // doing otherwise, so it gets a button that says what it is doing.

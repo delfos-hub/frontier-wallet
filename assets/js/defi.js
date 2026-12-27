@@ -24,7 +24,7 @@ import { amt, clean, fmt, getJSON, iconHTML, LCD, LCD2, paintIcons, smart, usd }
 import { DEC, knownAsset, mapLimit, reserves, txCandidates, mapPrice, poolPrice } from './market.js';
 import { $, buzz, go, tap } from './shell.js';
 import { S } from './state.js';
-import { fiatOf, heldTokens, refreshBalances, setExtraUsd, tokKey } from './tokens.js';
+import { fiatNow, fiatOf, heldTokens, refreshBalances, setExtraUsd, tokKey } from './tokens.js';
 import * as P from './defi-parse.js';
 import { dryRunSwap, sendSwap } from './tx.js';
 import { notify } from './notify.js';
@@ -96,11 +96,11 @@ class Silent extends Error {}
    read throws, so the last complete result stays on screen and the position
    is asked again (#94 review). */
 const JURIS_PAGE = 30;
-async function jurisPositions(c, addr, want){
+async function jurisPositions(c, addr, want, rd = q){
   if (!want) return [];
   const out = [], seen = new Set();
   for (let n = 0, after = null; n < 20; n++) {
-    const page = await q(c, { positions_by_owner: after ? { owner: addr, start_after: after, limit: JURIS_PAGE } : { owner: addr, limit: JURIS_PAGE } });
+    const page = await rd(c, { positions_by_owner: after ? { owner: addr, start_after: after, limit: JURIS_PAGE } : { owner: addr, limit: JURIS_PAGE } });
     if (page === null) throw new Silent('positions refused');
     const list = Array.isArray(page) ? page : [];
     let fresh = 0;
@@ -111,8 +111,8 @@ async function jurisPositions(c, addr, want){
   if (out.length !== want) throw new Silent('Juris: ' + out.length + ' of ' + want + ' positions read');
   return out;
 }
-async function q(c, msg){
-  const a = await ask(c, msg);
+async function q(c, msg, stop){
+  const a = await ask(c, msg, stop);
   if (a.ok) return a.data;
   if (a.refused) return null;
   throw new Silent('no answer from ' + c.slice(0, 12));
@@ -153,11 +153,18 @@ const REST = {};
 let TURN = 0;
 const REFUSED_BODY = /query wasm contract failed|Generic error|Custom Error|Unauthorized|Overflow|Error parsing|unknown variant|missing field|StakedAsset|UnstakedAsset/i;
 
-async function ask(c, msg){
+// Every reader of a position gets its questions through this one: once `stop`
+// says the wallet is locked or changed, not one more leaves, whatever the
+// reader was about to ask next (#135 review 4)
+const reader = stop => Object.assign((c, msg) => q(c, msg, stop), { stop: stop });
+class Stopped extends Error { constructor(){ super('stopped'); this.stopped = true; } }
+
+async function ask(c, msg, stop){
   const path = '/cosmwasm/wasm/v1/contract/' + c + '/smart/' + encodeURIComponent(btoa(JSON.stringify(msg)));
   for (let i = 0; i < NODES.length * 2; i++) {
     const node = NODES[TURN++ % NODES.length];
     if ((REST[node] || 0) > Date.now()) continue;
+    if (stop && stop()) throw new Stopped();
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 9000);
     try {
@@ -176,8 +183,9 @@ async function ask(c, msg){
     } finally { clearTimeout(timer); }
   }
   // every node resting: fall back to the wallet's own reader, once
-  try { const r = await smart(c, msg, 1); return { ok: true, data: r ? r.data : null }; }
-  catch (e) { return { ok: false, refused: refusal(e) }; }
+  if (stop && stop()) throw new Stopped();
+  try { const r = await smart(c, msg, 1, stop); return { ok: true, data: r ? r.data : null }; }
+  catch (e) { if (e && e.stopped) throw e; return { ok: false, refused: refusal(e) }; }
 }
 
 /* ---------------- tokens: names, decimals, prices ---------------- */
@@ -190,7 +198,7 @@ const META = {};
    before any query. A silent node never breaks a position: the address
    stands in for the name until it answers. */
 const heldRow = key => heldTokens().filter(r => tokKey(r) === key)[0];
-async function meta(key){
+async function meta(key, rd = q){
   const held = heldRow(key);
   if (held) {
     const m = { sym: held.sym, dec: held.dec === undefined ? 6 : held.dec, logo: held.logo };
@@ -206,7 +214,7 @@ async function meta(key){
   else if (permGet('m:' + key)) { m = permGet('m:' + key); m = Object.assign({}, m, { sym: clean(m.sym, 16) }); }
   else if (key.slice(0, 5) === 'cw20:') {
     let d = null;
-    try { d = await q(key.slice(5), { token_info: {} }); } catch (e) { /* silent node: try later */ }
+    try { d = await rd(key.slice(5), { token_info: {} }); } catch (e) { /* silent node: try later */ }
     if (d && d.symbol) { m = { sym: clean(d.symbol, 16), dec: d.decimals === undefined ? 6 : d.decimals }; permSet('m:' + key, m); }
     else m = { sym: key.slice(5, 13).toUpperCase(), dec: 6, guess: true };
   } else m = { sym: key.slice(7, 13).toUpperCase(), dec: 6, guess: true };
@@ -242,11 +250,12 @@ function keptUnit(key){
   return k && k.u > 0 && Date.now() - k.at < PX_AGE ? k.u : null;
 }
 function unitUsd(key){
-  const u = fiatOf(Object.assign({}, rowOf(key), { v: 1 }));
+  const row = Object.assign({}, rowOf(key), { v: 1 }), u = fiatNow(row);
   if (u !== null && u > 0) { keepUnit(key, u); OLD[key] = false; return u; }
-  const k = keptUnit(key);
-  OLD[key] = k !== null;
-  return k;
+  // the list may still show a price from the saved list: the last resort
+  const k = keptUnit(key), s = k === null ? fiatOf(row) : k;
+  OLD[key] = s > 0;
+  return s > 0 ? s : null;
 }
 // a token whose dollar price is the kept one, not a fresh read (#80 review)
 const OLD = {};
@@ -255,13 +264,17 @@ function dollars(x){
   return u === null ? null : u * human(x);
 }
 // at most one question per token every few minutes; an answer redraws
-const ASKED = {};
-async function askPrice(key){
+const ASKED = {}, ASKING = {}, SINCE = {};
+// one asked for already is waited for, not taken as answered (review of #135)
+function askPrice(key){
+  return ASKING[key] || (ASKING[key] = askOnce(key).finally(() => { delete ASKING[key]; }));
+}
+async function askOnce(key){
   if (!key || key === 'native:uluna' || key === 'native:uusd') return;
-  const u = fiatOf(Object.assign({}, rowOf(key), { v: 1 }));
-  if (u !== null && u > 0) { keepUnit(key, u); return; }
+  const u = fiatNow(Object.assign({}, rowOf(key), { v: 1 }));
+  if (u !== null && u > 0) { SINCE[key] = Date.now(); keepUnit(key, u); return; }
   if (ASKED[key] && Date.now() - ASKED[key] < 3 * 60 * 1000) return;
-  ASKED[key] = Date.now();
+  ASKED[key] = SINCE[key] = Date.now();
   const lunc = fiatOf({ sym: 'LUNC', denom: 'uluna', v: 1 });
   if (!(lunc > 0)) { ASKED[key] = 0; return; }
   let p = null;
@@ -275,11 +288,11 @@ async function askPrice(key){
 /* ---------------- an LP token, worth what ---------------- */
 // The pair is the LP token's minter. Its reserves times the share are the
 // two sides; the share is staked LP over the LP token's supply.
-async function lpSides(lp, lpRaw){
+async function lpSides(lp, lpRaw, rd = q){
   if (!lp || !lpRaw || lpRaw === '0') return null;
   let pair = permGet('minter3:' + lp) || undefined;
   if (pair === undefined) {
-    const a = await ask(lp, { minter: {} });
+    const a = await ask(lp, { minter: {} }, rd.stop);
     if (!a.ok && !a.refused) throw new Silent('no answer from LP ' + lp.slice(0, 12));
     pair = (a.ok && a.data && a.data.minter) || '';
     // an LP token always has a minter: only an actual one is remembered
@@ -288,7 +301,7 @@ async function lpSides(lp, lpRaw){
   if (!pair) { console.warn('[earn] LP has no minter', lp); return null; }
   // one read gives everything: a Garuda pool reports both reserves and the
   // LP supply itself; a Terraswap-style one reports assets and total_share
-  const d = await q(pair, { pool: {} });
+  const d = await rd(pair, { pool: {} });
   if (!d) { console.warn('[earn] pool refused', pair); return null; }
   let sides = null;
   if (d.asset1 && d.reserve1 !== undefined) sides = [{ key: P.assetKey(d.asset1), raw: String(d.reserve1) }, { key: P.assetKey(d.asset2), raw: String(d.reserve2) }];
@@ -310,7 +323,7 @@ async function lpSides(lp, lpRaw){
                     the detail page's facts, formatted when drawn */
 const pct = f => (f * 100 < 0.01 ? '<0.01' : (f * 100).toFixed(f * 100 < 1 ? 3 : 2)) + '%';
 const READ = {
-  async farm(c, addr){
+  async farm(c, addr, q){
     const st = await q(c, { stake_info: { address: addr } });
     if (!st || !Number(st.staked_amount)) return null;
     let cfg = permGet('cfg:' + c);
@@ -320,7 +333,7 @@ const READ = {
     const [rw, un, tot] = await Promise.all([q(c, { reward_info: { address: addr } }),
       instant ? null : q(c, { pending_unstakes: { address: addr } }), q(c, { total_staked: {} })]);
     const f = P.farm(cfg, st, rw, un);
-    const lp = await lpSides(f.lp, f.staked);
+    const lp = await lpSides(f.lp, f.staked, q);
     const notes = [], stats = [];
     const ended = f.endsAt && f.endsAt * 1000 < Date.now();
     if (f.endsAt) notes.push((ended ? 'Ended ' : 'Runs until ') + day(f.endsAt));
@@ -336,18 +349,18 @@ const READ = {
              share: lp && lp.share, pair: lp && lp.pair, missing: !lp, keys: f.claimed.map(x => x.key),
              data: { staked: f.staked } };
   },
-  async pool(c, addr){
+  async pool(c, addr, q){
     const pos = await q(c, { user_position: { address: addr } });
     if (!pos || !Number(pos.lp_tokens)) return null;
     const raw0 = await q(c, { pool: {} });
-    const res = await reserves(c);
+    const res = await reserves(c, q.stop);
     const p = P.pool(pos, res ? { asset1: keyToGd(res[0].key), asset2: keyToGd(res[1].key) } : {});
     p.lpToken = raw0 && raw0.liquidity_token;
     return { kind: 'pool', label: 'Liquidity', holds: p.sides.filter(s => s.key), rewards: [], notes: [], share: p.share,
              data: { lp: p.lp, lpToken: p.lpToken || '', sides: p.sides },
              stats: [{ label: 'Your share of the pool', text: pct(p.share) }, { label: 'LP tokens', text: fmt(amt(p.lp, 6)) }] };
   },
-  async stake(c, addr){
+  async stake(c, addr, q){
     const st = await q(c, { stake: { staker: addr } });
     if (!st || !st.stake || !Number(st.stake.amount)) return null;
     let cfg = permGet('cfg:' + c);
@@ -371,7 +384,7 @@ const READ = {
              rewards: s.reward !== '0' ? [{ key: s.token, raw: s.reward }] : [], notes: notes, stats: stats,
              data: { staked: s.staked, token: s.token } };
   },
-  async grdx(c, addr){
+  async grdx(c, addr, q){
     const a = await q(c, { assets: { staker: addr } });
     if (!a) return null;                       // refused = nothing staked
     let cfg = permGet('cfg:' + c);
@@ -381,7 +394,7 @@ const READ = {
     return { kind: 'stake', label: 'GRDX staking', holds: [{ key: g.token, raw: g.staked }], rewards: [],
              notes: ['Rewards in several tokens - shown on Garuda'], stats: [] };
   },
-  async dynamic(c, addr){
+  async dynamic(c, addr, q){
     const u = await q(c, { user_info: { address: addr } });
     if (!u) return null;
     let cfg = permGet('cfg:' + c);
@@ -401,14 +414,14 @@ const READ = {
              rewards: d.rewards, notes: notes, stats: stats, ready: d.unstakes.some(x => x.ready),
              keys: d.withdrawn.map(x => x.key), data: { staked: d.staked, unstakes: d.unstakes } };
   },
-  async juris(c, addr){
+  async juris(c, addr, q){
     const u = await q(c, { user_info: { address: addr } });
     const v2 = !!u && !Array.isArray(u.tiered);
-    const j = P.jurisStake(u, v2 ? await jurisPositions(c, addr, Number(u.open_positions) || 0) : null);
-    await meta(JURIS);
+    const j = P.jurisStake(u, v2 ? await jurisPositions(c, addr, Number(u.open_positions) || 0, q) : null);
+    await meta(JURIS, q);
     // v2 pays rewards in several coins: user_rewards { address } -> [{ denom, amount }]
     const rewards = v2 ? P.jurisRewards(await q(c, { user_rewards: { address: addr } })) : [];
-    await Promise.all(rewards.map(r => meta(r.key)));
+    await Promise.all(rewards.map(r => meta(r.key, q)));
     if (!j.locks.length && j.bonded === '0' && !rewards.length) return null;
     const holds = [], notes = [], stats = [];
     let total = 0;
@@ -421,11 +434,11 @@ const READ = {
     return { kind: 'lock', label: 'Tier staking', holds: holds, rewards: rewards, notes: notes, stats: stats,
              data: { released: j.released, v2: v2 } };
   },
-  async orders(c, addr){
+  async orders(c, addr, q){
     const d = await q(c, { user_orders: { address: addr } });
     const o = P.orders(d);
     if (!o.length) return null;
-    await Promise.all(o.map(x => x.get.key ? meta(x.get.key) : null));
+    await Promise.all(o.map(x => x.get.key ? meta(x.get.key, q) : null));
     return { kind: 'order', label: o.length === 1 ? 'Open order' : o.length + ' open orders',
              holds: o.map(x => x.give), rewards: [], notes: o.map(x => 'Order #' + x.id + (x.get.key ? ' \u2192 ' + ((META[x.get.key] || {}).sym || '') : '')),
              wants: o.map(x => x.get).filter(x => x.key),
@@ -444,11 +457,11 @@ const keyToGd = k => k.slice(0, 5) === 'cw20:' ? { cw20: k.slice(5) } : { native
 function fmtRaw(key, r){ const m = META[key] || { dec: 6 }; return fmt(amt(r, m.dec)); }
 
 /* ---------------- finding the contracts ---------------- */
-async function codeOf(c){
+async function codeOf(c, stop){
   let code = permGet('code:' + c);
   if (code === undefined) {
     try {
-      const r = await getJSON(LCD + '/cosmwasm/wasm/v1/contract/' + c, 10000, 1);
+      const r = await getJSON(LCD + '/cosmwasm/wasm/v1/contract/' + c, 10000, 1, stop);
       code = String(((r && r.contract_info) || {}).code_id || '');
     } catch (e) { return ''; }
     permSet('code:' + c, code);
@@ -475,10 +488,10 @@ async function confirmCode(c, kind){
 }
 
 // contracts this address has called, including the target inside a cw20 send
-async function called(addr){
+async function called(addr, stop){
   try {
     const r = await getJSON(LCD + '/cosmos/tx/v1beta1/txs?query=' + encodeURIComponent("message.sender='" + addr + "'") +
-      '&pagination.limit=100&order_by=ORDER_BY_DESC', 20000, 1);
+      '&pagination.limit=100&order_by=ORDER_BY_DESC', 20000, 1, stop);
     const out = {};
     for (const t of (r.tx_responses || [])) {
       for (const m of (((t.tx || {}).body || {}).messages || [])) {
@@ -489,25 +502,28 @@ async function called(addr){
       }
     }
     return Object.keys(out);
-  } catch (e) { return []; }
+  } catch (e) { return null; }         // not told, which is not "nothing called"
 }
 
-async function codeList(code){
+// whole: every page came. A list cut short is used, never kept, and does not
+// make a sweep complete (review of #135)
+async function codeList(code, stop){
   const hit = kept('code:' + code);
-  if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return hit.list;
+  if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return { list: hit.list, whole: true };
   const list = [];
-  let key = '';
+  let key = '', whole = false;
   for (let i = 0; i < 4; i++) {
     try {
       const r = await getJSON(LCD + '/cosmwasm/wasm/v1/code/' + code + '/contracts?pagination.limit=500' +
-        (key ? '&pagination.key=' + encodeURIComponent(key) : ''), 15000, 1);
+        (key ? '&pagination.key=' + encodeURIComponent(key) : ''), 15000, 1, stop);
       list.push(...((r && r.contracts) || []));
       key = (r && r.pagination && r.pagination.next_key) || '';
-      if (!key) break;
+      if (!key) { whole = !!(r && Array.isArray(r.contracts)); break; }
     } catch (e) { break; }
   }
-  if (list.length) keep('code:' + code, { at: Date.now(), list: list });
-  return list;
+  if (whole && list.length) keep('code:' + code, { at: Date.now(), list: list });
+  if (!whole && hit) hit.list.forEach(c => { if (list.indexOf(c) < 0) list.push(c); });
+  return { list: list, whole: whole };
 }
 
 /* ---------------- the scan ---------------- */
@@ -515,25 +531,74 @@ let FOUND = {}, LAST = {}, BUSY = false, SEQ = 0;
 
 // null = nothing there; FAILED = could not tell, keep what was known
 const FAILED = { failed: true };
-async function readJob(j, addr){
+async function readJob(j, addr, stop){
+  const rd = reader(stop);
   for (let i = 0; i < 3; i++) {
     try {
-      const p = await READ[j.kind](j.contract, addr);
+      const p = await READ[j.kind](j.contract, addr, rd);
       if (p) { p.contract = j.contract; p.platform = PLATFORM[j.kind] || 'Other'; p.src = j.kind; }
       return p;
     } catch (e) {
+      if (e && e.stopped) return FAILED;                   // locked or another wallet: no answer, and no noise
       if (!(e instanceof Silent)) { console.warn('[earn]', j.kind, j.contract, e); return null; }
       await new Promise(r => setTimeout(r, 1200 * (i + 1)));
+      if (stop && stop()) return FAILED;                   // the same, during the wait
     }
   }
   return FAILED;
 }
 
-async function scan(full){
+/* The home card reads the positions by itself: it used to know only what the
+   DeFi screen had left on this device, so a wallet opened here for the first
+   time showed no positions, and a total without them, until that screen was
+   opened. A scan for home is quiet: the card and the total keep what they had
+   until the positions are read and priced, then change once. */
+const HOME_AGE = 10 * 60 * 1000;        // read again on the next opening after this long
+const HOME_SWEEP = 24 * 3600 * 1000;    // the long sweep is tried from home once a day at most
+const HOMED = {};                       // address -> when home last read it in full and showed it
+// one test of "read recently", for reading and for trying again alike: a date
+// that is only there, and long past, once stopped the retries (review of #135)
+const fresh = addr => !!HOMED[addr] && Date.now() - HOMED[addr] < HOME_AGE;
+// The wallet is open, and which opening this is. A lock or another wallet ends
+// it: whatever waits (a retry, a price, a queued scan) looks again after its
+// wait and stops, so nothing is read or kept behind the PIN (review of #135)
+let OPENED = false, OPENING = 0;
+let BUSY_FOR = '', BUSY_SEQ = 0;         // whose scan is running, and its number
+let QUIET = false;                      // a home scan is under way: draw() leaves the card alone
+let AGAIN = null;                       // asked for while another scan ran
+let KNOWN = '';                         // the address read to the end here: only then may "none" replace the kept line
+const HOME_RETRY = [60 * 1000, 3 * 60 * 1000, 5 * 60 * 1000];   // a home scan the nodes did not answer in full
+const nap = ms => new Promise(res => setTimeout(res, ms));
+const earnOn = () => { const e = document.getElementById('st-earn'); return !!e && e.classList.contains('on'); };
+async function scanHome(){
+  const addr = me(), opening = OPENING;
+  const live = () => OPENED && opening === OPENING && me() === addr;
+  // a position is worth something only once LUNC has a price, and the
+  // balances go first: they are what the screen opens for. A price that is
+  // late is waited for, ten minutes at most; it costs no request here
+  const priced = () => fiatOf({ sym: 'LUNC', denom: 'uluna', v: 1 }) > 0;
+  for (let i = 0; i < 140 && live() && !priced(); i++) await nap(i < 30 ? 1000 : 5000);
+  for (let n = 0; addr && live() && !fresh(addr) && priced(); n++) {
+    if (!earnOn()) await scan(false, true);
+    if (n >= HOME_RETRY.length || !live() || fresh(addr)) return;
+    await nap(HOME_RETRY[n]);
+  }
+}
+
+async function scan(full, home){
   const addr = me();
-  if (!addr || BUSY) return;
+  if (!addr || (home && !OPENED)) return;
+  // one at a time; what is asked for meanwhile runs right after, so neither
+  // opening the DeFi screen nor another wallet is lost to a home scan
+  if (BUSY) {
+    if (!home || addr !== BUSY_FOR || BUSY_SEQ !== SEQ) AGAIN = { full: !!full || !!(AGAIN && AGAIN.full), home: !!home && !(AGAIN && !AGAIN.home) };
+    return;
+  }
   BUSY = true;
-  const seq = ++SEQ;
+  BUSY_FOR = addr;
+  QUIET = !!home;
+  const seq = BUSY_SEQ = ++SEQ;
+  const gone = () => seq !== SEQ;       // locked, or another wallet: nothing more is drawn or kept
   const was = kept('found:' + addr) || { at: 0, list: [], swept: 0 };
   const n0 = Object.keys(kept('pos:' + addr) || {}).length;
   status(n0 ? 'Updating ' + n0 + (n0 === 1 ? ' position' : ' positions') + '\u2026' : 'Reading your positions\u2026');
@@ -541,6 +606,13 @@ async function scan(full){
   FIXED.forEach(j => add(j.kind, j.contract));
   (was.list || []).forEach(j => add(j.kind, j.contract));
 
+  // What is known so far, written before it is drawn: a lock or a closed app in
+  // the middle of a scan loses nothing that was already shown (#135 review 3)
+  const save = () => {
+    keep('pos:' + addr, FOUND);
+    keep('found:' + addr, { at: Date.now(), swept: was.swept || 0, tried: was.tried || 0, left: was.left || [],
+      list: Object.values(FOUND).map(p => ({ kind: kindOfPos(p), contract: p.contract })) });
+  };
   try {
     // the fast part: fixed contracts and what was found before
     // what was there last time is on screen at once, and stays if a read fails
@@ -549,40 +621,103 @@ async function scan(full){
     for (const c in FOUND) FOUND[c].stale = true;
     // the kept positions need their tokens' names before they can be drawn
     await Promise.all([].concat.apply([], Object.values(FOUND).map(p =>
-      p.holds.concat(p.rewards, p.wants || []).map(x => x.key).concat(p.keys || []))).map(meta));
+      p.holds.concat(p.rewards, p.wants || []).map(x => x.key).concat(p.keys || []))).map(k => meta(k, reader(gone))));
+    if (gone()) return;
     draw();
-    await readAll(Object.values(jobs), addr, seq);
+    let missed = (await readAll(Object.values(jobs), addr, seq)).length;
+    const mute = missed > 0;              // the nodes do not answer: no time for the long sweep
+    if (gone()) return;
     draw();
 
     // then the history
     status('Checking your history\u2026');
-    const cands = Array.from(new Set((await called(addr)).concat(await txCandidates(addr).catch(() => []))));
-    const codes = await mapLimit(cands, 4, codeOf);
+    const past = await called(addr, gone);
+    if (gone()) return;
+    if (!past) missed++;
+    const cands = Array.from(new Set((past || []).concat(await txCandidates(addr, gone).catch(() => []))));
+    if (gone()) return;
+    const codes = await mapLimit(cands, 4, c => (gone() ? '' : codeOf(c, gone)));
+    if (gone()) return;
+    if (cands.some((c, i) => !codes[i] && permGet('code:' + c) === undefined)) missed++;
     const fresh = [];
     cands.forEach((c, i) => { const k = KIND_OF_CODE[codes[i]]; if (k && !jobs[c]) { add(k, c); fresh.push(jobs[c]); } });
-    await readAll(fresh, addr, seq);
+    if (gone()) return;
+    missed += (await readAll(fresh, addr, seq)).length;
+    if (gone()) return;
+    // read to the end: what is there now is the answer, none included. With
+    // a read missing, the positions known stay and home asks again soon
+    // (review of #135)
+    // a kept position leaves only when its own contract says so
+    if (!missed || (Object.keys(LAST).length && !Object.keys(FOUND).length)) KNOWN = addr;
+    if (QUIET) {
+      // the card changes once, with the prices in
+      const keys = Array.from(new Set([].concat.apply([], Object.values(FOUND).map(p => p.holds.concat(p.rewards).map(x => x.key)))));
+      await Promise.race([Promise.all(keys.map(k => askPrice(k).catch(() => {}))), nap(12000)]);
+      if (gone()) return;
+      QUIET = false;
+    }
+    save();
     draw();
+    // only now, with the prices waited for and the total shown: a lock during
+    // that wait used to leave a low total for ten minutes (review of #135)
+    if (!missed && home) HOMED[addr] = Date.now();
 
     // then every farm and staking contract there is, now and then
     status('');
-    if (sweepDue(was, full)) {
-      const all = [];
-      for (const code of SWEEP_CODES) {
-        for (const c of await codeList(code)) if (!jobs[c]) { add(KIND_OF_CODE[code], c); all.push(jobs[c]); }
-      }
-      await readAll(all, addr, seq, true);
-      was.swept = Date.now();
+    let sweep = sweepDue(was, full);
+    // what the last sweep got no answer from is asked again, that alone
+    const left = (was.left || []).filter(j => j && READ[j.kind] && !jobs[j.contract]);
+    let more = sweep || left.length > 0, daily = false;
+    if (more && home && !earnOn()) {
+      // a history that keeps failing does not hold the sweep back: the sweep
+      // is what finds a position then (Pablo, #135)
+      if (mute || (was.tried && Date.now() - was.tried < HOME_SWEEP)) more = false;
+      else daily = true;
     }
-    if (seq !== SEQ) return;
+    if (more) {
+      const all = [];
+      let whole = true;
+      if (sweep) {
+        for (const code of SWEEP_CODES) {
+          const l = await codeList(code, gone);
+          if (gone()) return;
+          if (!l.whole) whole = false;
+          for (const c of l.list) if (!jobs[c]) { add(KIND_OF_CODE[code], c); all.push(jobs[c]); }
+        }
+      }
+      // with a list missing, these are asked by name all the same
+      left.forEach(j => { if (!jobs[j.contract]) { add(j.kind, j.contract); all.push(jobs[j.contract]); } });
+      if (gone()) return;
+      // swept = every farm and staking contract was listed; the few that gave
+      // no answer are kept by name. Not all listed, by Scan again too: the
+      // sweep is open again, and home finishes it (review of #135)
+      if (sweep) was.swept = whole ? Date.now() : 0;
+      // Written before the reading starts, and again as it goes: cut short, the
+      // next opening goes on from there, and the daily limit counts only a
+      // sweep that came to its end (#135 review 3)
+      const todo = new Map(all.map(j => [j.contract, { kind: j.kind, contract: j.contract }]));
+      const mark = () => { was.left = [...todo.values()]; save(); };
+      mark();
+      let n = 0;
+      await readAll(all, addr, seq, true, (j, found) => { todo.delete(j.contract); if (found || ++n % 10 === 0) mark(); });
+      if (gone()) return;
+      was.left = [...todo.values()];
+      if (daily) was.tried = Date.now();
+    }
     // a position read nowhere this time (a contract that moved on) goes
     for (const c in FOUND) if (FOUND[c].stale && !jobs[c]) delete FOUND[c];
-    keep('pos:' + addr, FOUND);
-    keep('found:' + addr, { at: Date.now(), swept: was.swept || 0,
-      list: Object.values(FOUND).map(p => ({ kind: kindOfPos(p), contract: p.contract })) });
+    save();
     draw();
     status('');
+  } catch (e) {
+    if (!home) throw e;
+    console.warn('[earn] home', e);     // nobody asked for it: the card keeps what it had
   } finally {
     BUSY = false;
+    QUIET = false;
+    const next = AGAIN;
+    AGAIN = null;
+    if (next && OPENED) scan(next.full, next.home);
   }
 }
 
@@ -597,24 +732,32 @@ function kindOfPos(p){
   return 'stake';
 }
 
-async function readAll(list, addr, seq, counted){
+// answers with the jobs that got no answer; `told` hears of each one that did,
+// before it is drawn
+async function readAll(list, addr, seq, counted, told){
+  const missed = [], stop = () => seq !== SEQ, rd = reader(stop);
   let n = 0;
   // spread over two nodes (ask): six wide in front, three behind
   await mapLimit(list, counted ? 3 : 6, async function (j) {
-    const p = await readJob(j, addr);
+    if (seq !== SEQ) return;                        // another wallet by now: nothing more is asked
+    const p = await readJob(j, addr, stop);
     n++;
     if (counted && n % 10 === 0) status('Looking for other positions in the background \u00b7 ' + n + ' of ' + list.length);
     if (seq !== SEQ) return;
-    if (p === FAILED) return;                       // keep the last known one
-    if (!p) { if (FOUND[j.contract]) { delete FOUND[j.contract]; draw(); } return; }
+    if (p === FAILED) { missed.push(j); return; }         // keep the last known one
+    if (!p) { const had = !!FOUND[j.contract]; delete FOUND[j.contract]; if (told) told(j, had); if (had) draw(); return; }
     {
       const keys = p.holds.concat(p.rewards, p.wants || []).map(x => x.key).concat(p.keys || []);
-      await Promise.all(keys.map(meta));
+      await Promise.all(keys.map(k => meta(k, rd)));
+      if (seq !== SEQ) return;                      // names can take a while: still the same wallet?
       FOUND[p.contract] = p;
-      draw();
+      if (told) told(j, true);
+      // asked before drawing: from here on a kept price is one from before
       keys.forEach(k => { askPrice(k).catch(() => {}); });
+      draw();
     }
   });
+  return missed;
 }
 
 /* ---------------- drawing ---------------- */
@@ -626,16 +769,72 @@ const ICON = {
   order: '<path d="M4 7h16"/><path d="M4 12h10"/><path d="M4 17h6"/>'
 };
 
-function worth(p){
-  let sum = 0, priced = 0, old = false;
-  for (const x of p.holds) { const d = dollars(x); if (d !== null) { sum += d; priced++; if (OLD[x.key]) old = true; } }
+const isPair = p => (p.kind === 'farm' || p.kind === 'pool') && p.holds.length === 2;
+/* Is this price from now? The list has it, or it came after the market was last
+   asked. A kept one from before that question is up to a day old, and in a pair
+   it must not multiply the amounts of today: twelve hours on, $10 of liquidity
+   was shown as $25 (#135 review 6). */
+function current(key){
+  if (unitUsd(key) === null) return false;
+  if (!OLD[key]) return true;
+  const k = PX[key] || permGet('px:' + key);
+  return !!k && SINCE[key] > 0 && k.at >= SINCE[key];
+}
+
+// `was` (the home card only): the unit prices this very position had on the card
+// before, by token, for a token whose new price has not come yet
+function worth(p, was){
+  const pair = isPair(p);
+  let sum = 0, priced = 0, old = false, lent = 0, lentN = 0;
+  for (const x of p.holds) {
+    const d = dollars(x);
+    if (d !== null && pair && !current(x.key)) { lent += d; lentN++; }
+    else if (d !== null) { sum += d; priced++; if (OLD[x.key]) old = true; }
+    else if (was && was[x.key] && Date.now() - was[x.key].at < LENT_AGE) { lent += was[x.key].u * human(x); lentN++; }
+  }
   // A constant-product pool holds equal value on each side, so a pair with one
   // side unpriced is worth twice the other: what the exchange itself shows
   // (IDEV/LTK on Garuda), marked as an estimate rather than "at least".
-  if ((p.kind === 'farm' || p.kind === 'pool') && p.holds.length === 2 && priced === 1 && sum > 0) {
+  if (pair && priced === 1 && sum > 0) {
     return { usd: sum * 2, complete: false, est: true, old: old };
   }
+  // only then the price from before: in a pair, the side priced now says more
+  // than an old price over amounts the pool has moved since (#135 review 5).
+  // One old price and nothing for the other side: still a pair, twice that
+  // side, or its worth halves when a quote goes missing (#135 review 6)
+  if (pair && !priced && lentN === 1) return { usd: lent * 2, complete: false, est: true, old: true };
+  if (lentN) return { usd: sum + lent, complete: false, est: true, old: true };
   return { usd: sum, complete: priced === p.holds.length && p.holds.length > 0, old: old };
+}
+/* What the home card keeps beside its total. A price can be later than the scan
+   waits for it, and the position then counted for nothing until the next full
+   read (#135 review 4). So the card remembers the unit price of each token in
+   each position and goes on with it, a week at most, over the amounts of
+   today: a position that left takes its price with it, another contract never
+   inherits it. `low`: a price was missing, so the next opening reads again. */
+const LENT_AGE = 7 * 24 * 3600 * 1000;
+function homePrices(list, was){
+  const px = {};
+  let low = false;
+  list.forEach(p => {
+    const w = worth(p), mine = {};
+    p.holds.forEach(x => {
+      const u = unitUsd(x.key), k = PX[x.key] || permGet('px:' + x.key), b = (was[p.contract] || {})[x.key];
+      if (u !== null) {
+        if (k || !OLD[x.key]) mine[x.key] = { u: u, at: (k && k.at) || Date.now() };
+        // a price from before today's question stands in: in a pair the next
+        // opening reads again, elsewhere when the answer was still on its way
+        if (!current(x.key) && (isPair(p) || ASKING[x.key])) low = true;
+      } else {
+        // late: it had a price here before, so one is expected, also when the
+        // other side of the pair stands in for it (#135 review 5)
+        if (!w.est || b) low = true;
+        if (b && Date.now() - b.at < LENT_AGE) mine[x.key] = b;
+      }
+    });
+    if (Object.keys(mine).length) px[p.contract] = mine;
+  });
+  return { px: px, low: low };
 }
 function rewardWorth(p){
   let sum = 0;
@@ -659,10 +858,16 @@ function draw(){
     const k = p.holds[0] && p.holds[0].key;
     if (k && tops.indexOf(k) < 0) tops.push(k);
   });
-  homeLine(list.length, total, rewards, tops.slice(0, 3).map(function (k) {
-    const r = rowOf(k);
-    return { sym: r.sym, contract: r.contract, denom: r.denom, logo: r.logo };
-  }), est);
+  // nothing in hand is not "no positions": after a reopening the kept line
+  // stands until this address has been read (review of #135)
+  if (!QUIET && (list.length || KNOWN === me())) {
+    const was = (kept('home:' + me()) || {}).px || {};
+    const home = list.map(p => worth(p, was[p.contract]));
+    homeLine(list.length, home.reduce((a, w) => a + w.usd, 0), rewards, tops.slice(0, 3).map(function (k) {
+      const r = rowOf(k);
+      return { sym: r.sym, contract: r.contract, denom: r.denom, logo: r.logo };
+    }), home.some(w => w.est), homePrices(list, was));
+  }
 
   if (!list.length) {
     DRAWN = '';
@@ -869,6 +1074,7 @@ async function check(){
 }
 
 async function confirm(){
+  const opening = OPENING, left = () => opening !== OPENING;     // locked or another wallet since
   if (!ACT.armed) {
     ACT.armed = true; drawPanel();
     const mine = ACT;
@@ -897,17 +1103,21 @@ async function confirm(){
   }
   ACT = null;
   document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash, addr: signer } }));
+  if (left()) return;                    // nothing more is read about a locked address (#135 review 4)
   // every token the position holds or pays out: their balances first
   refreshBalances(true, keysOf(p));
   // the position has changed; read it again and redraw this page from it
   const kind = p.src;
-  const again = await readJob({ kind: kind, contract: p.contract }, me());
-  if (again) { await Promise.all(again.holds.concat(again.rewards).map(x => meta(x.key))); FOUND[p.contract] = again; }
+  const again = await readJob({ kind: kind, contract: p.contract }, me(), left);
+  if (left()) return;
+  if (again === FAILED) { /* no answer: what was there stays, the next scan reads it */ }
+  else if (again) { await Promise.all(again.holds.concat(again.rewards).map(x => meta(x.key))); FOUND[p.contract] = again; }
   else delete FOUND[p.contract];
   // LP unstaked from a farm lands in the wallet: its pool is now a position too
   if (kind === 'farm' && p.pair) {
-    const pool = await readJob({ kind: 'pool', contract: p.pair }, me());
-    if (pool) { await Promise.all(pool.holds.map(x => meta(x.key))); FOUND[p.pair] = pool; }
+    const pool = await readJob({ kind: 'pool', contract: p.pair }, me(), left);
+    if (left()) return;
+    if (pool && pool !== FAILED) { await Promise.all(pool.holds.map(x => meta(x.key))); FOUND[p.pair] = pool; }
   }
   draw();
   if (FOUND[p.contract] && OPEN_POS === p.contract) detail(p.contract);
@@ -1002,6 +1212,7 @@ async function checkAll(){
   drawClaimAll();
 }
 async function confirmAll(){
+  const opening = OPENING, left = () => opening !== OPENING;
   // A local reference: whatever happens to ALL meanwhile (a press on Claim all,
   // the positions moving), the claim in flight still reports and refreshes.
   const A = ALL;
@@ -1034,12 +1245,15 @@ async function confirmAll(){
   }
   if (ALL === A) ALL = null;
   document.dispatchEvent(new CustomEvent('frontier:tx', { detail: { hash: sent.hash, addr: signer } }));
+  if (left()) return;
   refreshBalances(true, [].concat(...use.map(it => keysOf(it.p))));
   await Promise.all(use.map(async function (it) {
-    const again = await readJob({ kind: it.p.src, contract: it.p.contract }, me());
+    const again = await readJob({ kind: it.p.src, contract: it.p.contract }, me(), left);
+    if (left()) return;
     if (again && again !== FAILED) { await Promise.all(again.holds.concat(again.rewards).map(x => meta(x.key))); FOUND[it.p.contract] = again; }
     else if (!again) delete FOUND[it.p.contract];
   }));
+  if (left()) return;
   draw();
 }
 (document.getElementById('earn-claim') || { addEventListener(){} }).addEventListener('click', function (e) {
@@ -1098,7 +1312,7 @@ function status(t){ const s = $('#earn-status'); if (s) { s.textContent = t; s.h
 
 // the card's own mark, put back when a wallet has no positions known
 const STACK0 = (document.getElementById('earn-stack') || {}).innerHTML || '';
-function homeLine(n, total, rewards, rows, est){
+function homeLine(n, total, rewards, rows, est, more){
   const sub = $('#earn-sub'), r = $('#earn-home-total'), rw = $('#earn-home-rew'), st = $('#earn-stack');
   if (sub) sub.textContent = n ? n + (n === 1 ? ' position' : ' positions') + ' \u00b7 Garuda, Terraport, Juris'
                                : 'Staking, farms and pools on DEXes';
@@ -1126,7 +1340,7 @@ function homeLine(n, total, rewards, rows, est){
     }
   }
   const addr = me();
-  if (addr) keep('home:' + addr, { n: n, total: total, rewards: rewards || 0, rows: rows || [], est: !!est });
+  if (addr) keep('home:' + addr, { n: n, total: total, rewards: rewards || 0, rows: rows || [], est: !!est, px: (more && more.px) || {}, low: !!(more && more.low) });
 }
 
 /* ---------------- wiring ---------------- */
@@ -1134,6 +1348,8 @@ function open(){
   tap();
   go('earn');
   if (!Object.keys(FOUND).length) $('#earn-list').innerHTML = skel();
+  // what a home scan has so far belongs to this screen now
+  if (Object.keys(FOUND).length) QUIET = false;
   draw();
   scan(false);
 }
@@ -1166,16 +1382,29 @@ on('#ep-finder', 'click', function () {
   if (window.Telegram && Telegram.WebApp && Telegram.WebApp.openLink) Telegram.WebApp.openLink(url);
   else window.open(url, '_blank', 'noopener');
 });
-document.addEventListener('frontier:wallet', function () {
+function openForHome(){
   FOUND = {};
+  KNOWN = '';
+  AGAIN = null;
+  OPENED = true; OPENING++;
+  SEQ++;                                // a scan of the wallet before this one stops here
   const h = kept('home:' + me());
-  homeLine(h ? h.n : 0, h ? h.total : 0, h ? h.rewards : 0, h ? h.rows : [], h && h.est);
-});
-document.addEventListener('frontier:locked', function () { FOUND = {}; SEQ++; });
+  // a price was missing when this was kept, or positions are kept without any
+  // worth: the ten minutes do not hold, it is read now (#135 review 4)
+  if (h ? h.low || (h.n > 0 && !(h.total > 0)) : Object.keys(kept('pos:' + me()) || {}).length > 0) delete HOMED[me()];
+  homeLine(h ? h.n : 0, h ? h.total : 0, h ? h.rewards : 0, h ? h.rows : [], h && h.est, h);
+  scanHome();
+}
+document.addEventListener('frontier:wallet', openForHome);
+document.addEventListener('frontier:locked', function () { FOUND = {}; KNOWN = ''; AGAIN = null; OPENED = false; OPENING++; SEQ++; });
+// A watched address has no PIN: it can be open before this file has run, and
+// its event is gone by then. A wallet with a key opens only at its PIN, later
+// than this, and is never read before (#135 review 4)
+if (S.SAVED && S.SAVED.watch && S.SAVED.addr && S.SAVED.addr === me()) openForHome();
 // balances and prices move on their own schedule; redraw what is on screen so
 // dollar values follow them (the list holds token keys, not frozen prices)
 document.addEventListener('frontier:tx', () => draw());
-document.addEventListener('frontier:refresh', () => { if (me()) scan(false); });
+document.addEventListener('frontier:refresh', () => { if (me()) scan(false, !earnOn()); });
 setInterval(function () {
   const e = document.getElementById('st-earn');
   if (Object.keys(FOUND).length && e && e.classList.contains('on')) draw();

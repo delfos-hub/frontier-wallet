@@ -186,7 +186,7 @@ group('the sweep over every staking contract');
   ok('the first scan of an address sweeps', sweepDue({}, false) === true && sweepDue(null, false) === true);
   ok('a later scan does not', sweepDue({ swept: Date.now() - 86400000 }, false) === false);
   ok('Scan again always does', sweepDue({ swept: Date.now() }, true) === true);
-  ok('defi.js asks sweepDue before sweeping', /if \(sweepDue\(was, full\)\)/.test(src));
+  ok('defi.js asks sweepDue before sweeping', /let sweep = sweepDue\(was, full\);/.test(src) && /if \(sweep\) \{/.test(src));
 }
 
 group('Garuda order book');
