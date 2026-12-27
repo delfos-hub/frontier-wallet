@@ -653,7 +653,8 @@ const relayerDownText = b => 'The relayer is not reachable; Frontier keeps tryin
 function problemOf(id, b){
   if (b.stage !== 'claiming') return b.problem || '';
   const why = b.claimWhy || (/claim the LUNC yourself (now|when)/.test(b.problem || '') ? 'late' : '');
-  const text = why === 'down' ? relayerDownText(b) : why && b.terraTimeout ? lateClaimText(b) : b.problem || '';
+  let text = why === 'down' ? relayerDownText(b) : why && b.terraTimeout ? lateClaimText(b) : b.problem || '';
+  if (why === 'down' && selfClaimOk(b)) text = text.replace(' If it stays down, claim the LUNC yourself when the button appears.', ' You can claim the LUNC yourself now.');      // the button is there
   return UNREAD.has(id) ? (text ? text + ' ' : '') + UNREAD_TEXT : text;
 }
 // Whether the relayer ever confirmed it holds this claim, kept apart from the
@@ -829,7 +830,7 @@ async function watchBuys(){
             saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null, handed: false, unsure: false });
             buzz('success');
             notify({ key: 'tron:locked:' + id, wallet: me, kind: 'info', icon: 'LUNC', label: 'Buy · USDT',
-              title: 'The seller confirmed the deal', text: 'The LUNC arrives in about a minute.', valid: () => (buysOf(me)[id] || {}).stage === 'claiming' });
+              title: 'The seller confirmed the deal', text: () => ((buysOf(me)[id] || {}).claimWhy ? 'The relayer is not answering yet. Open the deal to follow it.' : 'The LUNC arrives in about a minute.'), valid: () => (buysOf(me)[id] || {}).stage === 'claiming' });
             drawBuys();
             await handToRelayer(me, id, buysOf(me)[id]);
           } else if (t.status === 'unanswered' && b.stage === 'announced') {
