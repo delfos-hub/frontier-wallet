@@ -690,7 +690,11 @@ const claimLeft = b => TX.selfClaimLeft(b.terraTimeout, now(), CLAIM_MARGIN);
 const dateOf = t => new Date(Number(t) * 1000).toLocaleString();
 const usdtBackText = b => ' after the Tron lock ends (' + dateOf(b.terms.timeout) + ')';
 const watchClaimText = b => 'This wallet is watch-only here and cannot sign the claim. To claim the LUNC, import its recovery phrase on this device before ' + dateOf(Number(b.terraTimeout) - CLAIM_MARGIN / 2) + '.';
-const lateClaimText = b => !claimLeft(b)
+// Tron says the seller took the USDT (final, or seen and being confirmed): from
+// then on nothing here may promise it back, whatever was true before and
+// whatever Terra answers (#139 review 5)
+const paidOut = b => b.final === 'claimed' || b.ending === 'claimed';
+const lateClaimText = b => paidOut(b) ? line(b) : !claimLeft(b)
   ? 'The seller’s lock ends too soon to claim the LUNC safely, so nothing is claimed and the secret stays here. Your USDT comes back' + usdtBackText(b) + ': Frontier then shows “Get my USDT back”.'
   : canSign() ? 'The seller’s lock ends too soon for the relayer to claim in time. The secret stays here: claim the LUNC yourself now.'
   : watchClaimText(b) + ' Otherwise your USDT comes back' + usdtBackText(b) + '.';
@@ -705,6 +709,7 @@ const relayerDownText = b => 'The relayer is not reachable; Frontier keeps tryin
 // a round that cannot read the lock leaves no "claim yourself now" without
 // its button (#119 review 2, the same as on GRAM).
 function problemOf(id, b){
+  if (paidOut(b)) return '';
   if (b.stage !== 'claiming') return b.problem || '';
   const why = b.claimWhy || (/claim the LUNC yourself (now|when)/.test(b.problem || '') ? 'late' : '');
   let text = why === 'down' ? relayerDownText(b) : why && b.terraTimeout ? lateClaimText(b) : b.problem || '';
@@ -862,7 +867,7 @@ function endBuy(me, id, st){
   if (st === 'refunded') { saveBuyOf(me, id, { stage: 'refunded', problem: null, ending: null, final: st }); usdtBack(me, id, b); }
   // the USDT went to the seller. With their lock known, Terra says whether the
   // LUNC came; without it, nothing here proves that it did (E08-12)
-  else saveBuyOf(me, id, b.terraLockId ? { stage: 'claiming', since: now(), ending: null, final: st } : { stage: 'settled', problem: null, ending: null, lookedAt: 0, final: st });
+  else saveBuyOf(me, id, b.terraLockId ? { stage: 'claiming', since: now(), problem: null, claimWhy: null, ending: null, final: st } : { stage: 'settled', problem: null, ending: null, lookedAt: 0, final: st });
 }
 // The seller's lock of a buy that has none on this device, found through the
 // offers service and read from Terra: received only if that lock is this buy's,
@@ -1056,6 +1061,8 @@ function line(b){
   if (b.stage === 'paying') return 'Sign in your Tron wallet. If you already did, this wallet finds the lock on Tron by itself.';
   if (b.stage === 'sent') return 'Your USDT is on its way into the lock on Tron. The seller is told as soon as it lands. Keep Frontier open until the LUNC arrives.';
   if (b.stage === 'announced') return 'The seller has been told. Waiting for them to lock your LUNC (up to ' + left(NET.policy.answer_window_sec) + '). Keep Frontier open: it hands the secret to the relayer once it has checked the seller’s lock.';
+  if (b.stage === 'claiming' && b.final === 'claimed') return 'The seller received your USDT. This wallet could not verify yet that the LUNC arrived: Frontier keeps checking Terra.' +
+    (selfClaimOk(b) ? ' You can also claim the LUNC yourself below.' : '');
   if (b.stage === 'claiming') {
     const ends = b.terraTimeout ? ' The seller’s lock ends at ' + clock(b.terraTimeout) + '.' : '';
     const head = 'The seller locked your LUNC and this wallet checked it ✓.';
@@ -1107,8 +1114,8 @@ function viewOf(id, b){
     // the usual minute, in short; anything else in the card's own words. The
     // claim by hand is offered exactly when the card offers it: near the end of
     // the lock every minute counts (#136 review)
-    const mine = selfClaimOk(b), slow = mine || b.unsure || b.relay === 'held' || b.relay === 'late' || !!problem || (b.since && now() - b.since > 180);
-    return Object.assign(v, { step: 2, title: 'The seller confirmed the deal', text: slow ? line(b) : 'The LUNC arrives in about a minute.',
+    const got = b.final === 'claimed', mine = selfClaimOk(b), slow = got || mine || b.unsure || b.relay === 'held' || b.relay === 'late' || !!problem || (b.since && now() - b.since > 180);
+    return Object.assign(v, { step: 2, tone: got ? 'warn' : v.tone, title: got ? 'The seller received your USDT' : 'The seller confirmed the deal', text: slow ? line(b) : 'The LUNC arrives in about a minute.',
       // mine to claim, with a time to do it in: it comes before any other deal
       // (#136 review 3). The limits are the card's own (selfClaimOk)
       ask: mine, timer: mine ? { label: 'Time left', until: Number(b.terraTimeout) - CLAIM_MARGIN / 2 } : null,
@@ -1168,7 +1175,7 @@ function drawBuys(){
   const box = $('#tr-buys');
   if (!box) return;
   const all = buysOf(me);
-  const ids = Object.keys(all).filter(k => LIVE.includes(all[k].stage) || (FINAL[all[k].stage] && !all[k].closed && all[k].stage !== 'cancelled'))
+  const ids = Object.keys(all).filter(k => (LIVE.includes(all[k].stage) && !FINAL[all[k].stage]) || (FINAL[all[k].stage] && !all[k].closed && all[k].stage !== 'cancelled'))
     .sort((a, b) => all[b].created - all[a].created);
   $('#tr-buys-head').hidden = !ids.length;
   box.innerHTML = ids.map(id => {
@@ -1289,10 +1296,11 @@ function refundReviewHtml(id, b){
 // press on. While it is open no second one is asked, and an older one neither
 // speaks nor sends (#137 review 5). It is open until it is signed or refused, the
 // Tron wallet changes, or its transaction, by its own expiration, can no longer
-// be sent (#139 review 4).
+// be sent (#139 review 4). Frontier locked meanwhile ends it too: what it signs
+// is refused, so the next one does not wait for it (#139 review 5).
 const ASKED = new Map();
 const expired = a => !!a.until && now() * 1000 >= a.until;
-const asking = id => { const a = ASKED.get(id); return !!a && a.open && a.wallet === TW.current() && !expired(a); };
+const asking = id => { const a = ASKED.get(id); return !!a && a.open && a.wallet === TW.current() && a.session === LOCKS && !expired(a); };
 // anyone may call refund once the lock has timed out; it pays refund_to
 async function refund(me, id, btn, signer){
   const b = buysOf(me)[id];
@@ -1303,7 +1311,7 @@ async function refund(me, id, btn, signer){
   if (!signer || w.address !== signer) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it with ' + short(w.address) + '.', true); drawBuys(); return; }
   if (asking(id)) return;
   btn.disabled = true;
-  const session = LOCKS, ask = { wallet: w, open: true, until: 0 };
+  const session = LOCKS, ask = { wallet: w, session, open: true, until: 0 };
   ASKED.set(id, ask);
   // the transaction this call signed: what becomes of it is said, and kept, only
   // while the buy still follows it. The watcher may have seen it fail first, and

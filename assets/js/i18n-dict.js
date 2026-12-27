@@ -1879,6 +1879,13 @@ Object.assign(EXTRA, {
   'The offer changed while it was being prepared. Check the amounts and publish again.': ['Предложение изменилось, пока оно готовилось. Проверьте суммы и опубликуйте снова.', 'L’offre a changé pendant sa préparation. Vérifiez les montants et publiez à nouveau.', 'L’offerta è cambiata durante la preparazione. Controlla gli importi e pubblica di nuovo.', 'La oferta cambió mientras se preparaba. Revisa los importes y publica de nuevo.', 'Teklif hazırlanırken değişti. Tutarları kontrol edip yeniden yayınlayın.'],
   'Another wallet was opened, so this offer was not published. Check the form and publish again.': ['Открыт другой кошелёк, поэтому предложение не опубликовано. Проверьте форму и опубликуйте снова.', 'Un autre portefeuille a été ouvert, l’offre n’a donc pas été publiée. Vérifiez le formulaire et publiez à nouveau.', 'È stato aperto un altro wallet, quindi l’offerta non è stata pubblicata. Controlla il modulo e pubblica di nuovo.', 'Se abrió otra billetera, así que la oferta no se publicó. Revisa el formulario y publica de nuevo.', 'Başka bir cüzdan açıldı, bu yüzden teklif yayınlanmadı. Formu kontrol edip yeniden yayınlayın.']
 });
+// the seller was paid, the LUNC not verified yet (#139 review 5)
+Object.assign(EXTRA, {
+  'The seller received your USDT': ['Продавец получил ваши USDT', 'Le vendeur a reçu vos USDT', 'Il venditore ha ricevuto i tuoi USDT', 'El vendedor recibió tus USDT', 'Satıcı USDT’nizi aldı'],
+  'The seller received your USDT.': ['Продавец получил ваши USDT.', 'Le vendeur a reçu vos USDT.', 'Il venditore ha ricevuto i tuoi USDT.', 'El vendedor recibió tus USDT.', 'Satıcı USDT’nizi aldı.'],
+  'This wallet could not verify yet that the LUNC arrived: Frontier keeps checking Terra.': ['Кошелёк пока не смог подтвердить, что LUNC пришли: Frontier продолжает проверять сеть Terra.', 'Ce portefeuille n’a pas encore pu vérifier l’arrivée des LUNC : Frontier continue de vérifier sur Terra.', 'Questo portafoglio non ha ancora potuto verificare l’arrivo dei LUNC: Frontier continua a controllare su Terra.', 'Esta billetera aún no pudo verificar que llegaron los LUNC: Frontier sigue comprobando en Terra.', 'Bu cüzdan LUNC’un geldiğini henüz doğrulayamadı: Frontier, Terra’yı kontrol etmeye devam ediyor.'],
+  'You can also claim the LUNC yourself below.': ['Вы также можете забрать LUNC самостоятельно ниже.', 'Vous pouvez aussi récupérer les LUNC vous-même ci-dessous.', 'Puoi anche riscuotere i LUNC da te qui sotto.', 'También puedes cobrar los LUNC tú mismo abajo.', 'LUNC’u aşağıdan kendiniz de alabilirsiniz.'],
+});
 const XL = ['ru', 'fr', 'it', 'es', 'tr'];
 for (const k in EXTRA) XL.forEach((code, i) => { DICT[code][k] = EXTRA[k][i]; });
 

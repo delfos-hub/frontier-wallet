@@ -78,14 +78,15 @@ function load(env){
   if (env.noWallet) deps.TW = Object.assign({}, deps.TW, { current: () => null });
   if (env.tw) deps.TW = Object.assign({}, deps.TW, { current: env.tw });        // a wallet that changes (#109 review 2)
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
-    + '\nreturn { start, showWallet, handToRelayer, selfClaim, watchBuys, drawBuys, refund, openRefundReview, onBuys, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE };';
+    + '\nreturn { start, showWallet, handToRelayer, selfClaim, watchBuys, drawBuys, refund, openRefundReview, onBuys, buysOf, onBuys, waitForRoom, htlcOf, showRoom, pay, quote, loadQuote, openBuy, getBuying: () => BUYING, setBuying: o => { BUYING = o; }, setQuote: q => { QUOTE = q; }, getQuote: () => QUOTE, viewOf, saveBuyOf };';
   const M = new Function(...Object.keys(deps), body)(...Object.values(deps));
   const buy = () => M.buysOf(A)[ID];
   // a form that can be paid: an offer, its quote and a valid amount
   if (env.form) { M.setBuying({ id: 'o1', price: '1', min_lunc: '1', max_lunc: '50' }); M.setQuote({ offer: 'o1', network_fee: '1', energy_price: 1 }); }
   const html = () => { M.drawBuys(); return el('tr-buys').innerHTML; };
   const press = async () => { await M.refund(A, ID, { disabled: false }, BUYER_TRON); await flush(); };   // signed by the wallet its review showed
-  return { M, buy, html, press, calls, store, notes, el, heard: () => env.heard };
+  const views = () => Object.entries(M.buysOf(A)).filter(([, b]) => !b.closed).map(([id, b]) => M.viewOf(id, b));
+  return { M, buy, views, html, press, calls, store, notes, el, heard: () => env.heard };
 }
 const down = status => async () => { throw Object.assign(new Error('offers service: ' + status), { status }); };
 const hasRefund = h => /tr-refund-buy/.test(h);
@@ -2360,6 +2361,56 @@ group('#139 review 4: only the attempt under way sends a refund, and says how it
   for (const y of ['yes', 'no']) {
     const w = world(); const a = w.press(); await until(() => w.asks.length); w.asks[0][y](); await a; await flush();
     ok('one attempt, ' + y, y === 'yes' ? w.sent.length === 1 && w.E.buy().stage === 'refunding' : !w.sent.length && /rejected/.test(w.said()) && hasRefund(w.E.html()), w.said());
+  }
+}
+
+group('#139 review 5: once Tron says the seller was paid, nothing promises the USDT back');
+{
+  const quote = async p => (p.startsWith('/tron/quote') ? { energy_price: 100 } : {});
+  const promises = E => /comes? back|on its way back|Get my USDT back/i.test(E.html()) || E.views().some(v => /comes? back|on its way back/i.test([v.title, v.text, v.note, v.safe].join(' ')));
+  // the seller's lock expired, or given back, on Terra, before Tron says "claimed"
+  for (const [what, terra] of [['an expired open lock', { status: 'open' }], ['a refunded lock', { status: 'refunded' }]]) for (const then of ['received', 'settled']) {
+    let state = 'open', solid = 'open', reads = async () => ({ data: Object.assign({ timeout: t0() - 10 }, terra) });
+    const E = load({ buys: record('claiming', t0() - 20, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: t0() - 10 }), api: async p => (p.startsWith('/tron/takes/') ? {} : quote(p)),
+      lockState: async () => state, solidLockState: async () => solid, getJSON: u => reads(u) });
+    const name = what + ', then ' + then;
+    await E.M.watchBuys(); await flush();
+    ok(name + ': before Tron answers the refund is announced (the control)', E.buy().stage === 'unanswered' && promises(E), E.buy().stage);
+    state = 'claimed'; await E.M.watchBuys(); await flush();
+    ok(name + ': seen, not final yet: no promise', E.buy().ending === 'claimed' && !promises(E), E.html());
+    solid = 'claimed'; reads = async () => { throw new Error('Terra is down'); };
+    for (let i = 0; i < 3; i++) { await E.M.watchBuys(); await flush(); }
+    const v = E.views()[0] || {};
+    ok(name + ': final, Terra down: the seller has the USDT, the LUNC is not verified, no promise', E.buy().stage === 'claiming' && !promises(E) && /The seller received your USDT/.test(E.html()) && /could not verify yet that the LUNC arrived/.test(E.html()) && v.title === 'The seller received your USDT' && /could not verify/.test(v.text) && !v.note, JSON.stringify([E.buy(), v, E.html()]));
+    reads = async () => ({ data: then === 'received' ? { status: 'claimed', timeout: t0() - 10 } : Object.assign({ timeout: t0() - 10 }, terra) });
+    await E.M.watchBuys(); await flush();
+    ok(name + ': Terra answers again', E.buy().stage === (then === 'received' ? 'done' : 'settled') && !promises(E), E.buy().stage);
+  }
+  // a record kept by the version before, with its old words
+  {
+    const E = load({ buys: record('claiming', t0() - 20, { terraLockId: 7, terraTimeout: t0() - 10, final: 'claimed', problem: 'The LUNC was not claimed before the seller’s lock expired. Your USDT comes back after the Tron lock’s timeout.' }), api: quote, lockState: async () => 'claimed', getJSON: async () => { throw new Error('down'); } });
+    await E.M.watchBuys(); await flush();
+    ok('an older record: its old promise is not shown', !promises(E) && /The seller received your USDT/.test(E.html()), E.html());
+  }
+  // closing the card of a purchase closed on Tron
+  {
+    let proof = {};
+    const E = load({ buys: record('settled', t0() - 20, { final: 'claimed' }), api: async () => proof, lockState: async () => 'claimed' });
+    E.M.drawBuys(); const was = /tr-close-buy/.test(E.html()); E.M.saveBuyOf(A, ID, { closed: true }); E.M.drawBuys();
+    ok('closed on Tron: the close button takes its card away', was && !/gx-deal/.test(E.html()), E.html());
+  }
+  // locked and opened again with the same Tron wallet: no wait for the old prompt
+  {
+    const asks = [], sent = [], w = { kind: 'walletconnect', name: 'A', address: BUYER_TRON, sign: tx => new Promise(r => asks.push(() => r(Object.assign({}, tx, { signature: ['s'] })))) };
+    const E = load({ buys: record('unanswered', t0() - 60, { refundable: true, payer: BUYER_TRON }), api: quote, lockState: async () => 'open', tw: () => w, broadcast: async (n, s) => { sent.push(s.txID); return s.txID; }, waitReceipt: async () => null });
+    const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 5)); await flush(); };
+    const press = () => E.M.refund(A, ID, { disabled: false }, BUYER_TRON), off = () => / disabled/.test((E.html().match(/tr-refund-buy[^>]*/) || [' disabled'])[0]);
+    const a = press(); await until(() => asks.length === 1); E.M.drawBuys(); const during = off();
+    E.heard()['frontier:locked'](); E.M.drawBuys();
+    ok('locked and opened again: the button is back at once', during && !off(), E.html());
+    clockMs += 1000; const b = press(); await until(() => asks.length === 2);
+    asks[0](); await a; await flush(); ok('the old prompt signed late: not sent', !sent.length && E.buy().stage === 'unanswered');
+    asks[1](); await b; await flush(); ok('the new one is sent', sent.length === 1 && E.buy().stage === 'refunding');
   }
 }
 
