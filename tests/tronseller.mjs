@@ -63,7 +63,7 @@ function load(env){
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { summary, loadMarket, setMode: m => { MODE = m; follow(); }, answerTake, tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
+    + `\nreturn { seen: (id, st) => { SEEN_ON_TRON[id] = st; }, summary, loadMarket, setMode: m => { MODE = m; follow(); }, answerTake, tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
@@ -997,6 +997,70 @@ for (const [s, words] of [[61, '1s'], [60, '1s'], [59, null]]) {
   ok(s + ' s: ' + (words ? 'the row and the card say ' + words + ', beside the button' : 'too late, no button'), words
     ? row.includes('Waiting for your answer · ' + words + ' left') && />Answer</.test(row) && card.valid() && card.text() === 'Confirm the deal within ' + words + '.'
     : /Too late to confirm/.test(row) && !/>Answer</.test(row) && !(card && card.valid()), row + ' ' + (card && card.text()));
+}
+
+group('#139 review: the seller\u2019s views move together, and an end stays');
+{
+  const t0 = () => Math.floor(Date.now() / 1000);
+  const world = () => {
+    const w = { view: null, cards: [], solid: 'open', head: 'open', hold: null };
+    w.t = { lock_id: 'Y1', status: 'pending', created: t0() - 60, lunc: '1000000000', usdt: '2000000', hash: 'h', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: t0() + 9000 } };
+    w.E = load({ say: true, api: async p => (p.startsWith('/tron/takes') ? { takes: [w.t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => w.cards.push(n),
+      lockState: async () => { if (w.head === 'down') throw new Error('503'); return w.head; }, solidLockState: () => (w.hold ? w.hold : w.solid === 'down' ? Promise.reject(new Error('503')) : Promise.resolve(w.solid)),
+      checkTronTake: async env => { const s = await env.state('Y1').catch(e => e.message); return { problems: s === 'open' ? [] : [s === 'unconfirmed' ? 'the buyer’s USDT lock is on Tron but not confirmed yet: try again in a minute' : 'the Tron lock is ' + s], timeout: 0 }; } });
+    w.E.P.document.addEventListener('frontier:deals', e => { w.view = e.detail.list.find(v => v.key === 'sell:Y1'); });
+    w.all = () => { const el = w.E.P.el; return { win: ((w.view || {}).action || {}).label === 'Confirm' && !w.view.action.off, list: />Answer</.test(el('tr-takes').innerHTML), home: /waiting for your answer/.test(el('xc-tron-deal').hidden ? '' : el('xc-tron-deal-t').textContent), title: (w.view || {}).title }; };
+    return w;
+  };
+  const none = x => !x.win && !x.list && !x.home;
+  for (const end of ['refunded', 'claimed']) {
+    const w = world(); w.E.P.el('st-tron').classList.add('on');
+    await w.E.M.loadPolicy(); await w.E.M.watchTakes(); await flush();
+    ok('open: the window, the list and Home invite', w.all().win && w.all().list && w.all().home, JSON.stringify(w.all()));
+    // a read of the watcher starts, the click then finds the end, the older answer comes last
+    w.E.M.seen('Y1', 'unread'); let free; w.hold = new Promise(r => { free = r; });
+    const round = w.E.M.watchTakes(); await flush();
+    w.hold = null; w.solid = w.head = end;
+    await w.E.M.answerTake(w.t); await flush();
+    ok(end + ' at the click: gone from all three', none(w.all()), JSON.stringify(w.all()));
+    free('open'); await round; await flush();
+    ok('the watcher\u2019s older "open" does not bring it back', none(w.all()), JSON.stringify(w.all()));
+    w.solid = 'down'; w.head = 'down'; await w.E.M.watchTakes(); await flush();
+    w.solid = w.head = 'open'; await w.E.M.watchTakes(); await flush();
+    ok('nor an unreadable Tron, then a node that is behind', none(w.all()) && /went back to the buyer|already closed/.test(w.all().title), JSON.stringify(w.all()));
+  }
+  {
+    const w = world(); w.E.P.el('st-tron').classList.add('on');
+    await w.E.M.loadPolicy(); await w.E.M.watchTakes(); await flush();
+    w.solid = 'none';
+    await w.E.M.answerTake(w.t); await flush();
+    ok('not confirmed at the click: the three say so together', none(w.all()) && w.all().title === 'The payment is being confirmed', JSON.stringify(w.all()));
+    w.solid = 'open'; await w.E.M.watchTakes(); await flush();
+    ok('confirmed: the three invite again', w.all().win && w.all().list && w.all().home, JSON.stringify(w.all()));
+  }
+  // after the LUNC was claimed: the USDT going back, not final yet, also after a restart
+  {
+    const store = new Map(); let head = 'refunded', solid = 'open', view = null; const cards = [];
+    const t = { lock_id: 'Y2', status: 'locked', terra_lock_id: 9, created: t0() - 300, lunc: '1000000000', usdt: '2000000', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: t0() + 4000 } };
+    const open = async () => {
+      const E = load({ store, api: async p => (p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n), lockState: async () => { if (head === 'down') throw new Error('503'); return head; },
+        solidLockState: async () => { if (solid === 'down') throw new Error('503'); return solid; }, getJSON: async () => ({ data: { status: 'claimed', timeout: t0() + 900, refund_to: A } }) });
+      E.P.document.addEventListener('frontier:deals', e => { view = e.detail.list.find(v => v.key === 'sell:Y2') || view; });
+      E.P.el('st-tron').classList.add('on');
+      await E.M.loadPolicy(); E.M.remember('Y2', { id: 9, lunc: t.lunc, usdt: t.usdt, reported: true });
+      await E.M.load(); await E.M.followDeals(); await flush(); E.M.drawTakes(); await flush();
+      return E;
+    };
+    const says = E => [view.text, E.P.el('tr-takes').innerHTML, E.P.el('xc-tron-deal-s').textContent];
+    for (const [h, s, when] of [['refunded', 'open', 'the final block still open'], ['refunded', 'down', 'the final block unreadable'], ['down', 'down', 'after a restart, Tron unreadable']]) {
+      head = h; solid = s; const E = await open();
+      ok('refunded to the buyer in the latest block, ' + when + ': the window, the list and Home say it is being confirmed', says(E).every(x => /going back to the buyer\. Tron is confirming it/.test(x)) && view.live && !cards.some(c => /tron:(lost|done)/.test(c.key)), says(E).join(' | '));
+    }
+    head = solid = 'open'; let E = await open();
+    ok('open again: on its way, in all three', says(E).every(x => !/going back/.test(x)), says(E).join(' | '));
+    head = solid = 'refunded'; E = await open();
+    ok('final: the loss is said once', view.title === 'The USDT was not released in time' && cards.filter(c => /tron:lost/.test(c.key)).length === 1, view.title);
+  }
 }
 
 report();
