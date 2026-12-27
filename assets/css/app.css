@@ -4244,11 +4244,11 @@ html.dk body.has-deal .to-top{bottom:92px}
 @media (max-width:374px){.sx .gx-rates b{font-size:16px}.sx .sx-pair>img{height:60px}.sx-oct{width:40px;height:40px}.sx .sx-oct .sym{width:23px;height:23px}.sx .sx-hero{gap:10px;padding:10px 12px}.sx .sx-price{font-size:25px}.sx .gx-item{padding:12px;gap:10px}.sx .gx-item .gx-answer{padding:0 14px}.sx-top h2{font-size:19px!important}}
 /* a computer: one bar on top, the form on the left, the lists on the right */
 html.dk :is(#st-gram,#st-tron){max-width:min(1160px,calc(100vw - 80px))!important}
-html.dk .sx-top.p2p-top{display:grid;grid-template-columns:auto auto minmax(0,1fr) 320px 280px;margin-bottom:22px}
+html.dk .sx-top.p2p-top{display:grid;grid-template-columns:auto auto minmax(0,1fr) 300px 300px;margin-bottom:22px}
 html.dk .sx-top h2{font-size:26px!important;white-space:nowrap}
 html.dk .sx .sx-net{order:0;grid-column:4;grid-row:1}
 html.dk .sx-top .xc-badge{justify-self:start}
-html.dk .sx .sx-bal{grid-column:5;grid-row:1;justify-self:end}html.dk .sx-ref{margin-left:0}html.dk .sx .sx-bal b{font-size:24px}
+html.dk .sx .sx-bal{grid-column:5;grid-row:1;justify-self:end}html.dk .sx-ref{margin-left:0}html.dk .sx .sx-bal b{font-size:22px}
 html.dk .sx .sx-hero{--c:20px;gap:26px;padding:20px 28px;margin-bottom:12px}
 html.dk .sx-oct{width:64px;height:64px}html.dk .sx .sx-oct .sym{width:37px;height:37px}html.dk .sx-pair>img{width:12px;height:104px}
 html.dk .sx-rate{flex:0 0 272px}
