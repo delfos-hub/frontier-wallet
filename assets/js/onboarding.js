@@ -6,12 +6,8 @@ import { S } from './state.js';
 $('#seg').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   tap();
-  $$('#seg button').forEach(x => x.classList.remove('on'));
-  b.classList.add('on');
+  $$('#seg button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
   S.BITS = +b.dataset.len;
-  $('#len-note').textContent = S.BITS === 128
-    ? '12 words is 128 bits of entropy. Nothing will brute force that, and it is far easier to write down without a mistake.'
-    : '24 words is 256 bits. No practical gain over 12 against brute force, but some people prefer it and some hardware wallets expect it.';
 });
 
 /* ---------------- passphrase ---------------- */
@@ -99,7 +95,7 @@ function renderSeed(){
   $('#seed-lede').textContent = 'These ' + words.length +
     ' words give access to your wallet. Write them down in order. Anyone who knows them can transfer your funds.';
   $('#veil').classList.remove('gone');
-  $('#chk').classList.remove('on');
+  $('#chk').classList.remove('on'); $('#chk').setAttribute('aria-checked', 'false');
   $('#btn-seed').disabled = true;
   const c = $('#copy'); c.classList.remove('done'); c.querySelector('span').textContent = 'Copy phrase';
 }
@@ -123,6 +119,7 @@ $('#copy').addEventListener('click', async () => {
 $('#chk').addEventListener('click', () => {
   tap();
   const on = $('#chk').classList.toggle('on');
+  $('#chk').setAttribute('aria-checked', String(on));
   $('#btn-seed').disabled = !on || !$('#veil').classList.contains('gone');
 });
 

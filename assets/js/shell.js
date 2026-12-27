@@ -73,7 +73,7 @@ function dropKeyboard(){
 document.addEventListener('pointerdown', e => {
   // .pinbox refocuses its hidden input on click, so blurring here made the
   // keyboard close and immediately reopen
-  if (e.target.closest('input, textarea, .chip, .slot, .pinbox')) return;
+  if (e.target.closest('input, textarea, .chip, .slot, .pinbox, .en-fix')) return;
   dropKeyboard();
 }, true);
 document.addEventListener('keydown', e => {

@@ -285,10 +285,10 @@ async function checkImport(){
   const t = $('#imptxt');
   const pin = $('#ip1').value;
   const passOk = new RegExp('^\\d{' + PIN_LEN + '}$').test(pin) && !weakPin(pin);
+  $('#btn-words').disabled = true;
   if (!n) { t.textContent = ''; $('#btn-import').disabled = true; return; }
   if (n !== 12 && n !== 24) {
-    t.textContent = 'Words entered \u00b7 ' + n + '. Enter 12 or 24 words.';
-    t.style.color = 'var(--muted)';
+    t.textContent = '';                       // how many are in is said over the boxes (entry.js)
     $('#btn-import').disabled = true; return;
   }
   await libs();
@@ -296,6 +296,7 @@ async function checkImport(){
   t.textContent = !ok ? 'Checksum failed, a word is wrong or out of order'
     : weakPin(pin) ? 'Valid phrase. That PIN is too easy to guess, pick another' : 'Valid phrase';
   t.style.color = !ok ? 'var(--red)' : weakPin(pin) ? 'var(--gold)' : 'var(--green)';
+  $('#btn-words').disabled = !ok;
   $('#btn-import').disabled = !(ok && passOk);
 }
 $('#imp').addEventListener('input', checkImport);

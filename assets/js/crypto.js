@@ -46,4 +46,4 @@ $('#btn-verify').addEventListener('click', async () => {
   finally { b.innerHTML = 'Create wallet'; }
 });
 
-export { finish };
+export { deriveAddress, finish };

@@ -45,6 +45,7 @@ try {
     const restore = async phrase => {
       await go('import');
       await page.fill('#imp', phrase);
+      await page.waitForSelector('#btn-words:not([disabled])'); await press('#btn-words');
       await page.fill('#ip1', '24681357');
       await page.waitForSelector('#btn-import:not([disabled])');
       await press('#btn-import');

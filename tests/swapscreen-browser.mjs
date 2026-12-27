@@ -55,7 +55,7 @@ try {
     await page.goto(base + '/index.html?gramnet=testnet&labs=1', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#fw-splash', { state: 'detached' });
     await page.evaluate(async () => (await import('./assets/js/shell.js')).go('import'));
-    await page.fill('#imp', ONE); await page.fill('#ip1', '24681357');
+    await page.fill('#imp', ONE); await page.waitForSelector('#btn-words:not([disabled])'); await press('#btn-words'); await page.fill('#ip1', '24681357');
     await page.waitForSelector('#btn-import:not([disabled])');
     await press('#btn-import');
     await page.waitForSelector('#st-home.on');
