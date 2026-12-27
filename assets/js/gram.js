@@ -592,10 +592,11 @@ let MY_OFFERS = [];
 function drawOffers(list){
   MY_OFFERS = list;
   const box = $('#gx-offers');
-  if (!list.length) { box.innerHTML = '<div class="gx-none">No live offers. Create one below.</div>'; return; }
+  if (!list.length) { box.innerHTML = '<div class="gx-none">No live offers.</div>'; return; }
   box.innerHTML = list.map(o =>
     '<div class="gx-item">' +
-      '<div class="gx-l"><b>1 GRAM = ' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + ' LUNC</b>' +
+      '<div class="gx-l"><b class="sx-price" data-no-i18n>' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + '</b><em>LUNC per 1 GRAM</em>' +
+        '<i class="sx-bar"><i style="width:' + (Number(o.total_lunc) > 0 ? Math.max(0, Math.min(100, Math.round(Number(o.remaining_lunc) / Number(o.total_lunc) * 100))) : 0) + '%"></i></i>' +
         '<span>' + human(o.remaining_lunc, 6) + ' of ' + human(o.total_lunc, 6) + ' LUNC left \u00b7 ' +
         human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' per take \u00b7 ends in ' + left(o.expires - now()) + '</span></div>' +
       '<button class="dust gx-cancel" type="button" data-id="' + esc(o.id) + '">cancel</button>' +
@@ -1882,16 +1883,17 @@ function drawBook(){
   const box = $('#gx-book');
   const list = BOOK.slice().sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1));
   $('#gx-book-n').textContent = list.length ? list.length + ' live' : '';
-  if (!list.length) { box.innerHTML = '<div class="gx-none">No offers right now. Pull to refresh in a minute, or sell LUNC yourself on the Sell tab.</div>'; return; }
-  box.innerHTML = list.map(function (o) {
+  if (!list.length) { box.innerHTML = '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'; return; }
+  box.innerHTML = list.map(function (o, k) {
     // numbers only: the Worker's data never reaches the page as markup (audit round 3, B2)
     const st = o.maker_stats || {};
     const ans = Math.max(0, Math.floor(Number(st.answered) || 0)), miss = Math.max(0, Math.floor(Number(st.unanswered) || 0));
     const rec = (ans || miss) ? ans + ' of ' + (ans + miss) + ' answered' : 'new seller';
-    return '<div class="gx-item gx-offer">' +
-      '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'LUNC' }) + '</span>' +
-      '<div class="gx-l"><b>1 GRAM = ' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + ' LUNC</b>' +
-        '<span>' + human(o.max_lunc, 6) + ' LUNC available \u00b7 from ' + human(o.min_lunc, 6) + ' \u00b7 ' + rec + '</span></div>' +
+    return '<div class="gx-item gx-offer sx-offer">' +
+      '<div class="gx-l">' + (k === 0 && list.length > 1 ? '<u class="sx-best">Best price</u>' : '') +
+        '<b class="sx-price" data-no-i18n>' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + '</b><em>LUNC per 1 GRAM</em>' +
+        '<div class="sx-meta"><strong data-no-i18n>' + human(o.min_lunc, 6) + ' - ' + human(o.max_lunc, 6) + ' LUNC</strong>' +
+        '<span>' + rec + '</span></div></div>' +
       '<button class="btn solid gx-answer gx-buy-btn" type="button" data-id="' + esc(o.id) + '">Buy</button>' +
     '</div>';
   }).join('');

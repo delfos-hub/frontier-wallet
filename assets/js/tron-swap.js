@@ -386,31 +386,36 @@ async function load(){
   }
 }
 
+// what is left of an offer, for its bar
+const leftPct = o => { const t = Number(o.total_lunc), r = Number(o.remaining_lunc); return t > 0 && r > 0 ? Math.max(2, Math.min(100, Math.round(r / t * 100))) : 0; };
 function drawOffers(){
   const box = $('#tr-offers');
-  if (!MY_OFFERS.length) { box.innerHTML = '<div class="gx-none">No live offers. Create one below.</div>'; return; }
+  if (!MY_OFFERS.length) { box.innerHTML = '<div class="gx-none">No live offers.</div>'; return; }
   box.innerHTML = MY_OFFERS.map(o =>
     '<div class="gx-item tr-offer" data-offer="' + esc(o.id) + '">' +
-      '<div class="gx-l"><b>1 USDT = ' + luncPerUsdt(o.price) + ' LUNC</b>' +
+      '<div class="gx-l"><b class="sx-price" data-no-i18n>' + luncPerUsdt(o.price) + '</b><em>LUNC per 1 USDT</em>' +
+        '<i class="sx-bar"><i style="width:' + leftPct(o) + '%"></i></i>' +
         '<span>' + amt(o.remaining_lunc, 6) + ' of ' + amt(o.total_lunc, 6) + ' LUNC left · ' +
         amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' per take · ends in ' + left(o.expires - now()) +
         ' · paid to ' + esc(short(o.maker_tron)) + '</span></div>' +
       '<button class="dust tr-cancel" type="button" data-id="' + esc(o.id) + '">cancel</button>' +
     '</div>').join('');
 }
+// the size of an offer in USDT, to the cent: the form has every digit
+const usdtAbout = raw => usdtTxt(String(Math.round(Number(raw) / 1e4) * 1e4));
 function drawBook(){
   const box = $('#tr-book');
   const list = BOOK.slice().sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1));
   $('#tr-book-n').textContent = list.length ? list.length + ' live' : '';
-  if (!list.length) { box.innerHTML = '<div class="gx-none">No offers right now.</div>'; return; }
-  box.innerHTML = list.map(o => {
-    const s = o.maker_stats || {};
+  if (!list.length) { box.innerHTML = '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'; return; }
+  box.innerHTML = list.map((o, k) => {
+    const s = o.maker_stats || {}, ans = Number(s.answered) || 0, all = ans + (Number(s.unanswered) || 0);
     const mine = o.maker === addrOf();
-    return '<div class="gx-item' + (mine ? ' tr-own' : '') + '">' +
-      '<div class="gx-l"><b>1 USDT = ' + luncPerUsdt(o.price) + ' LUNC</b>' +
-        '<span>' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC · ' +
-        usdtTxt(usdtFor(o.min_lunc, o.price)) + '–' + usdtTxt(usdtFor(o.max_lunc, o.price)) + ' USDT · ends in ' + left(o.expires - now()) +
-        ((s.answered || s.unanswered) ? ' · seller ' + (s.answered || 0) + ' answered, ' + (s.unanswered || 0) + ' missed' : '') + '</span></div>' +
+    return '<div class="gx-item sx-offer' + (mine ? ' tr-own' : '') + '">' +
+      '<div class="gx-l">' + (k === 0 && list.length > 1 ? '<u class="sx-best">Best price</u>' : '') +
+        '<b class="sx-price" data-no-i18n>' + luncPerUsdt(o.price) + '</b><em>LUNC per 1 USDT</em>' +
+        '<div class="sx-meta"><strong data-no-i18n>' + (o.min_lunc === o.max_lunc ? '' : usdtAbout(usdtFor(o.min_lunc, o.price)) + ' - ') + usdtAbout(usdtFor(o.max_lunc, o.price)) + ' USDT</strong>' +
+        '<span>ends in ' + left(o.expires - now()) + '</span><span>' + (all ? ans + ' of ' + all + ' answered' : 'new seller') + '</span></div></div>' +
       (mine ? '<span class="gx-tag tr-yours">your offer</span>' :
         '<button class="btn solid gx-answer tr-buy-btn" type="button" data-id="' + esc(o.id) + '">Buy</button>') +
     '</div>';

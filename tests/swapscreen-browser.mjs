@@ -1,0 +1,94 @@
+/* node tests/swapscreen-browser.mjs (optional Playwright, FW_CHROME for a local Chromium).
+   The swap screens on a real page: the switch between USDT and GRAM, the offers,
+   the picked one, the empty list, and the width in every language. */
+import fs from 'fs';
+import path from 'path';
+import { createRequire } from 'module';
+import { execFileSync } from 'child_process';
+import { group, ok, report } from './harness.mjs';
+
+let chromium;
+try { ({ chromium } = createRequire(import.meta.url)('playwright')); }
+catch {
+  try {
+    const global = execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
+    ({ chromium } = createRequire(path.join(global, 'noop.js'))('playwright'));
+  } catch { console.log('  skip swap screens: Playwright is not installed'); process.exit(0); }
+}
+const ONE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const root = path.resolve('.'), base = 'http://localhost:3893', now = () => Math.floor(Date.now() / 1000);
+const TA = 'TT1WRksH1E8BmvbxV84hn5gBVAdAKYYRcF', MK = 'terra1' + 'q'.repeat(38);
+const offer = (id, price, st) => ({ id, maker: MK, maker_tron: TA, price, min_lunc: '6840000000000', max_lunc: '13680000000000', total_lunc: '13680000000000', remaining_lunc: '13680000000000', expires: now() + 80000, live: true, maker_stats: st });
+const OFFERS = [offer('o2', '36900000', { answered: 8, unanswered: 1 }), offer('o1', '36549700', { answered: 12, unanswered: 0 }), offer('o3', '37313400', {})];
+const browser = await chromium.launch({ executablePath: process.env.FW_CHROME });
+try {
+  for (const [width, height] of [[320, 640], [390, 844], [1440, 900]]) {
+    const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
+    const page = await context.newPage(), errors = [];
+    page.setDefaultTimeout(15000);
+    page.on('pageerror', e => errors.push(e.message));
+    let empty = false;
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin === base) {
+        const file = path.resolve(root, '.' + url.pathname);
+        if (file.startsWith(root + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) return route.fulfill({ path: file });
+      }
+      const json = o => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(o) });
+      if (/htlc-offers-testnet/.test(url.host)) {
+        if (/^\/tron\/offers\/./.test(url.pathname)) return json(OFFERS.find(o => url.pathname.endsWith(o.id)));
+        if (url.pathname === '/tron/offers') return json({ offers: empty ? [] : OFFERS });
+        if (url.pathname === '/tron/takes') return json(url.searchParams.get('maker') ? { takes: [], stats: {} } : { buys: [] });
+      }
+      if (/balances/.test(url.pathname)) return json({ balance: { denom: 'uluna', amount: '14200000000000' }, balances: [] });
+      return route.abort();
+    });
+    const press = sel => page.evaluate(sel => document.querySelector(sel).click(), sel);
+    const lit = sel => page.locator(sel).isVisible();
+    const fits = () => page.evaluate(() => {
+      const out = [...document.querySelectorAll('.step.on *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1); });
+      return document.documentElement.scrollWidth <= innerWidth && !out.length;
+    });
+    group('the swap screens, ' + width + ' px');
+    await page.goto(base + '/index.html?gramnet=testnet&labs=1', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#fw-splash', { state: 'detached' });
+    await page.evaluate(async () => (await import('./assets/js/shell.js')).go('import'));
+    await page.fill('#imp', ONE); await page.fill('#ip1', '24681357');
+    await page.waitForSelector('#btn-import:not([disabled])');
+    await press('#btn-import');
+    await page.waitForSelector('#st-home.on');
+    await press('#xc-tron-live [data-ttab="buy"]');
+    await page.waitForSelector('#tr-book .sx-offer');
+    ok('the best price first, marked, once', await page.evaluate(() => document.querySelector('#tr-book .sx-offer button').dataset.id === 'o1' && document.querySelectorAll('#tr-book .sx-best').length === 1 && !!document.querySelector('#tr-book .sx-offer .sx-best')));
+    ok('its size in USDT to the cent', /250 - 500 USDT/.test(await page.locator('#tr-book .sx-offer').first().innerText()));
+    ok('the buyer\'s steps, not the seller\'s', width < 1080 ? !await lit('.sx-hero .sx-steps >> nth=0') : await lit('#st-tron .sx-hero .sx-steps[data-side="buy"]') && !await lit('#st-tron .sx-hero .sx-steps[data-side="sell"]'));
+    await press('#tr-book button[data-id="o2"]');
+    await page.waitForSelector('#tr-buybox:not([hidden])');
+    ok('the picked offer is marked while its form is open', await page.locator('#tr-book .sx-offer.sel button[data-id="o2"]').count() === 1 && await page.locator('#tr-book .sx-offer.sel').count() === 1);
+    ok('nothing runs out of the screen', await fits());
+    await press('#tr-bb-x');
+    ok('closed: no offer is marked', await page.locator('#tr-book .sx-offer.sel').count() === 0);
+    empty = true; await press('#tr-refresh');
+    await page.waitForSelector('#tr-book .sx-make');
+    await press('#tr-book .sx-make');
+    ok('no offers: the button opens the seller\'s side', await lit('#tr-pane-sell') && !await lit('#tr-pane-buy'));
+    await press('#st-tron .sx-net-b[data-net="gram"]');
+    ok('GRAM: its screen, on the same side', await lit('#st-gram') && await lit('#gx-pane-sell') && !await lit('#st-tron'));
+    await press('#st-gram .sx-net-b[data-net="tron"]');
+    ok('and back', await lit('#st-tron') && await lit('#tr-pane-sell'));
+    const tight = [];
+    for (const l of ['fr', 'it', 'es', 'tr', 'ru']) {
+      await press('.lg-tile[data-lang="' + l + '"]'); await page.waitForTimeout(80);
+      for (const t of ['sell', 'buy']) { await press('#st-tron .gx-tab[data-ttab="' + t + '"]'); if (!await fits()) tight.push(l + ' ' + t); }
+    }
+    ok('it fits in every language', !tight.length, tight.join());
+    await press('#set-lang');
+    // USDT not offered on this network: no switch at all
+    await page.evaluate(() => { document.querySelector('#xc-tron-live').hidden = true; document.dispatchEvent(new CustomEvent('frontier:wallet', { detail: {} })); });
+    await page.evaluate(async () => (await import(performance.getEntriesByType('resource').map(r => r.name).find(n => /\/shell\.js/.test(n)))).go('gram'));
+    ok('with one swap only there is no switch', !await lit('#st-gram .sx-net'));
+    ok('no script error', errors.length === 0, errors.join('\n'));
+    await context.close();
+  }
+} finally { await browser.close(); }
+report();
