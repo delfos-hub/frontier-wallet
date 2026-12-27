@@ -2198,4 +2198,72 @@ group('#139 review 2: only an "open" asked for after the last end seen, in any t
   }
 }
 
+group('#139 review 3: at every stage an end is kept before the final block is waited for');
+{
+  const quote = async p => (p.startsWith('/tron/quote') ? { energy_price: 100 } : {});
+  const click = async (E, cls) => { await E.M.onBuys({ target: { closest: s => (s === cls ? { dataset: { id: ID }, disabled: false } : null) } }); await flush(); };
+  const press = async E => { await click(E, '.tr-refund-buy'); await click(E, '.tr-refund-go'); await E.press(); };
+  const over = { refunded: 'refunded', claimed: 'settled' };
+  for (const stage of ['recovered', 'sent', 'paying', 'announced', 'unanswered']) for (const end of ['refunded', 'claimed']) for (const last of ['final', 'not final', 'unreadable']) {
+    const name = `${stage}, ${end}, the final read ${last}`, store = new Map([[KEY, JSON.stringify(record(stage, t0() - 20, Object.assign({ payer: BUYER_TRON, sentAt: t0() - 100 }, stage === 'recovered' ? { recovered: true } : {}, stage === 'unanswered' ? { refundable: true } : {})))]]);
+    let freeA, freeB, hold = true, headA = 'down', headB = end, solidB = null, asked = 0;
+    const read = h => (h === 'down' ? Promise.reject(new Error('503')) : Promise.resolve(h));
+    const a = load({ store, api: quote, sign: async () => { asked++; }, solidLockState: async () => 'open', lockState: () => (hold ? new Promise(r => { hold = false; freeA = r; }) : read(headA)) });
+    const b = load({ store, api: quote, sign: async () => { asked++; }, lockState: () => read(headB), solidLockState: () => (solidB ? read(solidB) : new Promise((r, x) => { freeB = () => (last === 'unreadable' ? x(new Error('503')) : r(last === 'final' ? end : 'open')); })) });
+    // A reads first and is held; B sees the end, its final read is held
+    const ra = a.M.watchBuys(); await flush();
+    const rb = b.M.watchBuys(); await flush();
+    ok(name + ': kept at once', b.buy().ending === end && !hasRefund(b.html()), JSON.stringify(b.buy()));
+    freeA('open'); await ra; await flush();
+    ok(name + ': the older "open" of tab A offers no refund', a.buy().ending === end && !hasRefund(a.html()), JSON.stringify(a.buy()));
+    freeB(); await rb; await flush();
+    headB = 'down'; await press(a); await press(b);
+    ok(name + ': Tron unreadable, pressed in both: no wallet is asked', !asked && !hasRefund(a.html()), JSON.stringify(a.buy()));
+    if (last === 'final') ok(name + ': the confirmed end is taken', a.buy().stage === (stage === 'recovered' && end === 'claimed' ? 'done' : over[end]), a.buy().stage);
+    else {
+      headB = solidB = 'open'; clockMs += 301000; await b.M.watchBuys(); await flush();
+      ok(name + ': the control, open again: the refund is offered', !b.buy().ending && hasRefund(b.html()), JSON.stringify(b.buy()));
+    }
+  }
+  // the final end arrives after another tab moved the buy on
+  for (const end of ['refunded', 'claimed']) for (const stage of ['recovered', 'sent']) {
+    const store = new Map([[KEY, JSON.stringify(record(stage, t0() - 20, { payer: BUYER_TRON, sentAt: t0() - 100, ...(stage === 'recovered' ? { recovered: true } : {}) }))]]);
+    let free;
+    const b = load({ store, api: quote, lockState: async () => end, solidLockState: () => new Promise(r => { free = r; }) });
+    const rb = b.M.watchBuys(); await flush();
+    const x = b.M.buysOf(A); Object.assign(x[ID], { stage: 'unanswered', refundable: true, ending: null }); store.set(KEY, JSON.stringify(x));
+    free(end); await rb; await flush();
+    ok(stage + ', moved on meanwhile: a final "' + end + '" is taken all the same', b.buy().stage === over[end] && !hasRefund(b.html()), b.buy().stage);
+  }
+}
+
+group('#137 review 5: while the wallet is asked for a refund, nothing older speaks or opens another');
+{
+  const quote = async p => (p.startsWith('/tron/quote') ? { energy_price: 100 } : {});
+  const FAIL = { ok: false, result: 'OUT_OF_ENERGY' };
+  const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 5)); await flush(); };
+  const click = async (E, cls) => { await E.M.onBuys({ target: { closest: s => (s === cls ? { dataset: { id: ID }, disabled: false } : null) } }); await flush(); };
+  const off = E => /tr-refund-buy[^>]* disabled/.test(E.html());
+  for (const answer of ['signed', 'refused', 'never']) {
+    let asked = 0, sign, endA, first = null;
+    const E = load({ buys: record('unanswered', t0() - 60, { refundable: true, payer: BUYER_TRON }), api: quote, lockState: async () => 'open',
+      sign: () => { asked++; return asked === 1 ? null : new Promise((r, x) => { sign = answer === 'signed' ? r : () => x(new Error('User rejected the request')); }); },
+      receipt: async (n, tx) => (tx === first ? FAIL : null), waitReceipt: () => (endA ? Promise.resolve(null) : new Promise(r => { endA = () => r(FAIL); })) });
+    const a = E.press(); await until(() => endA);
+    first = E.buy().refundTx; await E.M.watchBuys(); await flush();
+    clockMs += 5000;
+    await click(E, '.tr-refund-buy'); click(E, '.tr-refund-go'); await until(() => sign);
+    const said = E.el('tr-status').textContent;
+    ok(answer + ': B is at its prompt', asked === 2 && /Sign the refund/.test(said) && E.buy().stage === 'unanswered' && off(E), said);
+    endA(); await a; await flush();
+    ok(answer + ': the late failure of A changes neither the status nor the button', E.el('tr-status').textContent === said && off(E), E.el('tr-status').textContent);
+    await click(E, '.tr-refund-buy'); await click(E, '.tr-refund-go'); await E.press();
+    ok(answer + ': pressed again: no third prompt', asked === 2, asked);
+    if (answer === 'never') { clockMs += 600001; ok('a prompt left alone: offered again once its transaction has expired', hasRefund(E.html()) && !off(E)); continue; }
+    sign(); await until(() => (answer === 'signed' ? E.buy().stage === 'refunding' : /rejected/.test(E.el('tr-status').textContent)));
+    if (answer === 'signed') ok('signed: B is followed', E.buy().stage === 'refunding' && E.buy().refundTx !== first && !hasRefund(E.html()));
+    else ok('refused: said, and offered again', hasRefund(E.html()) && !off(E));
+  }
+}
+
 report();

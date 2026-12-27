@@ -834,9 +834,12 @@ async function endOf(me, id, b){
   try { solid = await solidLockState(netOf(b), id); } catch (e) {}
   return solid === st ? st : older || READS.get(id) !== mark || seen() !== after ? 'stale' : CLOSING[st];
 }
+// a buy whose Tron lock has no end taken yet: at each of these stages an end is
+// kept the moment it is seen (#139 review 3)
+const OPEN = ['recovered', 'paying', 'sent', 'announced', 'unanswered', 'refunding'];
 function keepEnding(me, id, st){
   const x = buysOf(me)[id];
-  if (!x || !['announced', 'unanswered', 'refunding'].includes(x.stage)) return;
+  if (!x || !OPEN.includes(x.stage)) return;
   saveBuyOf(me, id, { ending: st });                       // seen again: counted again
   if (x.ending !== st && addrOf() === me) drawBuys();
 }
@@ -847,6 +850,7 @@ function reopened(me, id){
 }
 // a buy whose end is final on Tron
 function endBuy(me, id, b, st){
+  b = buysOf(me)[id] || b;                                // as it is now: another read may have moved it on
   if (st === 'refunded') { saveBuyOf(me, id, { stage: 'refunded', problem: null, ending: null }); usdtBack(me, id, b); }
   // the USDT went to the seller. With their lock known, Terra says whether the
   // LUNC came; without it, nothing here proves that it did (E08-12)
@@ -891,7 +895,13 @@ async function watchBuys(){
       // After every wait: the refund opened meanwhile, or sent, says what became
       // of this buy. An answer asked for before that is older, and is dropped
       // (#137 review 3)
-      const same = st => { const x = buysOf(me)[id]; if (st === 'stale' || !x || x.stage !== b.stage || x.refundTx !== b.refundTx) throw STALE; };
+      // A final end is never older than anything: it is taken from any stage that
+      // has none yet (#139 review 3)
+      const same = st => {
+        const x = buysOf(me)[id];
+        if ((st === 'refunded' || st === 'claimed') && x && OPEN.includes(x.stage)) return;
+        if (st === 'stale' || !x || x.stage !== b.stage || x.refundTx !== b.refundTx) throw STALE;
+      };
       try {
         if (b.stage === 'recovered') {
           // read from Tron on the current contract, else on the one it replaced
@@ -908,12 +918,14 @@ async function watchBuys(){
           // end either: a lock can show a moment later, so it stays watched.
           const cur = Object.assign({}, TRON, { htlc: buysOf(me)[id].htlc || b.htlc });
           if (st === 'refunded' || st === 'claimed') {
+            // kept before the final block is waited for, as in endOf
+            if (endsOf(buysOf(me)[id]) === before) { keepEnding(me, id, st); if ((buysOf(me)[id] || {}).stage === 'recovered') saveBuyOf(me, id, { lookedAt: 0, unseen: false }); }
             let solid = null;
             try { solid = await solidLockState(cur, id); } catch (e) {}
-            same();
-            if (solid !== st) { saveBuyOf(me, id, { ending: st, lookedAt: 0, unseen: false }); continue; }
-          }
-          same();
+            if (solid !== st) continue;
+            same(st);
+            if (buysOf(me)[id].stage !== 'recovered') { endBuy(me, id, b, st); continue; }
+          } else same();
           // as in endOf: only an "open" asked for after the last end seen takes it back
           const x = buysOf(me)[id];
           if (x.ending && st === 'none') continue;
@@ -928,6 +940,7 @@ async function watchBuys(){
         } else if (b.stage === 'paying' || b.stage === 'sent') {
           const st = await endOf(me, id, b);
           same(st);
+          if (st === 'open' && (buysOf(me)[id] || {}).ending) reopened(me, id);
           if (closing(st)) saveBuyOf(me, id, { stage: 'unanswered', refundable: true, ending: closing(st), lookedAt: 0 });
           else if (st === 'open' && now() >= Number(b.terms.timeout)) {
             // never announced (the offers service down), and now expired: the
@@ -1162,7 +1175,7 @@ function drawBuys(){
     const steps = step === undefined ? '' : '<div class="gx-steps">' + STEP_NAMES.map((n, k) => '<span class="' + (k < step ? 'ok' : k === step ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
     let btn = '';
     if (b.stage === 'unanswered' && b.refundable && !b.ending && now() >= Number(b.terms.timeout))
-      btn = REVIEW && REVIEW.me === me && REVIEW.id === id ? refundReviewHtml(id, b) : '<button class="btn solid gx-answer tr-refund-buy" type="button" data-id="' + esc(id) + '">Get my USDT back</button>';
+      btn = REVIEW && REVIEW.me === me && REVIEW.id === id ? refundReviewHtml(id, b) : '<button class="btn solid gx-answer tr-refund-buy" type="button" data-id="' + esc(id) + '"' + (asking(id) ? ' disabled' : '') + '>Get my USDT back</button>';
     else if (b.stage === 'claiming' && selfClaimOk(b))
       btn = '<button class="btn solid gx-answer tr-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>';
     else if (FINAL[b.stage]) btn = '<button class="gx-link tr-close-buy" type="button" data-id="' + esc(id) + '">close</button>';
@@ -1271,6 +1284,13 @@ function refundReviewHtml(id, b){
   '</div>';
 }
 
+// The refund the Tron wallet is being asked for, per buy, from the press until it
+// is signed or refused: until then the buy has no transaction to be told by. No
+// second one is asked meanwhile, and nothing an older refund brings is said over
+// it (#137 review 5). A prompt nobody answers holds it only as long as the
+// transaction could still be signed, or until the wallet changes.
+const ASKED = new Map();
+const asking = id => { const a = ASKED.get(id); return a && a.wallet === TW.current() && Date.now() < a.until ? a : null; };
 // anyone may call refund once the lock has timed out; it pays refund_to
 async function refund(me, id, btn, signer){
   const b = buysOf(me)[id];
@@ -1279,13 +1299,16 @@ async function refund(me, id, btn, signer){
   // only the wallet the review showed signs: a wallet connected since gets no
   // prompt until it is reviewed again (#109 review 2)
   if (!signer || w.address !== signer) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it with ' + short(w.address) + '.', true); drawBuys(); return; }
+  if (asking(id)) return;
   btn.disabled = true;
-  const session = LOCKS;
+  const session = LOCKS, ask = { wallet: w, until: Date.now() + TX.SIGN_WINDOW_MS };
+  ASKED.set(id, ask);
+  const answered = () => { if (ASKED.get(id) === ask) ASKED.delete(id); };
   // the transaction this call signed: what becomes of it is said, and kept, only
   // while the buy still follows it. The watcher may have seen it fail first, and
   // another refund may be on its way since (#137 review 4)
   let sent = null;
-  const mine = () => { const x = buysOf(me)[id] || {}; return !sent || (!OVER.includes(x.stage) && x.stage !== 'settled' && (!x.refundTx || x.refundTx === sent)); };
+  const mine = () => { const x = buysOf(me)[id] || {}, a = asking(id); return (!a || a === ask) && (!sent || (!OVER.includes(x.stage) && x.stage !== 'settled' && (!x.refundTx || x.refundTx === sent))); };
   try {
     const ended = await lockEnded(me, id);
     if (ended) { say('#tr-status', ended); return; }
@@ -1309,7 +1332,7 @@ async function refund(me, id, btn, signer){
         const x = buysOf(me)[id] || {};
         if (x.stage !== 'unanswered') throw new Error(x.stage === 'refunding' ? 'The refund was sent already.' : BACK_OR(x));
         if (x.ending) throw new Error(CONFIRMS);
-        sent = txid;
+        sent = txid; answered();
         saveBuyOf(me, id, { stage: 'refunding', refundTx: txid, refundAt: now(), problem: null,
           refundExp: Number(signed && signed.raw_data && signed.raw_data.expiration) || 0 });
       });
@@ -1322,7 +1345,7 @@ async function refund(me, id, btn, signer){
     if (sent && (e && (e.refused || e.failed)) && x.stage === 'refunding' && x.refundTx === sent) saveBuyOf(me, id, refundAgain(String(e.message || e)));
     if (mine()) say('#tr-status', 'Refund: ' + String(e && e.message || e), true);
   }
-  finally { btn.disabled = false; drawBuys(); watchBuys(); }
+  finally { answered(); btn.disabled = !!asking(id); drawBuys(); watchBuys(); }
 }
 const refundAgain = why => ({ stage: 'unanswered', refundable: true, refundTx: null, refundExp: 0, lookedAt: 0,
   problem: 'The refund did not go through: ' + why + '. Nothing moved: send it again.' });
