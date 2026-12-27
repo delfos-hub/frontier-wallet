@@ -64,9 +64,12 @@ const CLAIM_MARGIN = NET.name === 'testnet' ? 300 : 3600;     // what the relaye
 /* ---------------- records ---------------- */
 const bk = a => 'fw:tron:buys:' + NET.name + ':' + a;
 function buysOf(a){ try { return JSON.parse(localStorage.getItem(bk(a)) || '{}'); } catch (e) { return {}; } }
+const OVER = ['refunded', 'done'];
 function saveBuyOf(a, id, v){
   const all = buysOf(a);
   if (!all[id] && !v.created) return null;
+  // a buy that is over stays over: no answer that comes late opens it again
+  if (all[id] && OVER.includes(all[id].stage) && v.stage && !OVER.includes(v.stage)) return all[id];
   all[id] = Object.assign(all[id] || {}, v);
   try { localStorage.setItem(bk(a), JSON.stringify(all)); } catch (e) {}
   return all[id];
@@ -619,12 +622,15 @@ async function pay(){
 async function announce(me, id){
   const b = buysOf(me)[id];
   if (!b) return;
+  // what became of the buy while the service was answering stands
+  const same = () => (buysOf(me)[id] || {}).stage === b.stage;
   try {
     await api('/tron/takes', { offerId: b.offerId, takerTerra: me, lunc: b.lunc, terms: b.terms });
-    saveBuyOf(me, id, { stage: 'announced', problem: null });
+    if (same()) saveBuyOf(me, id, { stage: 'announced', problem: null });
   } catch (e) {
+    if (!same()) return;
     if (e && e.status === 409 && /already announced/.test(e.message || '')) {
-      try { const t = await api('/tron/takes/' + id); if (t && t.taker_terra === me) { saveBuyOf(me, id, { stage: 'announced', problem: null }); return; } } catch (x) {}
+      try { const t = await api('/tron/takes/' + id); if (!same()) return; if (t && t.taker_terra === me) { saveBuyOf(me, id, { stage: 'announced', problem: null }); return; } } catch (x) {}
     }
     if (e && (e.status >= 500 || e.status === 429 || !e.status)) saveBuyOf(me, id, { problem: 'The offers service did not take the announcement yet (' + (e.status || 'no answer') + '); trying again.' });
     else saveBuyOf(me, id, { stage: 'unanswered', problem: 'The offers service refused this purchase: ' + (e && e.message || e) + '. Your USDT comes back with "Get my USDT back" after ' + new Date(Number(b.terms.timeout) * 1000).toLocaleString() + '.' });
@@ -788,6 +794,7 @@ async function endOf(b, id){
 }
 const usdtBack = (me, id, b) => notify({ key: 'tron:refunded:' + id, wallet: me, kind: 'success', icon: 'USDT', label: 'Buy · USDT', title: 'Your USDT is back',
   text: usdtTxt(backOf(b)) + ' USDT went back to ' + short(b.terms.refund_to) + '.' });
+const STALE = new Error('this buy moved on while it was being read');
 let WATCHING = false;
 async function watchBuys(){
   const me = addrOf();
@@ -801,7 +808,13 @@ async function watchBuys(){
     // the time the limits below are measured by (clock.js); read every five minutes
     try { await chainSkew(); } catch (e) {}
     for (const id of ids) {
-      const b = all[id];
+      // read now, not before the round: the ones before it took their time
+      const b = buysOf(me)[id];
+      if (!b || !LIVE.includes(b.stage)) continue;
+      // After every wait: the refund opened meanwhile, or sent, says what became
+      // of this buy. An answer asked for before that is older, and is dropped
+      // (#137 review 3)
+      const same = () => { const x = buysOf(me)[id]; if (!x || x.stage !== b.stage || x.refundTx !== b.refundTx) throw STALE; };
       try {
         if (b.stage === 'recovered') {
           // read from Tron on the current contract, else on the one it replaced
@@ -809,6 +822,7 @@ async function watchBuys(){
           let st = await lockState(netOf(b), id);
           if (st === 'none' && TRON.htlc_before && b.htlc !== TRON.htlc_before) {
             const before = await lockState(Object.assign({}, TRON, { htlc: TRON.htlc_before }), id);
+            same();
             if (before !== 'none') { st = before; saveBuyOf(me, id, { htlc: TRON.htlc_before }); }
           }
           // An end is taken only from a solidified block (#108 review): the
@@ -816,6 +830,7 @@ async function watchBuys(){
           // end either: a lock can show a moment later, so it stays watched.
           const cur = Object.assign({}, TRON, { htlc: buysOf(me)[id].htlc || b.htlc });
           if ((st === 'refunded' || st === 'claimed') && (await solidLockState(cur, id)) !== st) st = 'open';
+          same();
           if (st === 'open' && now() >= Number(b.terms.timeout)) saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(), unseen: false,
             problem: 'Found on the offers service: this device does not hold this buy, so it can only send your USDT back, to ' + short(b.terms.refund_to) + '. Your Tron lock has ended.' });
           else if (st === 'open') saveBuyOf(me, id, { lookedAt: now(), unseen: false });
@@ -824,6 +839,7 @@ async function watchBuys(){
           else saveBuyOf(me, id, { lookedAt: now(), unseen: true });
         } else if (b.stage === 'paying' || b.stage === 'sent') {
           const st = await lockState(netOf(b), id);
+          same();
           if (st === 'open' && now() >= Number(b.terms.timeout)) {
             // never announced (the offers service down), and now expired: the
             // chain says the USDT can come back; announcing is pointless (#97 review 3)
@@ -842,6 +858,7 @@ async function watchBuys(){
           // (#97 review: a 503 or 404 there must not hide the refund)
           if (b.stage === 'unanswered' && b.refundable && b.lookedAt && now() - b.lookedAt < 60) continue;
           const st = await endOf(b, id);
+          same();
           if (st === 'unsure') { saveBuyOf(me, id, { lookedAt: now() }); continue; }
           if (st === 'open') saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(),
             problem: b.stage === 'announced' ? 'Your Tron lock has ended without the seller’s LUNC reaching you. Your USDT can come back now.' : (b.problem || null) });
@@ -854,11 +871,13 @@ async function watchBuys(){
         } else if (b.stage === 'announced' || b.stage === 'unanswered') {
           if (b.stage === 'unanswered') { if (b.lookedAt && now() - b.lookedAt < 60) continue; saveBuyOf(me, id, { lookedAt: now() }); }
           const t = await api('/tron/takes/' + encodeURIComponent(id));
+          same();
           if (t.taker_terra && t.taker_terra !== me) continue;
           if (Number(t.created)) TOLD_AT.set(id, Number(t.created));
           const fresh = t.terra_lock_id && !(b.stage === 'unanswered' && Number(t.terra_lock_id) === Number(b.terraLockId));
           if (t.status === 'locked' && fresh) {
             const problems = await sellerLock(b, t);
+            same();
             if (problems.length) { saveBuyOf(me, id, { problem: 'The seller’s lock did not pass the check: ' + problems.join('; ') + '. The secret stays on this device; your USDT comes back after the timeout.' }); continue; }
             saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), terraTimeout: t.lockEnds || null, problem: null, since: now(), relay: null, handed: false, unsure: false });
             buzz('success');
@@ -878,6 +897,7 @@ async function watchBuys(){
         } else if (b.stage === 'claiming') {
           let l;
           try { l = await terraLock(b.terraLockId); } catch (e) { UNREAD.add(id); throw e; }
+          same();
           if (l && l.status) UNREAD.delete(id); else UNREAD.add(id);
           if (l.status === 'claimed') {
             // the LUNC is here (Terra says so); the seller's USDT is reported
@@ -899,8 +919,10 @@ async function watchBuys(){
           // the refund sent from here, reconciled with the chain: done, still
           // on its way, or failed / dropped, and then offered again
           const st = await endOf(b, id);
+          same();
           if (st === 'unsure') continue;
           const rc = st === 'open' && b.refundTx ? await TX.receipt(netOf(b), b.refundTx) : null;
+          same();
           // the refund transaction's expiration; a record from the previous
           // version kept only the hash: it was signed before this wallet first
           // saw the record, so that moment stands in for the time it was sent

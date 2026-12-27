@@ -1899,4 +1899,51 @@ group('counter-audit E05: the buyer\u2019s limits, to the second');
   }
 }
 
+group('#137 review 3: an older answer of the watcher never undoes what a newer read said');
+{
+  const quote = async p => (p.startsWith('/tron/quote') ? { energy_price: 100 } : {});
+  const ev = cls => ({ target: { closest: s => (s === cls ? { dataset: { id: ID }, disabled: false } : null) } });
+  const over = () => record('unanswered', t0() - 20, { refundable: true, payer: BUYER_TRON });
+  // the watcher asks first and is answered last
+  for (const [newer, stage] of [['refunded', 'refunded'], ['claimed', 'done']]) {
+    let mode = 'hold', free, asked = 0;
+    const E = load({ buys: over(), api: quote, sign: async () => { asked++; }, lockState: () => (mode === 'hold' ? new Promise(r => { mode = newer; free = r; }) : mode === 'down' ? Promise.reject(new Error('503')) : Promise.resolve(mode)), solidLockState: async () => newer });
+    const round = E.M.watchBuys(); await flush();
+    await E.M.onBuys(ev('.tr-refund-buy')); await flush();
+    ok('the click reads ' + newer + ': over, no refund offered', E.buy().stage === stage && !hasRefund(E.html()), E.buy().stage);
+    free('open'); await round; await flush();
+    ok('the watcher\u2019s older "open" comes last: still over', E.buy().stage === stage && !hasRefund(E.html()), JSON.stringify(E.buy()));
+    mode = 'down';
+    await E.M.onBuys(ev('.tr-refund-buy')); await flush(); await E.M.onBuys(ev('.tr-refund-go')); await flush();
+    ok('Tron unreadable then, opened and pressed again: the wallet is not asked', !asked && !E.calls.length, JSON.stringify(E.calls));
+  }
+  // a refund sent while the watcher waits
+  {
+    let first = true, free;
+    const E = load({ buys: over(), api: quote, lockState: () => (first ? new Promise(r => { first = false; free = r; }) : Promise.resolve('open')), waitReceipt: async () => null });
+    const round = E.M.watchBuys(); await flush();
+    await E.M.onBuys(ev('.tr-refund-buy')); await flush(); await E.M.onBuys(ev('.tr-refund-go')); await flush();
+    ok('a refund is on its way', E.buy().stage === 'refunding', E.buy().stage);
+    free('open'); await round; await flush();
+    ok('the older "open" does not offer a second one', E.buy().stage === 'refunding' && !hasRefund(E.html()), E.buy().stage);
+  }
+  // two buys: the second is read as it is when its turn comes
+  {
+    const OTHER = 'a'.repeat(64); let free; const buys = over(); buys[OTHER] = JSON.parse(JSON.stringify(buys[ID])); buys[OTHER].created -= 10;
+    const read = [];
+    const E = load({ buys, api: quote, lockState: (n, id) => { read.push(id); return read.length === 1 ? new Promise(r => { free = r; }) : Promise.resolve('refunded'); }, solidLockState: async () => 'refunded' });
+    const round = E.M.watchBuys(); await flush();
+    const later = read[0] === ID ? OTHER : ID;
+    await E.M.onBuys({ target: { closest: s => (s === '.tr-refund-buy' ? { dataset: { id: later }, disabled: false } : null) } }); await flush();
+    free('open'); await round; await flush();
+    ok('a buy that ended while the one before it was read is not read again', E.M.buysOf(A)[later].stage === 'refunded' && read.filter(x => x === later).length === 1, read.length);
+  }
+  // nothing known of an end: offered as before
+  {
+    const E = load({ buys: record('announced', t0() - 20, {}), api: quote, lockState: async () => 'open' });
+    await E.M.watchBuys(); await flush();
+    ok('open and no other word: the refund is offered', hasRefund(E.html()));
+  }
+}
+
 report();
