@@ -33,6 +33,7 @@
    another wallet. */
 import { iconHTML, paintIcons } from './chain.js';
 import { $, buzz, tap } from './shell.js';
+import { now } from './clock.js';
 import { chime, dismiss } from './notify.js';
 
 const VIEWS = { buy: [], sell: [] };
@@ -43,7 +44,7 @@ let LAST = '', FROM = null, WAS = '';
 const all = () => ['buy', 'sell'].reduce((a, s) => a.concat(VIEWS[s].filter(v => !ADDR || v.wallet === ADDR)), []);
 const find = k => all().find(v => v.key === k);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const sec = () => Math.floor(Date.now() / 1000);
+const sec = now;
 // 28:40, or 5 h 03 min when it is long
 function clock(s){
   if (!(s > 0)) return '0:00';

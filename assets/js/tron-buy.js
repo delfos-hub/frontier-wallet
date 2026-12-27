@@ -29,8 +29,9 @@ import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
-  clockProblem } from './gram.js';
-import { pinTronPolicy, lockState, solidLockState, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
+  clockProblem, chainSkew } from './gram.js';
+import { now } from './clock.js';
+import { pinTronPolicy, lockState, solidLockState, dealRange, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
 import * as TW from './tron-wallet.js';
 
@@ -44,7 +45,6 @@ const htlcOf = b => (b && b.htlc) || (TRON && (TRON.htlc_before || TRON.htlc));
 const netOf = b => { const h = htlcOf(b); return !TRON || h === TRON.htlc ? TRON : Object.assign({}, TRON, { htlc: h }); };
 const addrOf = () => S.ADDR || (S.SAVED && S.SAVED.addr) || '';
 const canSign = () => !!(S.SAVED && S.SAVED.blob);
-const now = () => Math.floor(Date.now() / 1000);
 const toHex = u => Array.from(u, b => b.toString(16).padStart(2, '0')).join('');
 const sha256hex = async u => toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', u)));
 const short = a => a && a.length > 16 ? a.slice(0, 8) + '…' + a.slice(-6) : (a || '');
@@ -162,8 +162,10 @@ function unhold(){
 function offerHead(o){
   FORM_LANG = currentLang();
   $('#tr-bb-rate').textContent = '1 USDT = ' + luncPerUsdt(o.price) + ' LUNC';
-  $('#tr-bb-range').textContent = 'From ' + amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' LUNC';
+  const r = dealRange(o, TP);
+  $('#tr-bb-range').textContent = r ? 'From ' + amt(r.lo, 6) + ' to ' + amt(r.hi, 6) + ' LUNC' : NO_DEAL;
 }
+const NO_DEAL = 'What is left of this offer is outside the size a deal can have here.';
 // The amount as last read from the field, { text, raw } (raw null when it was
 // not one amount), in the language the form was drawn in. Another language
 // writes the same number in its own separators; a text that could mean two
@@ -193,14 +195,18 @@ async function openBuy(id){
   // only with the new offer's details and quote (#102 review 3)
   BUYING = null; QUOTE = null; SHOWN = null;
   const pb = $('#tr-bb-pay'); if (pb) pb.disabled = true;
+  // the size a deal can have, for the form's range; unread, Pay reads it again
+  const sizes = rules().catch(() => null);
   let o;
   try { o = await api('/tron/offers/' + encodeURIComponent(id)); } catch (e) { if (seq === OPEN_SEQ) say('#tr-status', 'This offer could not be read just now.', true); return; }
   if (seq !== OPEN_SEQ) return;
   if (!o || !o.live) { say('#tr-status', 'This offer is no longer available.', true); return; }
+  await sizes;
+  if (seq !== OPEN_SEQ) return;
   BUYING = o;
   offerHead(o);
   TYPED = null; UNCLEAR = '';
-  $('#tr-bb-lunc').value = formatRaw(String(o.min_lunc), 6, currentLang(), { group: false });
+  $('#tr-bb-lunc').value = formatRaw(String((dealRange(o, TP) || { lo: o.min_lunc }).lo), 6, currentLang(), { group: false });
   $('#tr-buybox').hidden = false;
   QUOTE = null;
   quote();
@@ -275,9 +281,10 @@ function buyTerms(){
   }
   const usdt = usdtFor(lunc > 0n ? lunc : 0n, o.price);
   const fee = tronFeeFor(TRON, usdt);
-  const err = bad ? bad : !(lunc > 0n) ? 'Enter how much LUNC you want.'
-    : lunc < BigInt(o.min_lunc) ? 'This seller sells from ' + amt(o.min_lunc, 6) + ' LUNC.'
-    : lunc > BigInt(o.max_lunc) ? 'This seller has ' + amt(o.max_lunc, 6) + ' LUNC available.' : '';
+  const r = dealRange(o, TP);
+  const err = bad ? bad : !r ? NO_DEAL : !(lunc > 0n) ? 'Enter how much LUNC you want.'
+    : lunc < r.lo ? 'The least for one deal here is ' + amt(r.lo, 6) + ' LUNC.'
+    : lunc > r.hi ? 'The most for one deal here is ' + amt(r.hi, 6) + ' LUNC.' : '';
   return { o: o, lunc: lunc, usdt: usdt, fee: fee, err: err };
 }
 function quote(){
@@ -319,7 +326,7 @@ function quote(){
 // acceptable (only an approve with another cap); any other change is refused
 async function call(w, spec, onSigned){
   // a window of a few minutes to read and confirm in the wallet (a phone over WalletConnect)
-  const tx = await TX.withExpiration(await TX.buildCall(TRON, Object.assign({ owner: w.address }, spec)), Date.now() + TX.SIGN_WINDOW_MS);
+  const tx = await TX.withExpiration(await TX.buildCall(TRON, Object.assign({ owner: w.address }, spec)), now() * 1000 + TX.SIGN_WINDOW_MS);
   if (spec.ready) spec.ready();
   // disconnected here, or another wallet connected, while it was being built.
   // The same address connected again is another session too: what was reviewed
@@ -451,6 +458,16 @@ async function pay(){
     if (BigInt(fresh.remaining_lunc) < q.lunc || BigInt(fresh.min_lunc) > q.lunc || Number(fresh.expires) < now() + p.answer_window_sec) {
       sayHere('#tr-bb-msg', 'This offer cannot take ' + amt(q.lunc, 6) + ' LUNC any more (taken by someone else, or ending soon).', true); return;
     }
+    // the size a deal can have, by the rules read just now: nothing is
+    // registered that the service would refuse (E04-03)
+    const fits = dealRange(fresh, p);
+    if (!fits || q.lunc < fits.lo || q.lunc > fits.hi) {
+      if (!here()) return;
+      BUYING = Object.assign({}, picked, { min_lunc: fresh.min_lunc, max_lunc: fresh.max_lunc, remaining_lunc: fresh.remaining_lunc });
+      offerHead(BUYING); quote();
+      tell(fits ? 'One deal on this offer can be from ' + amt(fits.lo, 6) + ' to ' + amt(fits.hi, 6) + ' LUNC. Nothing was paid.' : NO_DEAL + ' Nothing was paid.', true);
+      return;
+    }
     // the lock's timeout is worked out from this device's clock
     const clk = await clockProblem(true);
     if (clk) { sayHere('#tr-bb-msg', clk + '. Set the time to automatic and try again.', true); return; }
@@ -507,6 +524,9 @@ async function pay(){
     if (usdt < q.usdt + q.fee) { sayHere('#tr-bb-msg', w.name + ' holds ' + usdtTxt(usdt) + ' USDT; this buy needs ' + usdtTxt(q.usdt + q.fee) + '.', true); return; }
     if (trx < cost.holdSun) { sayHere('#tr-bb-msg', w.name + ' holds ' + trxTxt(trx) + ' TRX; keep at least ' + trxTxt(cost.holdSun) + ' TRX for the network fee and the energy of ' + (allowed >= q.usdt + q.fee ? 'locking' : 'approving and locking') + '.', true); return; }
 
+    // a cost that went down is on the form before anything is signed, as one
+    // that went up is (E04-02)
+    quote();
     // from here on this offer's form stays as it is until the payment ends:
     // set with no wait since the check above that it is still on screen
     SIGNING = { offer: fresh.id }; signing = true;
@@ -530,8 +550,8 @@ async function pay(){
     try {
       const intent = JSON.stringify({ type: 'htlc-take-intent-tron', v: 1, network: NET.name, offer_id: fresh.id,
         lock: id, taker_terra: me, lunc: String(q.lunc), ts: now() });
-      await api('/tron/intents', Object.assign(await signArbitrary(S.MNEMONIC, me, intent), { terms: bt.terms }));
-      saveBuyOf(me, id, { intent: true, intentAt: now() });
+      const reg = await api('/tron/intents', Object.assign(await signArbitrary(S.MNEMONIC, me, intent), { terms: bt.terms }));
+      saveBuyOf(me, id, { intent: true, intentAt: now(), intentEnds: Number(reg && reg.expires) || 0 });
     } catch (e) {
       saveBuyOf(me, id, { stage: 'cancelled' });
       const m = e && e.message ? e.message : String(e);
@@ -565,14 +585,14 @@ async function pay(){
     }
     // the approve may have taken its whole window: the lock is signed only if
     // the offers service will still take it once it lands (#101 review)
-    const kept2 = buysOf(me)[id] || {};
-    if (!TX.lockTimeLeftOk(p, bt.terms.timeout, now()) || !TX.intentCoversLock(p.intent_ttl_sec, kept2.intentAt, now())) {
-      saveBuyOf(me, id, { stage: 'cancelled' });
-      sayHere('#tr-bb-msg', 'The approval took too long for this lock to reach the seller in time. Nothing was locked: press Pay again.', true);
-      return;
-    }
+    const kept2 = buysOf(me)[id] || {}, LATE = 'The approval took too long for this lock to reach the seller in time. Nothing was locked: press Pay again.';
+    // asked again when the transaction is ready, right before the wallet is
+    // asked to sign: preparing it takes a while too (E05-01)
+    const inTime = () => TX.lockTimeLeftOk(p, bt.terms.timeout, now()) && TX.intentCoversLock(p.intent_ttl_sec, kept2.intentAt, now(), kept2.intentEnds);
+    if (!inTime()) { saveBuyOf(me, id, { stage: 'cancelled' }); sayHere('#tr-bb-msg', LATE, true); return; }
     sayHere('#tr-bb-msg', 'Sign ' + (allowed < need ? '2 of 2' : 'in ' + w.name) + ': lock ' + usdtTxt(need) + ' USDT and ' + trxTxt(nf) + ' TRX…');
-    await call(w, { contract: TRON.htlc, sig: TX.SIG.lock, param: await TX.encodeTerms(bt.terms), callValue: nf, feeLimit: LOCK_LIMIT },
+    await call(w, { contract: TRON.htlc, sig: TX.SIG.lock, param: await TX.encodeTerms(bt.terms), callValue: nf, feeLimit: LOCK_LIMIT,
+      ready: () => { if (!inTime()) throw Object.assign(new Error(LATE), { late: true }); } },
       txid => saveBuyOf(me, id, { stage: 'sent', lockTx: txid, sentAt: now() }));
     sayHere('#tr-bb-msg', '');
     // the form closed is this buy's own: nothing else could be opened meanwhile
@@ -590,8 +610,8 @@ async function pay(){
     const rejected = !(e && e.refused) && /reject|declin|cancel|denied|refus/i.test(m);
     if (b && b.stage === 'paying') saveBuyOf(me, id, { stage: 'cancelled' });
     sayHere('#tr-bb-msg', b && b.stage === 'sent' ? 'Your lock was sent; this wallet follows it on Tron (see Your buys).'
-      : rejected ? 'Cancelled in the Tron wallet. Nothing was locked.' : m + (b && b.stage !== 'sent' ? ' Nothing was locked.' : ''), !(b && b.stage === 'sent'));
-    if (!e || !e.pending) report_('tron-buy', e);
+      : rejected ? 'Cancelled in the Tron wallet. Nothing was locked.' : m + (b && b.stage !== 'sent' && !(e && e.late) ? ' Nothing was locked.' : ''), !(b && b.stage === 'sent'));
+    if (!e || !(e.pending || e.late)) report_('tron-buy', e);
   } finally {
     if (signing) unhold();
     PAYING.delete(me); paintPay(); drawBuys();
@@ -625,6 +645,9 @@ async function sellerLock(b, take){
     .map(u => getJSON(u + path, 8000, 2).then(r => (r && r.data) || null, () => null)));
   let taxBps;
   try { taxBps = await taxBpsFor(await terraPolicy()); } catch (e) { return [e.message]; }
+  // its end, kept with the buy at once: the button for the buyer's own claim
+  // depends on it (E05-06)
+  if (reads[0] && Number(reads[0].timeout)) take.lockEnds = Number(reads[0].timeout);
   return TX.sellerLockProblems({ reads: reads, b: b, me: addrOf(), taxBps: taxBps, terraGap: NET.policy.terra_gap_sec, claimMargin: CLAIM_MARGIN, now: now() });
 }
 // a fresh read of the seller's lock, null if it cannot be read
@@ -782,6 +805,8 @@ async function watchBuys(){
   if (!ids.length) return;
   WATCHING = true;
   try {
+    // the time the limits below are measured by (clock.js); read every five minutes
+    try { await chainSkew(); } catch (e) {}
     for (const id of ids) {
       // read now, not before the round: the ones before it took their time
       const b = buysOf(me)[id];
@@ -854,7 +879,7 @@ async function watchBuys(){
             const problems = await sellerLock(b, t);
             same();
             if (problems.length) { saveBuyOf(me, id, { problem: 'The seller’s lock did not pass the check: ' + problems.join('; ') + '. The secret stays on this device; your USDT comes back after the timeout.' }); continue; }
-            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), problem: null, since: now(), relay: null, handed: false, unsure: false });
+            saveBuyOf(me, id, { stage: 'claiming', terraLockId: Number(t.terra_lock_id), terraTimeout: t.lockEnds || null, problem: null, since: now(), relay: null, handed: false, unsure: false });
             buzz('success');
             notify({ key: 'tron:locked:' + id, wallet: me, kind: 'info', icon: 'LUNC', label: 'Buy · USDT',
               title: 'The seller confirmed the deal', text: () => { const x = buysOf(me)[id] || {}; return x.claimWhy === 'late' ? 'Too little time is left for the relayer. Open the deal to claim the LUNC yourself.' : x.claimWhy ? 'The relayer is not answering yet. Open the deal to follow it.' : 'The LUNC arrives in about a minute.'; }, 
@@ -939,6 +964,8 @@ function line(b){
   }
   if (b.stage === 'recovered') return (b.unseen ? 'Found on the offers service, not visible on Tron yet: Frontier keeps looking. ' : 'Found on the offers service, not on this device. ')
     + 'This device does not hold the secret, so the LUNC cannot be claimed from here; your USDT can come back to ' + short(b.terms.refund_to) + ' after the Tron lock ends (' + clock(Number(b.terms.timeout)) + ').';
+  // the seller did answer: it is the LUNC that was not claimed (E04-07)
+  if (b.stage === 'unanswered' && b.terraLockId) return 'The LUNC was not claimed in time. Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.');
   if (b.stage === 'unanswered') return 'The seller did not answer. Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.');
   if (b.stage === 'refunding') return 'Refund sent. The USDT goes back to ' + short(b.terms.refund_to) + ' in a minute.';
   if (b.stage === 'received') return 'Received ' + amt(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';
@@ -993,7 +1020,7 @@ function viewOf(id, b){
   if (b.stage === 'refunded') return Object.assign(v, { tone: 'ok', title: 'Your USDT is back', text: 'The purchase was cancelled.', cards: ['tron:refunded:' + id, 'tron:noanswer:' + id] });
   const over = now() >= end;
   if (!over) rows.unshift(['Comes back', dayTime(end)]);
-  return Object.assign(v, { live: true, ask: over && !!b.refundable, next: over ? 0 : end, title: problem ? 'This purchase did not go through' : 'The seller did not answer', cards: ['tron:noanswer:' + id],
+  return Object.assign(v, { live: true, ask: over && !!b.refundable, next: over ? 0 : end, title: b.terraLockId ? 'The LUNC was not claimed in time' : problem ? 'This purchase did not go through' : 'The seller did not answer', cards: ['tron:noanswer:' + id],
     text: over ? 'Your USDT comes back by itself in a few minutes. You can also get it back yourself.' : 'The purchase is cancelled. All your USDT comes back by itself.',
     safe: over ? '' : 'If it is late, a button to get your USDT back appears here.',
     action: over && b.refundable ? { label: 'Get my USDT back', close: true, run: () => showBuy(id, true) } : null });
@@ -1012,7 +1039,9 @@ function showBuy(id, review){
 // outcome never waits behind it (#136 review)
 const CARD_OF = { claiming: 'locked', unanswered: 'noanswer', refunded: 'refunded', received: 'bought', done: 'bought' };
 const clearCards = (me, id, stage) => dismiss(['locked', 'noanswer', 'refunded', 'bought'].filter(k => k !== CARD_OF[stage]).map(k => 'tron:' + k + ':' + id), me);
-document.addEventListener('frontier:deals-ask', () => feedDeals());
+// a limit was reached: the list goes with the window, so no button stays past
+// its time until the next round (E05-13)
+document.addEventListener('frontier:deals-ask', () => { const st = $('#st-tron'); if (st && st.classList.contains('on') && !(REVIEW && REVIEW.me === addrOf())) drawBuys(); else feedDeals(); });
 function feedDeals(){
   const me = addrOf();
   if (!me || !TRON) return;
@@ -1206,6 +1235,9 @@ const CLAIM_FEE_MAX = Math.ceil((NET.claim_gas_max || 400000) * 28.325);
 async function selfClaim(me, id, btn){
   const b = buysOf(me)[id];
   if (!b || !b.terraLockId) return;
+  // pressed on a list drawn before the limit: no review for a claim that can
+  // only be refused (E05-13)
+  if (b.terraTimeout && !claimLeft(b)) { drawBuys(); say('#tr-status', lateClaimText(b), true); return; }
   const step = { contract: NET.htlc, msg: { claim: { id: b.terraLockId, secret: b.secret } }, funds: [] };
   btn.disabled = true;
   try {
@@ -1232,7 +1264,13 @@ async function selfClaim(me, id, btn){
         const problems = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
         if (problems.length) throw new Error(problems.join('; ') + '. Nothing was signed.');
         let s2;
-        try { s2 = await sendSwap(me, [step], m, NET, '', fee); }
+        // the same once more after the fee is worked out, right before signing (E05-05)
+        const lastCheck = () => {
+          if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
+          const late = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
+          if (late.length) throw new Error(late.join('; ') + '. Nothing was signed.');
+        };
+        try { s2 = await sendSwap(me, [step], m, NET, '', fee, undefined, lastCheck); }
         catch (e) {
           if (/shown in the review/.test(String(e && e.message)))
             throw new Error('the network fee is now above the ' + amt(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC ceiling shown. Nothing was signed; try again in a minute.');
