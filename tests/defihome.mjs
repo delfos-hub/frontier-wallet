@@ -71,6 +71,7 @@ globalThis.fetch = async url => {
     const a = Object.keys(W.farm).filter(x => who.includes(x))[0];
     data = key === 'config' ? { token_contract: 'terra1late' } : key === 'stake' ? { stake: { amount: a ? W.farm[a] : '0' } } : {};
   }
+  if (c[1] === 'terra1farm' && key === 'stake' && W.stakeHold) { W.stakeAsked = true; const h = W.stakeHold; W.stakeHold = null; await h; }
   if (c[1] === 'terra1slow') { if (W.slowHold) await W.slowHold; data = key === 'config' ? { token_contract: 'terra1late' } : key === 'stake' ? { stake: { amount: '0' } } : {}; }
   if (c[1] === 'terra1late') { if (W.nameHold) await W.nameHold; data = { symbol: 'LATE', decimals: 6 }; }
   if (data === null) return { ok: false, status: 500, text: async () => 'Generic error: nothing here' };
@@ -348,5 +349,75 @@ group('locked while the history is read (#135 review 3)');
   ok('locked during wasm.to: wasm.recipient is not asked, nothing kept', await run(1) === 'to|0|0', await run(1));
   ok('locked during the last one: nothing kept', await run(2) === 'to,recipient|0|0', await run(2));
   ok('without a check, as before (tokens, NFTs)', await run() === 'to,recipient|1|1', await run());
+}
+
+group('locked while a staking read is pending (#135 review 4)');
+{
+  await settled(); await settled(); skew += 25 * 3600e3;
+  store['fw:perm:px:cw20:terra1late'] = JSON.stringify({ u: 2, at: Date.now() });
+  W.S.ADDR = 'terra1ooo'; W.farm.terra1ooo = '5000000';
+  let free; W.stakeAsked = false; W.stakeHold = new Promise(r => { free = r; });
+  fire('frontier:wallet'); await wait(() => W.stakeAsked); await settled();
+  fire('frontier:locked'); const n = W.asked.length; free(); await settled(); await settled();
+  ok('a balance comes back: rewards and unstaking are not asked for', W.asked.length === n, W.asked.slice(n).join());
+  ok('and nothing of it is kept', !home('terra1ooo').n);
+}
+
+group('a price that comes after the lock (#135 review 4)');
+{
+  const px = 'fw:perm:px:cw20:terra1late';
+  const old = async () => { await settled(); await settled(); skew += 25 * 3600e3; delete store[px]; };
+  // known on the card already
+  store[px] = JSON.stringify({ u: 2, at: Date.now() });
+  W.S.ADDR = 'terra1ppp'; W.farm.terra1ppp = '5000000'; fire('frontier:wallet');
+  await wait(() => home('terra1ppp').total === 10);
+  await old(); fire('frontier:locked');
+  let free; W.priceHold = new Promise(r => { free = r; }); W.extra.length = 0;
+  fire('frontier:wallet'); await nap(400);                 // 20 s: the scan went on without the price
+  ok('the card keeps the $10 meanwhile', home('terra1ppp').total === 10 && !W.extra.some(v => v !== 10), JSON.stringify([home('terra1ppp'), W.extra]));
+  fire('frontier:locked'); W.priceHold = null; free(); await settled();
+  let low = false;
+  for (const min of [1, 11, 21]) {
+    skew += min === 1 ? 60e3 : 600e3; fire('frontier:wallet'); await settled(); await settled();
+    if (home('terra1ppp').total !== 10 || last() !== 10) low = true;
+    fire('frontier:locked'); await settled();
+  }
+  ok('opened again after 1, 11 and 21 minutes: $10', !low, JSON.stringify(home('terra1ppp')));
+
+  // the amount of today, not the one of then
+  await old(); W.farm.terra1ppp = '3000000'; W.priceHold = new Promise(r => { free = r; });
+  fire('frontier:wallet'); await nap(400);
+  ok('part of it left meanwhile: the old price over the new amount', home('terra1ppp').total === 6, JSON.stringify(home('terra1ppp')));
+  fire('frontier:locked'); await old();
+  // gone, and an unrelated one in its place, same number of positions
+  delete W.farm.terra1ppp; W.stake.terra1ppp = '7000000';
+  const had = store['fw:perm:px:cw20:uluna-less']; delete store['fw:perm:px:cw20:uluna-less'];
+  fire('frontier:wallet'); await nap(400);
+  ok('another position does not inherit the value', home('terra1ppp').n === 1 && !(home('terra1ppp').total > 0) , JSON.stringify(home('terra1ppp')));
+  fire('frontier:locked'); W.priceHold = null; free(); store['fw:perm:px:cw20:uluna-less'] = had || JSON.stringify({ u: 2, at: Date.now() });
+  await settled();
+
+  // first found by the long sweep, with one valued position beside it
+  await old(); store['fw:perm:px:cw20:uluna-less'] = JSON.stringify({ u: 2, at: Date.now() });
+  W.S.ADDR = 'terra1qqq'; W.stake.terra1qqq = '5000000'; W.farm.terra1qqq = '5000000';
+  W.priceHold = new Promise(r => { free = r; });
+  fire('frontier:wallet'); await wait(() => home('terra1qqq').n === 2); await nap(400);
+  ok('found by the sweep, not priced yet', home('terra1qqq').total === 10 && home('terra1qqq').low === true, JSON.stringify(home('terra1qqq')));
+  fire('frontier:locked'); W.priceHold = null; free(); await settled();
+  skew += 60e3; fire('frontier:wallet');
+  ok('opened again a minute later: both count', await wait(() => home('terra1qqq').total === 20 && last() === 20), JSON.stringify(home('terra1qqq')));
+  await settled(); const n = grdx(); skew += 60e3; fire('frontier:locked'); fire('frontier:wallet'); await settled();
+  ok('complete now: not read again within ten minutes', grdx() === n, grdx() - n);
+}
+
+group('a watched address open before this file has run (#135 review 4)');
+{
+  await settled(); await settled(); skew += 3600e3;
+  const start = async saved => { W.S.ADDR = ''; W.S.SAVED = saved; W.asked.length = 0; await import(pathToFileURL(path.join(dir, 'defi.js')).href + '?again=' + saved.addr); };
+  W.stake.terra1rrr = '5000000'; W.stake.terra1sss = '5000000';
+  await start({ addr: 'terra1sss' }); await settled();
+  ok('a wallet with a PIN is not read before it opens', W.asked.length === 0 && !home('terra1sss').n);
+  await start({ addr: 'terra1rrr', watch: true });
+  ok('the watched one is read at once', await wait(() => home('terra1rrr').total === 10), JSON.stringify(home('terra1rrr')));
 }
 report();

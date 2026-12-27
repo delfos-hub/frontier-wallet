@@ -670,7 +670,7 @@ async function txCandidates(addr, stop){
       try {
         r = await getJSON(LCD + '/cosmos/tx/v1beta1/txs?query=' + encodeURIComponent(ev) +
           '&pagination.limit=100&pagination.offset=' + (page * 100) +
-          '&order_by=ORDER_BY_DESC', 25000);
+          '&order_by=ORDER_BY_DESC', 25000, 3, stop);
       } catch (e) { break; }
       const resp = r.tx_responses || [];
       for (const t of resp) {
@@ -989,9 +989,9 @@ async function decimalsOf(key){
 // Both pool shapes reduced to the same two numbers: which asset, how much of
 // it. Detected from the answer rather than remembered per pair, so a factory
 // that changes its mind about the format does not silently produce nonsense.
-async function reserves(pair){
+async function reserves(pair, stop){
   let r;
-  try { r = await smart(pair, { pool: {} }); } catch (e) { return null; }
+  try { r = await smart(pair, { pool: {} }, undefined, stop); } catch (e) { return null; }
   const d = (r && r.data) || {};
   if (Array.isArray(d.assets)) {
     if (d.assets.length !== 2) return null;

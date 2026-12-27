@@ -40,5 +40,34 @@ check('429: retried, not refused', calls === 3 && e && !e.refused, 'calls ' + ca
 e = await run(() => res(400, 'bad'));
 check('400: asked once (final), not refused', calls === 1 && e && !e.refused, 'calls ' + calls);
 
+
+/* the wallet locked while a request waits: in the retry pause, or in the queue
+   (#135 review 4). The real txCandidates over the real getJSON; only fetch is
+   a stand-in, so the queue and the retry loop are the shipped ones. */
+console.log('locked while a request waits');
+const m = fs.readFileSync(path.resolve('assets/js/market.js'), 'utf8'), a = m.indexOf('async function txCandidates(');
+const kept = [];
+const txCandidates = new Function('cacheGet', 'cacheSet', 'getJSON', 'LCD', 'return ' + m.slice(a, m.indexOf('\n}\n', a) + 2))(() => null, k => kept.push(k), chain.getJSON, 'https://x');
+const rest = ms => new Promise(r => setTimeout(r, ms));
+let locked = false; const stop = () => locked;
+calls = 0; reply = () => res(429, 'slow down');
+let run1 = txCandidates('terra1aaa', stop); await rest(120);
+const first = calls; locked = true; const got = await run1; await rest(300);
+check('429, then locked in the pause: no second request', first === 1 && calls === 1, 'calls ' + calls);
+check('nothing is returned or kept', got.length === 0 && !kept.length);
+calls = 0; reply = () => res(429, 'slow down'); await txCandidates('terra1aaa'); 
+check('without a check it retries as before', calls === 6, 'calls ' + calls);
+
+locked = false; calls = 0; let free; const hold = new Promise(r => { free = r; });
+reply = () => hold.then(() => res(200, '{}'));
+const busy = []; for (let i = 0; i < 30; i++) busy.push(chain.getJSON('https://x/' + i, 20000, 1));
+await rest(1500); const full = calls;
+e = null; const waiting = chain.getJSON('https://x/mine', 20000, 3, stop).catch(x => { e = x; });
+await rest(50); locked = true; free(); await Promise.all(busy); await waiting;
+check('the queue was full', full < 30, 'calls ' + full);
+check('queued, then locked: the request never leaves', calls === 30 && e && e.stopped === true, 'calls ' + calls);
+reply = () => res(200, '{"ok":1}');
+check('and its place in the queue is given back', (await Promise.all(Array.from({ length: 12 }, (_, i) => chain.getJSON('https://x/after' + i, 5000, 1)))).length === 12);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
