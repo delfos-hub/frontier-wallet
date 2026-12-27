@@ -19,7 +19,7 @@
    (gram.js exports them); the TON flow is not touched. Records are kept per
    network and address under fw:tron:*, apart from the GRAM ones. */
 import { getJSON, iconHTML, paintIcons } from './chain.js';
-import { swapRates } from './swaprate.js';
+import { rateOk, swapRates } from './swaprate.js';
 import { GRAM_NET } from './gram-net.js';
 import { $, buzz, go, report as report_ } from './shell.js';
 import { S } from './state.js';
@@ -151,7 +151,7 @@ function wire(){
   });
   $('#tr-refresh').addEventListener('click', load);
   $('#tr-sell').addEventListener('input', follow);
-  $('#tr-get').addEventListener('input', () => { MODE = null; follow(); });
+  $('#tr-get').addEventListener('input', () => { MODE = null; AUTO = false; follow(); });
   $('#tr-min').addEventListener('input', summary);
   $('#tr-max-btn').addEventListener('click', () => {
     const av = available();
@@ -629,11 +629,14 @@ async function loadMarket(){
   const r = await swapRates();
   MARKET = r ? r.lunc : null;
   MARKET_AT = r ? new Date(r.at) : null;
+  paintRates();
+  follow();
+}
+function paintRates(){
   const box = $('#tr-rates');
   if (!MARKET) box.innerHTML = '<span>The market price is not available right now. It is asked for again every minute.</span>';
   else box.innerHTML = '<b>1 USDT ≈ ' + amt(String(Math.round(1 / MARKET)), 0) + ' LUNC</b><span>LUNC $' +
     MARKET.toPrecision(3) + ' · ' + MARKET_AT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span>';
-  follow();
 }
 function available(){
   if (BAL === null) return null;
@@ -642,11 +645,16 @@ function available(){
   const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - MY_LIVE - pending;
   return a > 0n ? a : 0n;
 }
+let AUTO = false;            // the amount asked was worked out from the market price
 function follow(){
+  if (MARKET && !rateOk(MARKET_AT)) { MARKET = null; paintRates(); }
   const sell = numOf('sell', 6) || 0;
   $('#tr-mkt').textContent = MARKET && sell ? 'Market ≈ ' + dec(sell * MARKET, 2) + ' USDT' : (MARKET ? 'Market price loaded' : 'No market price right now');
   document.querySelectorAll('.gx-chip[data-tpct]').forEach(b => { b.disabled = !MARKET; b.classList.toggle('on', MODE !== null && Number(b.dataset.tpct) === MODE); });
-  if (MODE !== null && MARKET && sell) $('#tr-get').value = dec(sell * MARKET * (1 + MODE / 100), 6);
+  if (MODE !== null && MARKET && sell) { $('#tr-get').value = dec(sell * MARKET * (1 + MODE / 100), 6); AUTO = true; }
+  // no price any more: an amount worked out from the last one says nothing
+  // about the LUNC in the form now. One typed by hand stays (#137 review)
+  else if (MODE !== null && !MARKET && AUTO) { $('#tr-get').value = ''; AUTO = false; }
   summary();
 }
 /* The Tron payout address belongs to the wallet it was entered for. The form
@@ -770,6 +778,8 @@ async function post(){
   // the seller and the payout address are taken together, from the form of
   // the wallet open now; if another wallet is opened before signing, nothing
   // is offered for signing (#95 review)
+  // the price the amount follows may have run out since it was worked out
+  follow();
   const who = addrOf(), f = readForm();
   const moved = () => addrOf() !== who || ADDR_FOR !== who;
   const MOVED = 'Another wallet was opened, so this offer was not published. Check the form and publish again.';

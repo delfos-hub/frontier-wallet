@@ -5,7 +5,11 @@
    which the screens show beside them. */
 import { getJSON } from './chain.js';
 
-const KEY = 'fw:swaprate', FRESH = 50 * 1000, KEPT = 15 * 60 * 1000;
+const KEY = 'fw:swaprate', FRESH = 50 * 1000;
+export const KEPT = 15 * 60 * 1000;
+// a price read at `at` (a Date) can still be used: asked each time an amount is
+// worked out from it, not only when the prices are read (#137 review)
+export const rateOk = at => !!at && Date.now() - at.getTime() >= 0 && Date.now() - at.getTime() < KEPT;
 let LAST = null, ASKING = null;
 const good = r => !!r && r.lunc > 0 && Number.isFinite(r.at);
 const age = r => Date.now() - r.at;

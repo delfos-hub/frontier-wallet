@@ -13,7 +13,7 @@
    Consent: as in p2p.js, nothing is signed without the PIN typed for that
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
-import { swapRates } from './swaprate.js';
+import { rateOk, swapRates } from './swaprate.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -948,7 +948,9 @@ function available(){
 }
 
 // the GRAM field follows the market while a market button is on
+let AUTO = false;            // the amount asked was worked out from the market price
 function follow(){
+  if (MARKET && !rateOk(MARKET_AT)) { MARKET = null; rates(); }
   const sell = numOf('sell', 6) || 0;
   $('#gx-mkt').textContent = MARKET && sell
     ? 'Market \u2248 ' + dec(sell * MARKET, 4) + ' GRAM' : (MARKET ? 'Market price loaded' : 'No market price right now');
@@ -956,7 +958,10 @@ function follow(){
     b.disabled = !MARKET;
     b.classList.toggle('on', MODE !== null && Number(b.dataset.pct) === MODE);
   });
-  if (MODE !== null && MARKET && sell) $('#gx-get').value = dec(sell * MARKET * (1 + MODE / 100), 6);
+  if (MODE !== null && MARKET && sell) { $('#gx-get').value = dec(sell * MARKET * (1 + MODE / 100), 6); AUTO = true; }
+  // no price any more: an amount worked out from the last one says nothing
+  // about the LUNC in the form now. One typed by hand stays (#137 review)
+  else if (MODE !== null && !MARKET && AUTO) { $('#gx-get').value = ''; AUTO = false; }
   summary();
 }
 
@@ -1040,7 +1045,7 @@ $('#gx-ton').addEventListener('change', () => { if (tonOk(TON_ADDR())) { try { l
 $('#gx-ton').addEventListener('input', summary);
 
 $('#gx-sell').addEventListener('input', follow);
-$('#gx-get').addEventListener('input', () => { MODE = null; follow(); });
+$('#gx-get').addEventListener('input', () => { MODE = null; AUTO = false; follow(); });
 $('#gx-min').addEventListener('input', summary);
 $('#gx-max-btn').addEventListener('click', () => {
   const av = available();
@@ -1059,6 +1064,8 @@ document.querySelectorAll('.gx-chip[data-h]').forEach(b => b.addEventListener('c
 function preview(){ showTon(); follow(); }
 
 $('#gx-post').addEventListener('click', async function(){
+  // the price the amount follows may have run out since it was worked out
+  follow();
   const f = readForm();
   if (f.errs.length) { say('#gx-msg', f.errs[0], true); buzz('error'); return; }
   if (!(await needTerms())) { say('#gx-msg', 'Accept the Terms of Use to publish an offer.', true); return; }

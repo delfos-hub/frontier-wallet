@@ -594,6 +594,31 @@ group('audit C025: the refund is reviewed on its card before the Tron wallet is 
     await click(E, '.tr-refund-buy'); await flush(); await click(E, '.tr-refund-go'); await flush();
     ok('Tron not readable: the refund can still be sent', E.calls.some(c => c[0] === 'build'));
   }
+  // #137 review: nothing reaches the wallet once the page has said the refund is over
+  {
+    const reads = [], E = load({ buys: expired(), api: quoteApi, lockState: () => new Promise(r => reads.push(r)), sign: () => { E.signed = (E.signed || 0) + 1; } });
+    click(E, '.tr-refund-buy'); await flush();
+    ok('Send is off until Tron has answered', /tr-refund-go[^>]*disabled/.test(E.html()) && /Checking Tron/.test(E.html()), E.html());
+    click(E, '.tr-refund-go'); await flush();
+    const direct = E.M.refund(A, ID, { disabled: false }, BUYER_TRON); await flush();       // pressed all the same
+    ok('two reads on their way', reads.length === 2, reads.length);
+    reads[0]('refunded'); await flush();
+    reads[1]('open'); await direct; await flush();
+    ok('the first says refunded, the second still open: the wallet is never asked', !E.signed && !E.calls.length && E.buy().stage === 'refunded', JSON.stringify(E.calls));
+  }
+  for (const what of ['disconnected', 'another wallet connected']) {
+    let cur = { kind: 'tronlink', name: 'TronLink', address: BUYER_TRON, sign: async t => { E.signed = (E.signed || 0) + 1; return t; } };
+    const E = load({ buys: expired(), api: quoteApi, lockState: async () => 'open', tw: () => cur,
+      built: () => { cur = what === 'disconnected' ? null : { ...cur, address: 'TQmTTRt3yszMzTUW1D9WTPEbHT8oTJeK6S' }; } });
+    await click(E, '.tr-refund-buy'); await flush();
+    await click(E, '.tr-refund-go'); await flush();
+    ok(what + ' while the refund was being built: the wallet is never asked, the refund stays offered', !E.signed && E.buy().stage === 'unanswered' && E.buy().refundable, JSON.stringify(E.buy()));
+  }
+  {
+    const E = load({ buys: expired({ recovered: true }), api: quoteApi, lockState: async () => 'refunded', solidLockState: async () => 'open' });
+    await click(E, '.tr-refund-buy'); await flush();
+    ok('closed in the latest block only: said as being confirmed, not as closed', !E.calls.length && /still confirming/.test(E.el('tr-status').textContent), E.el('tr-status').textContent);
+  }
   {
     // the quote not readable: only the cap is shown, never a made-up cost
     const E = load({ buys: expired(), api: async () => { throw new Error('down'); } });

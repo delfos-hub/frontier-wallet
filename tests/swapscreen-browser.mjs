@@ -29,7 +29,7 @@ try {
     const page = await context.newPage(), errors = [];
     page.setDefaultTimeout(15000);
     page.on('pageerror', e => errors.push(e.message));
-    let empty = false;
+    let empty = false, price = 0.00004;
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
       if (url.origin === base) {
@@ -43,6 +43,7 @@ try {
         if (url.pathname === '/tron/takes') return json(url.searchParams.get('maker') ? { takes: [], stats: {} } : { buys: [] });
       }
       if (/balances/.test(url.pathname)) return json({ balance: { denom: 'uluna', amount: '14200000000000' }, balances: [] });
+      if (/coingecko/.test(url.host) && price) return json({ 'terra-luna': { usd: price }, 'the-open-network': { usd: 0.8 } });
       return route.abort();
     });
     const press = sel => page.evaluate(sel => document.querySelector(sel).click(), sel);
@@ -100,6 +101,29 @@ try {
     }
     ok('it fits in every language', !tight.length, tight.join());
     await press('#set-lang');
+    // an amount that follows the market goes with the price (#137 review)
+    if (width === 1440) for (const [net, pre, get] of [['tron', 'tr', '250'], ['gram', 'gx', '312.5']]) {
+      const at = q => page.evaluate(ms => { if (!window.__now) { window.__now = Date.now.bind(Date); window.__skew = 0; Date.now = () => window.__now() + window.__skew; } window.__skew += ms; }, q);
+      const val = async id => (await page.locator('#' + pre + '-' + id).inputValue()).replace(',', '.'), refresh = async () => { await page.locator('#' + pre + '-refresh').evaluate(b => b.click()); await page.waitForTimeout(500); };
+      // an amount that is worked out once the price is in: waited for
+      const becomes = async v => { for (let i = 0; i < 60; i++) { if (await val('get') === v) return true; await page.waitForTimeout(100); } return false; };
+      if (!await lit('#st-' + net)) await press('.step.on .sx-net-b[data-net="' + net + '"]');
+      await press('#st-' + net + ' .gx-tab[data-' + (net === 'tron' ? 't' : '') + 'tab="sell"]');
+      price = 0.00004; await at(16 * 60e3); await refresh();
+      await page.fill('#' + pre + '-sell', '6250000');
+      ok(net + ': the amount follows the market', await becomes(get), await val('get'));
+      price = 0; await at(14 * 60e3); await page.fill('#' + pre + '-sell', '12500000');
+      ok('the price a quarter of an hour old at most: still followed', await val('get') === String(2 * get), await val('get'));
+      await at(2 * 60e3); await page.fill('#' + pre + '-sell', '6250000');
+      ok('older, before any refresh: the amount is cleared', await val('get') === '', await val('get'));
+      ok('and no offer can be made of it', await page.locator('#' + pre + '-post').isDisabled());
+      await refresh(); await page.fill('#' + pre + '-sell', '12500000');
+      ok('after a refresh with no answer: still none', await val('get') === '');
+      price = 0.00005; await at(60e3); await refresh();
+      ok('the prices are back: followed again', await becomes(String(2 * get * 1.25)), await val('get'));
+      await page.fill('#' + pre + '-get', '700'); price = 0; await at(16 * 60e3); await refresh(); await page.fill('#' + pre + '-sell', '6250000');
+      ok('an amount typed by hand stays', await val('get') === '700', await val('get'));
+    }
     // USDT not offered on this network: no switch at all
     await page.evaluate(() => { document.querySelector('#xc-tron-live').hidden = true; document.dispatchEvent(new CustomEvent('frontier:wallet', { detail: {} })); });
     await page.evaluate(async () => (await import(performance.getEntriesByType('resource').map(r => r.name).find(n => /\/shell\.js/.test(n)))).go('gram'));
