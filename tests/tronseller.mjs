@@ -43,6 +43,7 @@ function load(env){
   const consented = [];
   const deps = {
     getJSON: env.getJSON || (async () => ({})), iconHTML: () => '', paintIcons: () => {},
+    swapRates: env.swapRates || (async () => null),
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000', htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j', htlc_before: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
     S, sendSwap: env.sendSwap || (async () => ({})), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),

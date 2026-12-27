@@ -19,6 +19,7 @@
    (gram.js exports them); the TON flow is not touched. Records are kept per
    network and address under fw:tron:*, apart from the GRAM ones. */
 import { getJSON, iconHTML, paintIcons } from './chain.js';
+import { swapRates } from './swaprate.js';
 import { GRAM_NET } from './gram-net.js';
 import { $, buzz, go, report as report_ } from './shell.js';
 import { S } from './state.js';
@@ -625,13 +626,11 @@ const numOf = (id, d) => Number(rawOf(id, d)) / Math.pow(10, d);
 const dec = (n, d) => formatRaw(rawFromNumber(n, d), d, currentLang(), { group: false });
 
 async function loadMarket(){
-  try {
-    const d = await getJSON('https://api.coingecko.com/api/v3/simple/price?ids=terra-luna&vs_currencies=usd', 8000, 2);
-    MARKET = d['terra-luna'] && d['terra-luna'].usd || null;
-    MARKET_AT = new Date();
-  } catch (e) {}
+  const r = await swapRates();
+  MARKET = r ? r.lunc : null;
+  MARKET_AT = r ? new Date(r.at) : null;
   const box = $('#tr-rates');
-  if (!MARKET) box.innerHTML = '<span>Market prices are not available right now. You can still set the USDT amount yourself.</span>';
+  if (!MARKET) box.innerHTML = '<span>The market price is not available right now. It is asked for again every minute.</span>';
   else box.innerHTML = '<b>1 USDT ≈ ' + amt(String(Math.round(1 / MARKET)), 0) + ' LUNC</b><span>LUNC $' +
     MARKET.toPrecision(3) + ' · ' + MARKET_AT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span>';
   follow();

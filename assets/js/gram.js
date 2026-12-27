@@ -13,6 +13,7 @@
    Consent: as in p2p.js, nothing is signed without the PIN typed for that
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
+import { swapRates } from './swaprate.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -892,13 +893,10 @@ let HOURS = 24;
 let MY_LIVE = 0n;            // uluna still offered in my live offers
 
 async function loadMarket(){
-  try {
-    const d = await getJSON('https://api.coingecko.com/api/v3/simple/price?ids=terra-luna,the-open-network&vs_currencies=usd', 8000, 2);
-    USD.lunc = d['terra-luna'] && d['terra-luna'].usd || null;
-    USD.gram = d['the-open-network'] && d['the-open-network'].usd || null;
-    MARKET = USD.lunc && USD.gram ? USD.lunc / USD.gram : null;
-    MARKET_AT = new Date();
-  } catch (e) { MARKET = null; }
+  const r = await swapRates();
+  USD = { lunc: r && r.lunc, gram: r && r.gram };
+  MARKET = USD.lunc && USD.gram ? USD.lunc / USD.gram : null;
+  MARKET_AT = r ? new Date(r.at) : null;
   rates();
   follow();
 }
@@ -910,7 +908,7 @@ const usdP = n => '$' + (n >= 1 ? n.toLocaleString('en-US', { maximumFractionDig
 const lunc0 = n => Math.round(n).toLocaleString('en-US');
 function rates(){
   const box = $('#gx-rates');
-  if (!MARKET) { box.innerHTML = '<span>Market prices are not available right now. You can still set the GRAM amount yourself.</span>'; return; }
+  if (!MARKET) { box.innerHTML = '<span>The market price is not available right now. It is asked for again every minute.</span>'; return; }
   box.innerHTML =
     '<b>1 GRAM \u2248 ' + lunc0(1 / MARKET) + ' LUNC</b>' +
     '<span>GRAM ' + usdP(USD.gram) + ' \u00b7 LUNC ' + usdP(USD.lunc) + ' \u00b7 ' +
