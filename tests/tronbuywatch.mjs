@@ -2266,4 +2266,101 @@ group('#137 review 5: while the wallet is asked for a refund, nothing older spea
   }
 }
 
+group('#139 review 4: a final end is taken whatever the buy became while it was read');
+{
+  const quote = async p => (p.startsWith('/tron/quote') ? { energy_price: 100 } : {});
+  const FAIL = { ok: false, result: 'OUT_OF_ENERGY' };
+  const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 5)); await flush(); };
+  const click = async (E, cls) => { await E.M.onBuys({ target: { closest: s => (s === cls ? { dataset: { id: ID }, disabled: false } : null) } }); await flush(); };
+  const press = async E => { await click(E, '.tr-refund-buy'); await click(E, '.tr-refund-go'); await E.press(); };
+  const over = { refunded: 'refunded', claimed: 'settled' };
+  const buys = x => record('unanswered', t0() - 60, Object.assign({ refundable: true, payer: BUYER_TRON }, x));
+  // the buyer's own refund fails, before or after the final block is read
+  for (const end of ['refunded', 'claimed']) for (const first of ['the failure', 'the final block']) for (const by of ['the watcher', 'a click']) {
+    let asked = 0, own, head = 'open', solids = [], fin = null; const store = new Map([[KEY, JSON.stringify(buys())]]);
+    const env = { store, api: quote, sign: async () => { asked++; }, lockState: async () => { if (head === 'down') throw new Error('503'); return head; }, solidLockState: () => (fin ? Promise.resolve(fin) : new Promise(r => { solids.push(r); })), waitReceipt: () => new Promise(r => { own = r; }) };
+    const solid = v => { fin = v; solids.forEach(r => r(v)); };
+    const E = load(env), name = `${end}, ${first} first, read by ${by}`;
+    let read;
+    // the click's own read starts while the buy is still unanswered
+    const O = load(Object.assign({}, env, { waitReceipt: undefined, lockState: () => (by === 'a click' && !read.head ? new Promise(r => { read.head = r; }) : env.lockState()) }));
+    if (by === 'a click') { read = {}; read.done = click(O, '.tr-refund-buy'); await flush(); }
+    const a = E.press(); await until(() => own);
+    head = end;
+    if (by === 'a click') read.head(end); else read = { done: E.M.watchBuys() };
+    await until(() => solids.length);
+    if (first === 'the failure') { own(FAIL); await a; await flush(); solid(end); await read.done; }
+    else { solid(end); await read.done; await flush(); own(FAIL); await a; }
+    await flush();
+    ok(name + ': it stays closed', E.buy().stage === over[end] && !hasRefund(E.html()), JSON.stringify(E.buy()));
+    head = 'down'; await press(E); await press(O);
+    ok(name + ': no second prompt', asked === 1, asked);
+  }
+  // the USDT claimed on Tron, the LUNC not claimed on Terra in time
+  {
+    const E = load({ buys: buys({ terraLockId: 7, hash: 'ab'.repeat(32) }), api: async p => (p.startsWith('/tron/takes/') ? {} : quote(p)), lockState: async () => 'claimed', getJSON: async () => ({ data: { status: 'refunded', timeout: t0() - 10 } }) });
+    await E.M.watchBuys(); await flush(); const mid = E.buy().stage; await E.M.watchBuys(); await flush();
+    ok('claimed on Tron, given back on Terra: closed, no refund offered', mid === 'claiming' && E.buy().stage === 'settled' && !hasRefund(E.html()), mid + ' ' + E.buy().stage);
+  }
+}
+
+group('#139 review 4: only the attempt under way sends a refund, and says how it went');
+{
+  const quote = async p => (p.startsWith('/tron/quote') ? { energy_price: 100 } : {});
+  const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 5)); await flush(); };
+  const NO = () => new Error('User rejected the request');
+  const world = env => {
+    const w = { asks: [], sent: [], prep: 0 };
+    const mk = n => ({ kind: 'walletconnect', name: n, address: BUYER_TRON, sign: tx => new Promise((r, x) => w.asks.push({ by: n, tx, yes: () => r(Object.assign({}, tx, { signature: ['s'] })), no: () => x(NO()) })) });
+    w.A = mk('A'); w.B = mk('B'); w.now = w.A;
+    w.E = load(Object.assign({ buys: record('unanswered', t0() - 60, { refundable: true, payer: BUYER_TRON }), api: quote, lockState: async () => 'open', tw: () => w.now,
+      broadcast: async (n, s) => { w.sent.push(s.txID); return s.txID; }, waitReceipt: async () => null, built: () => { clockMs += w.prep; } }, env));
+    w.press = () => w.E.M.refund(A, ID, { disabled: false }, BUYER_TRON);
+    w.said = () => w.E.el('tr-status').textContent;
+    return w;
+  };
+  // the wallet changes, a second attempt opens; the first one is answered before or after it
+  for (const old of ['yes', 'no']) for (const order of ['before', 'after']) {
+    const w = world(); const a = w.press(); await until(() => w.asks.length === 1);
+    w.now = w.B; clockMs += 1000; const b = w.press(); await until(() => w.asks.length === 2);
+    const [x, y] = w.asks, name = `the first wallet says ${old}, ${order} the second`;
+    const first = async () => { x[old](); await a; await flush(); };
+    if (order === 'before') { const said = w.said(); await first(); ok(name + ': nothing sent, nothing said over it', !w.sent.length && w.said() === said && w.E.buy().stage === 'unanswered', w.said()); }
+    y.yes(); await b; await flush();
+    const after = w.said();
+    if (order === 'after') await first();
+    ok(name + ': only the second is sent and followed', w.sent.join() === y.tx.txID && w.E.buy().refundTx === y.tx.txID && w.E.buy().stage === 'refunding' && w.said() === after, JSON.stringify([w.sent, w.said()]));
+  }
+  // the wallet or the session changed, no second attempt: signed late, not sent
+  for (const [what, f, why] of [['the Tron wallet changed', w => { w.now = w.B; }, /wallet changed/], ['disconnected', w => { w.now = null; }, /wallet changed/], ['Frontier locked', w => { w.E.heard()['frontier:locked'](); }, /refund was not sent/]]) {
+    const w = world(); const a = w.press(); await until(() => w.asks.length); f(w); w.asks[0].yes(); await a; await flush();
+    ok(what + ' while the prompt was open: signed, not sent, and said', !w.sent.length && w.E.buy().stage === 'unanswered' && why.test(w.said()), w.said());
+  }
+  // the time: the transaction's own expiration, however long it took to prepare
+  {
+    const w = world(); w.prep = 8500; const at = clockMs; const a = w.press(); await until(() => w.asks.length);
+    const end = w.asks[0].tx.raw_data.expiration;
+    ok('prepared in 8.5 s: it expires 10 min after that', end > at + 607000 && end <= at + 608500, end - at);
+    const off = () => / disabled/.test(w.E.html().match(/tr-refund-buy[^>]*/)[0]);
+    clockMs = at + 601000; ok('at 601 s it can still be sent: no second attempt', off()); w.press(); await flush(); ok('nor by pressing', w.asks.length === 1);
+    clockMs = end - 1000; ok('a second before its end: still none', off());
+    clockMs = end; ok('at its end: offered again', !off());
+    w.prep = 0; const b = w.press(); await until(() => w.asks.length === 2);
+    w.asks[0].yes(); await a; await flush();
+    ok('the first one signed after its end: not sent', !w.sent.length && w.E.buy().stage === 'unanswered', w.said());
+    w.asks[1].yes(); await b; await flush();
+    ok('the second is sent', w.sent.join() === w.asks[1].tx.txID && w.E.buy().refundTx === w.asks[1].tx.txID);
+  }
+  for (const [late, sent] of [[-1000, 1], [0, 0]]) {
+    const w = world(); const a = w.press(); await until(() => w.asks.length);
+    clockMs = w.asks[0].tx.raw_data.expiration + late; w.asks[0].yes(); await a; await flush();
+    ok(late ? 'the control, signed a second before the end: sent' : 'signed at the end: not sent, and said', w.sent.length === sent && (sent || /time to sign this refund is over/.test(w.said())), w.said());
+  }
+  // the controls: one attempt, signed or refused
+  for (const y of ['yes', 'no']) {
+    const w = world(); const a = w.press(); await until(() => w.asks.length); w.asks[0][y](); await a; await flush();
+    ok('one attempt, ' + y, y === 'yes' ? w.sent.length === 1 && w.E.buy().stage === 'refunding' : !w.sent.length && /rejected/.test(w.said()) && hasRefund(w.E.html()), w.said());
+  }
+}
+
 report();
