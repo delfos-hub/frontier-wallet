@@ -30,7 +30,7 @@ import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
   clockProblem, chainSkew } from './gram.js';
-import { now, doubt } from './clock.js';
+import { now, doubt, unsure, UNSURE_TEXT } from './clock.js';
 import { pinTronPolicy, lockState, solidLockState, dealRange, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
 import * as TW from './tron-wallet.js';
@@ -1451,12 +1451,16 @@ async function selfClaim(me, id, btn){
         if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
         const problems = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
         if (problems.length) throw new Error(problems.join('; ') + '. Nothing was signed.');
+        // the device slept, or its clock was set, with this sheet open (#140 review 3)
+        const timeKnown = () => { if (unsure(Number(l.timeout) - CLAIM_MARGIN / 2)) throw new Error(UNSURE_TEXT); };
+        timeKnown();
         let s2;
         // the same once more after the fee is worked out, right before signing (E05-05)
         const lastCheck = () => {
           if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
           const late = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
           if (late.length) throw new Error(late.join('; ') + '. Nothing was signed.');
+          timeKnown();
         };
         try { s2 = await sendSwap(me, [step], m, NET, '', fee, undefined, lastCheck); }
         catch (e) {

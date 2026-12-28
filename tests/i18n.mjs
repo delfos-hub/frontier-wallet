@@ -391,6 +391,11 @@ group('W-F01: recovery words are shown as they are, in every language');
   group('#140 review: the time being checked, the whole paragraph as the screens write it');
   const tr = await translator(SRC), C = 'Checking how much time is left\u2026';
   const T3 = ['The seller locked your LUNC and this wallet checked it \u2713. ' + C + ' The seller\u2019s lock ends at 18:05.', 'The seller did not answer. ' + C, 'The LUNC was not claimed in time. ' + C];
+  const { UNSURE_TEXT } = await import('../assets/js/clock.js');
+  for (const l of LANGS.slice(1)) for (const t of [UNSURE_TEXT, UNSURE_TEXT[0].toUpperCase() + UNSURE_TEXT.slice(1)]) {
+    const out = tr(parse('<p>' + t + '</p>'), l.code).all().join(' ');
+    ok(l.code + ': the time not certain after a sleep, translated', !/device|signed|minute\./.test(out.replace(/dispositivo/g, '')), out);
+  }
   for (const l of LANGS.slice(1)) {
     const left = T3.filter(t => { const out = tr(parse('<p>' + t + '</p>'), l.code).all().join(' '); return /Checking|seller|lock ends|LUNC was/.test(out) || (t.includes('18:05') && !out.includes('18:05')); });
     ok(l.code + ': all of it is translated, the end time kept', !left.length, left.join(' | '));

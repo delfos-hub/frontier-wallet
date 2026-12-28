@@ -14,7 +14,7 @@
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
-import { deviceNow, now, setSkew, noSkew, doubt } from './clock.js';
+import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT } from './clock.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -1402,7 +1402,7 @@ async function tronSkew(){
 }
 let CHAIN_READ = null;
 function chainSkew(fresh){
-  if (!fresh && CHAIN_SKEW !== null && deviceNow() - CHAIN_SKEW_AT < CHAIN_SKEW_FOR) return Promise.resolve(CHAIN_SKEW);
+  if (!fresh && CHAIN_SKEW !== null && deviceNow() >= CHAIN_SKEW_AT && deviceNow() - CHAIN_SKEW_AT < CHAIN_SKEW_FOR) return Promise.resolve(CHAIN_SKEW);
   // one read at a time for the screens; a check before signing makes its own
   if (!fresh && CHAIN_READ) return CHAIN_READ;
   const p = readSkew();
@@ -2307,9 +2307,15 @@ async function selfClaim(id){
         // a device clock far behind would publish the secret in a claim that fails (audit E8)
         const clk = await clockProblem(true);
         if (clk) throw new Error(clk + '. Nothing was signed.');
-        if (Number(l.timeout) - now() < CLAIM_MARGIN / 2) throw new Error('too close to the end of the seller\u2019s lock to claim safely now. Nothing was signed.');
+        // once now, and once more after the fee is worked out, right before signing
+        const lastCheck = () => {
+          if (Number(l.timeout) - now() < CLAIM_MARGIN / 2) throw new Error('too close to the end of the seller\u2019s lock to claim safely now. Nothing was signed.');
+          // the device slept, or its clock was set, with this sheet open (#140 review 3)
+          if (unsure(Number(l.timeout) - CLAIM_MARGIN / 2)) throw new Error(UNSURE_TEXT);
+        };
+        lastCheck();
         let r;
-        try { r = await sendSwap(addrOf(), [step], m, NET, '', fee); }
+        try { r = await sendSwap(addrOf(), [step], m, NET, '', fee, undefined, lastCheck); }
         catch (e) {
           // checkFee words it against the reviewed fee (the ceiling / 1.25);
           // this sheet showed the ceiling (Pablo, #61)
