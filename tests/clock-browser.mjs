@@ -43,12 +43,18 @@ async function open(width, off, tron){
   await page.waitForSelector('#btn-import:not([disabled])');
   await page.evaluate(() => document.querySelector('#btn-import').click());
   await page.waitForSelector('#st-home.on');
+  const errors = []; page.on('pageerror', e => errors.push(String(e.message)));
+  // a purchase nobody answered, its lock ending in `left` seconds; asks: how often the window asked for the views again
+  const putBack = (left, refundable) => page.evaluate(([k, id, b]) => { window.asks = 0; if (!window.counted) { window.counted = true; document.addEventListener('frontier:deals-ask', () => { window.asks++; }); } localStorage.setItem(k, JSON.stringify({ [id]: b })); document.dispatchEvent(new CustomEvent('frontier:lang')); },
+    ['fw:tron:buys:testnet:' + ME, ID, { created: T - 9000, sentAt: T - 9000, stage: 'unanswered', refundable, offerId: 'o1', lunc: '6840000000000', usdt: '250000000', fee: '1000000', hash: H('a'), secret: H('e'),
+      terms: { hash: H('a'), amount: '250000000', fee: '1000000', network_fee: '13960000', timeout: T + left, taker_ref: H('c'), recipient: TA, refund_to: TA, fee_to: TA, relayer: TA } }]);
+  const back = () => page.evaluate(() => { const a = document.querySelector('#dw-act'), t = document.querySelector('#tr-buys').textContent; return { asks: window.asks, now: /can come back now/.test(t), checking: /Checking how much/.test(t), list: !!document.querySelector('#tr-buys .tr-refund-buy'), act: !!a && a.getClientRects().length > 0 && /Get my USDT back/.test(a.textContent) }; });
   const put = left => page.evaluate(([k, id, b]) => { localStorage.setItem(k, JSON.stringify({ [id]: b })); document.dispatchEvent(new CustomEvent('frontier:lang')); },
     ['fw:tron:buys:testnet:' + ME, ID, { created: T - 900, sentAt: T - 900, stage: 'claiming', terraLockId: 5, terraTimeout: T + left, since: T - 600, relay: 'held', offerId: 'o1', lunc: '6840000000000', usdt: '250000000', fee: '1000000', hash: H('a'), secret: H('e'),
       terms: { hash: H('a'), amount: '250000000', fee: '1000000', network_fee: '13960000', timeout: T + 7200, taker_ref: H('c'), recipient: TA, refund_to: TA, fee_to: TA, relayer: TA } }]);
   const see = () => page.evaluate(id => ({ list: !!document.querySelector('#tr-buys .tr-selfclaim'), act: (() => { const a = document.querySelector('#dw-act'); return !!a && a.getClientRects().length > 0 && /Claim the LUNC myself/.test(a.textContent); })(),
     checking: /Checking how much time is left/.test(document.querySelector('#tr-buys').textContent) && /Checking how much time is left/.test(document.querySelector('#dw-body').textContent) }), ID);
-  return { page, context, put, see, holdOn: () => { let go; hold = new Promise(r => { go = r; }); return () => { hold = null; go(); }; } };
+  return { page, context, put, see, putBack, back, errors, holdOn: () => { let go; hold = new Promise(r => { go = r; }); return () => { hold = null; go(); }; } };
 }
 try {
   group('audit E12, B02: the claim by hand, 149 to 151 s before the end, on a device fast, slow or on time');
@@ -71,5 +77,21 @@ try {
   }
   ok(first.length + ' first screens: neither a button nor its absence, the time is being checked', first.every(Boolean), first.join());
   ok(n + ' screens once the time is known: the button at 151 s, none at 150 and 149, in the list and the window', !bad.length, bad.join(' | '));
+
+  group('#140 review: a refund whose time is close or past, before the chain\u2019s time is known');
+  for (const [name, off, left] of [['30 s past, a device on time', 0, -30], ['90 s left, a device two minutes fast', 120, 90], ['30 s past, a device two minutes slow', -120, -30]]) {
+    const p = await open(390, off, true), go = p.holdOn();
+    await p.putBack(left, true);
+    await p.page.evaluate(id => document.dispatchEvent(new CustomEvent('frontier:deal-open', { detail: { key: 'buy:' + id }, cancelable: true })), ID);
+    await p.page.waitForTimeout(2500);                          // the window's own ticks
+    const a = await p.back();
+    ok(name + ': nothing is said to be ready, the time is being checked', a.checking && !a.now && !a.list && !a.act, JSON.stringify(a));
+    ok(name + ': the views are not asked for over and over', a.asks < 5 && !p.errors.length, a.asks + ' ' + p.errors.join(' | '));
+    go();
+    await p.page.waitForFunction(() => !/Checking how much/.test(document.querySelector('#tr-buys').textContent));
+    const b = await p.back();
+    ok(name + ': then the refund is there only once its time has come, in the list and the window', b.now === (left < 0) && b.list === (left < 0) && b.act === (left < 0), JSON.stringify(b));
+    await p.context.close();
+  }
 } finally { await browser.close(); }
 report();

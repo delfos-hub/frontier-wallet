@@ -387,4 +387,14 @@ group('W-F01: recovery words are shown as they are, in every language');
   ok('i18n.js skips them too, and the words in Settings', ['[data-no-i18n]', '.sd-words', '#seedgrid .word b', '.slot-w', '.chip[data-w]', '.dragghost'].every(x => skip.includes(x)), skip.join());
 }
 
+{
+  group('#140 review: the time being checked, the whole paragraph as the screens write it');
+  const tr = await translator(SRC), C = 'Checking how much time is left\u2026';
+  const T3 = ['The seller locked your LUNC and this wallet checked it \u2713. ' + C + ' The seller\u2019s lock ends at 18:05.', 'The seller did not answer. ' + C, 'The LUNC was not claimed in time. ' + C];
+  for (const l of LANGS.slice(1)) {
+    const left = T3.filter(t => { const out = tr(parse('<p>' + t + '</p>'), l.code).all().join(' '); return /Checking|seller|lock ends|LUNC was/.test(out) || (t.includes('18:05') && !out.includes('18:05')); });
+    ok(l.code + ': all of it is translated, the end time kept', !left.length, left.join(' | '));
+  }
+}
+
 report();

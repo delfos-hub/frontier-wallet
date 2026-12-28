@@ -14,7 +14,7 @@
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
-import { deviceNow, now, setSkew, noSkew, doubt, SKEW_MIN, SKEW_MAX } from './clock.js';
+import { deviceNow, now, setSkew, noSkew, doubt } from './clock.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -1387,16 +1387,16 @@ function lockIdOf(res){
    seconds, so the block time trails real time by seconds; 2 min is allowed. */
 let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300;
 const CLOCK_TOL = 120;
-// the latest Tron block's time, a clock that does not depend on Terra: read only
-// when the device looks fast, to tell it from a Terra that stopped (clock.js)
-async function tronTime(){
+// this device against the latest Tron block, a clock that does not depend on
+// Terra: it tells a device that is off from a Terra node that is late (clock.js)
+async function tronSkew(){
   if (!NET.tron) return null;
   try {
     const c = new AbortController(), t = setTimeout(() => c.abort(), 4000);
     try {
       const d = await (await fetch(NET.tron.api + '/wallet/getnowblock', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: c.signal })).json();
       const ms = Number(d.block_header.raw_data.timestamp);
-      return ms > 0 ? Math.floor(ms / 1000) : null;
+      return ms > 0 ? deviceNow() - Math.floor(ms / 1000) : null;
     } finally { clearTimeout(t); }
   } catch (e) { return null; }
 }
@@ -1416,6 +1416,7 @@ async function readSkew(){
   try { return await blockSkew(); } catch (e) { if (CHAIN_SKEW === null) noSkew(); throw e; } finally { told(); }
 }
 async function blockSkew(){
+  const tron = tronSkew();               // asked together: it adds no wait of its own
   const d = await getJSON(NET.lcd + '/cosmos/base/tendermint/v1beta1/blocks/latest', 8000, 2);
   const t = Date.parse((((d || {}).block || {}).header || {}).time) / 1000;
   if (!Number.isFinite(t)) throw new Error('no block time');
@@ -1423,8 +1424,8 @@ async function blockSkew(){
   CHAIN_SKEW = CHAIN_SKEW_AT - Math.floor(t);
   // the time every limit is measured by (clock.js); a clock that looks fast is
   // read once more soon, before it is believed
-  const at = CHAIN_SKEW_AT, skew = CHAIN_SKEW, other = skew >= SKEW_MIN && skew <= SKEW_MAX ? await tronTime() : null;
-  CHAIN_SKEW_FOR = setSkew(skew, at, other === null ? null : deviceNow() - other) ? 20 : 300;
+  const at = CHAIN_SKEW_AT, skew = CHAIN_SKEW;
+  CHAIN_SKEW_FOR = setSkew(skew, at, await tron) ? 20 : 300;
   return skew;
 }
 async function clockProblem(fresh){
@@ -2269,12 +2270,13 @@ function problemOf(id, b){
 // the relayer is late: the buyer can claim the LUNC with this wallet's own key
 // (it needs a little LUNC for gas), while there is time left
 function selfClaimBtn(id, b){
-  if (b.stage !== 'claiming' || !canSign() || !b.terraTimeout) return '';
+  if (b.stage !== 'claiming' || !b.terraTimeout) return '';
   const leftSec = b.terraTimeout - now();
   const late = now() - (b.since || now()) > 180 || leftSec < 2 * CLAIM_MARGIN;
-  // not decided before the chain's time is known (audit E12, B02): asked for now
+  // not decided before the chain's time is known (audit E12, B02): asked for now,
+  // for a watch-only wallet too, whose guidance waits for it (#140 review)
   if (inDoubt(b.terraTimeout)) { chainSkew().catch(() => {}); return late ? '<p class="gx-hint">' + TIME_TEXT + '</p>' : ''; }
-  if (!late || !selfClaimOpen(b.terraTimeout)) return '';
+  if (!canSign() || !late || !selfClaimOpen(b.terraTimeout)) return '';
   return '<button class="btn solid gx-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>' +
     '<p class="gx-hint">The relayer has not claimed yet. Claiming yourself costs up to ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC for gas' + (BAL !== null && BAL < BigInt(CLAIM_FEE_MAX) ? ' - you have less than that on ' + NET.chain : '') + '.</p>';
 }

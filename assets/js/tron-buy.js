@@ -1063,7 +1063,7 @@ const STEP_NAMES = ['You lock USDT', 'Seller locks LUNC', 'You receive LUNC'];
 const FINAL = { done: 'Received', refunded: 'USDT back', cancelled: 'Not paid', settled: 'Closed on Tron' };
 const ENDING = { refunded: 'Your USDT is on its way back. Tron is confirming it, about a minute.', claimed: 'Tron is confirming that this payment was closed, about a minute.' };
 function line(b){
-  const late = now() >= Number(b.terms.timeout);
+  const late = refundOver(b), wait = doubt(b.terms.timeout);
   if (b.ending) return ENDING[b.ending];
   if (b.stage === 'settled') return SETTLED;
   if (b.stage === 'paying') return 'Sign in your Tron wallet. If you already did, this wallet finds the lock on Tron by itself.';
@@ -1086,8 +1086,8 @@ function line(b){
   if (b.stage === 'recovered') return (b.unseen ? 'Found on the offers service, not visible on Tron yet: Frontier keeps looking. ' : 'Found on the offers service, not on this device. ')
     + 'This device does not hold the secret, so the LUNC cannot be claimed from here; your USDT can come back to ' + short(b.terms.refund_to) + ' after the Tron lock ends (' + clock(Number(b.terms.timeout)) + ').';
   // the seller did answer: it is the LUNC that was not claimed (E04-07)
-  if (b.stage === 'unanswered' && b.terraLockId) return 'The LUNC was not claimed in time. Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.');
-  if (b.stage === 'unanswered') return 'The seller did not answer. Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.');
+  if (b.stage === 'unanswered' && b.terraLockId) return 'The LUNC was not claimed in time. ' + (wait ? CHECKING : 'Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.'));
+  if (b.stage === 'unanswered') return 'The seller did not answer. ' + (wait ? CHECKING : 'Your USDT can come back ' + (late ? 'now.' : 'in ' + left(Number(b.terms.timeout) - now()) + '.'));
   if (b.stage === 'refunding') return 'Refund sent. The USDT goes back to ' + short(b.terms.refund_to) + ' in a minute.';
   if (b.stage === 'received') return 'Received ' + amt(b.lunc, 6) + ' LUNC. The seller’s USDT is being released on Tron with the published secret.';
   if (b.stage === 'done') return 'Received ' + amt(b.lunc, 6) + ' LUNC.' + (b.sellerPaid === true ? ' The seller got the USDT.' : '');
@@ -1149,7 +1149,7 @@ function viewOf(id, b){
   if (b.stage === 'refunded') return Object.assign(v, { tone: 'ok', title: 'Your USDT is back', text: 'The purchase was cancelled.', cards: ['tron:refunded:' + id, 'tron:noanswer:' + id] });
   const over = refundOver(b);
   if (!over) rows.unshift(['Comes back', dayTime(end)]);
-  return Object.assign(v, { live: true, ask: over && !!b.refundable, next: over ? 0 : end, title: b.terraLockId ? 'The LUNC was not claimed in time' : problem ? 'This purchase did not go through' : 'The seller did not answer', cards: ['tron:noanswer:' + id],
+  return Object.assign(v, { live: true, ask: over && !!b.refundable, next: end > now() ? end : 0, title: b.terraLockId ? 'The LUNC was not claimed in time' : problem ? 'This purchase did not go through' : 'The seller did not answer', cards: ['tron:noanswer:' + id],
     text: over ? 'Your USDT comes back by itself in a few minutes. You can also get it back yourself.' : 'The purchase is cancelled. All your USDT comes back by itself.',
     safe: over ? '' : 'If it is late, a button to get your USDT back appears here.',
     action: over && b.refundable ? { label: 'Get my USDT back', close: true, run: () => showBuy(id, true) } : null });

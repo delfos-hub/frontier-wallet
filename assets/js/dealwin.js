@@ -178,7 +178,9 @@ function open(key){
 document.addEventListener('frontier:deals', e => {
   const d = (e && e.detail) || {};
   if (!VIEWS[d.side]) return;
-  VIEWS[d.side] = (d.list || []).map(v => Object.assign({ wallet: d.wallet }, v));
+  // a time already behind changes nothing any more: asking for it again would
+  // only bring the same view back, without end (#140 review)
+  VIEWS[d.side] = (d.list || []).map(v => Object.assign({ wallet: d.wallet }, v, { next: v.next > sec() ? v.next : 0 }));
   draw();
 });
 document.addEventListener('frontier:deal-open', e => {
