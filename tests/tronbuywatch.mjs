@@ -2414,4 +2414,16 @@ group('#139 review 5: once Tron says the seller was paid, nothing promises the U
   }
 }
 
+group('#139 review 6: while Tron confirms the end, the deal window says what the card says');
+for (const stage of ['sent', 'announced']) for (const end of ['claimed', 'refunded']) {
+  const E = load({ buys: record(stage, t0() + 3600, { ending: end }), api: async () => ({}), lockState: async () => end });
+  E.M.drawBuys(); const v = E.views()[0], words = [v.title, v.text, v.safe].join(' ');
+  ok(stage + ', closing as ' + end + ': no waiting for the seller', !/Waiting for the seller|on its way\b(?! back)|does not answer/.test(words) && !v.timer && (end === 'claimed' ? /being closed/ : /on its way back/).test(words), words);
+}
+for (const stage of ['sent', 'announced']) {
+  const E = load({ buys: record(stage, t0() + 3600), api: async () => ({}), lockState: async () => 'open' });
+  const v = E.views()[0];
+  ok(stage + ', still open: as before (the control)', /If the seller does not answer/.test(v.safe), v.title);
+}
+
 report();

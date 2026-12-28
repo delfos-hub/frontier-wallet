@@ -1107,8 +1107,8 @@ function viewOf(id, b){
   const v = { key: winKey(id), tone: 'n', head: 'Buying LUNC', live: true, steps: BUY_STEPS, step: 0, note: problem,
     give: { label: 'You paid', amount: back, sym: 'USDT' }, get: { label: 'You receive', amount: amt(b.lunc, 6), sym: 'LUNC' } };
   const keep = 'If the seller does not answer, all {a} USDT comes back. Keep Frontier open until the LUNC arrives.'.replace('{a}', back);
-  if (b.stage === 'sent') return Object.assign(v, { title: 'Your payment is on its way', text: 'The seller is told as soon as it arrives on Tron.', safe: keep });
-  if (b.stage === 'announced') return Object.assign(v, { step: 1, title: 'Waiting for the seller', text: 'They know about the payment. There is nothing to do now.', safe: keep,
+  if (b.stage === 'sent' && !b.ending) return Object.assign(v, { title: 'Your payment is on its way', text: 'The seller is told as soon as it arrives on Tron.', safe: keep });
+  if (b.stage === 'announced' && !b.ending) return Object.assign(v, { step: 1, title: 'Waiting for the seller', text: 'They know about the payment. There is nothing to do now.', safe: keep,
     timer: { label: 'Time to answer', until: (TOLD_AT.get(id) || Number(b.sentAt || b.created)) + NET.policy.answer_window_sec } });
   if (b.stage === 'claiming') {
     // the usual minute, in short; anything else in the card's own words. The
