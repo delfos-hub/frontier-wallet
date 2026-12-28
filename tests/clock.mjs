@@ -10,10 +10,10 @@ import { ok, group, report } from './harness.mjs';
 const file = f => fs.readFileSync(path.resolve('assets/js', f), 'utf8');
 // a device whose clock is `off` seconds away from the chain's
 function device(off){
-  let chain = 1000000;
+  let chain = 1000000, slept = 0;
   const D = class extends Date { static now(){ return (chain + off) * 1000; } };
-  const C = new Function('Date', file('clock.js').replace(/^export /mg, '') + '\nreturn { now, deviceNow, setSkew, noSkew, doubt };')(D);
-  return { C, at: s => { chain = 1000000 + s; }, wait: s => { chain += s; }, chain: () => chain, read: (block = chain) => C.setSkew(C.deviceNow() - block, C.deviceNow()) };
+  const C = new Function('Date', 'performance', file('clock.js').replace(/^export /mg, '') + '\nreturn { now, deviceNow, setSkew, noSkew, doubt };')(D, { now: () => (chain - slept) * 1000 });
+  return { C, at: s => { chain = 1000000 + s; }, wait: s => { chain += s; }, sleep: s => { chain += s; slept += s; }, set: to => { off = to; }, chain: () => chain, read: (block = chain) => C.setSkew(C.deviceNow() - block, C.deviceNow()) };
 }
 
 group('E05-10: the limits follow the chain, not a clock that is off');
@@ -44,7 +44,7 @@ group('E05-10: the limits follow the chain, not a clock that is off');
   let kept = true;
   for (let i = 0; i < 6; i++) { d.wait(25); d.read(block); kept = kept && d.C.now() === d.chain(); }
   ok('a chain that stopped does not slow the clock down', kept, String(d.C.now() - d.chain()));
-  d = device(-60); d.read(); d.C.setSkew(0);
+  d = device(-60); d.read(); d.set(0); d.read();
   ok('the device put right by its owner: the correction goes', d.C.now() === d.C.deviceNow());
   d = device(-300); d.read();
   ok('more than two minutes off: no correction, the wallet refuses to act instead', d.C.now() === d.C.deviceNow());
@@ -117,8 +117,32 @@ group('#140 review: what Tron said is kept when it cannot be read, and a contrad
   // the device is slow and the late node hides it
   d = device(-60); read(d, 60, 0);
   ok('a slow device behind a late Terra node: Tron shows it', late(d) === 0, String(late(d)));
-  d = device(-60); read(d, 0, 0); d.C.setSkew(0, d.C.deviceNow(), null);
+  d = device(-60); read(d, 0, 0); d.set(0); read(d, 0, null);
   ok('put right by its owner while Tron is silent: the correction goes', d.C.now() === d.C.deviceNow());
+  // #140 review 2: one late read, the other chain silent, does not take back what is known
+  for (const [name, second] of [['both chains, then Tron silent', 0], ['Terra alone, as GRAM on mainnet', null]]) for (const [left, need] of [[160, 138], [1810, 1788]]) {
+    d = device(-60); const stop = d.chain() + left;
+    read(d, 0, second); d.wait(22); read(d, 20, null);
+    ok(name + ': 60 s slow, Terra 20 s late 22 s later: ' + need + ' s left, not ' + (need + 20), stop - d.C.now() === need, String(stop - d.C.now()));
+  }
+  // ...nor a node further and further behind, for a device slow, on time or fast
+  const far = [];
+  for (const off of [-120, -60, -20, -5, 0, 5, 60, 100]) for (const first of [0, null]) {
+    d = device(off); read(d, 0, first);
+    for (let i = 1; i <= 40; i++) { d.wait(22); read(d, Math.min(i * 15, 119 - off), null); if (late(d) < 0) far.push([off, first, i, late(d)].join('/')); }
+  }
+  ok('Terra later and later for a quarter of an hour, Tron silent: no limit moves away', !far.length, far.slice(0, 5).join(' | '));
+  // the clock set by hand, or a device that slept (its timer stood still)
+  for (const [from, to] of [[60, 0], [0, 60], [-60, 30], [100, 40]]) {
+    d = device(from); read(d, 0, 0); d.set(to); read(d, 0, 0);
+    ok('the clock set from ' + from + ' to ' + to + ' s off: right at the next read', late(d) === 0, String(late(d)));
+    d = device(from); read(d, 0, 0); d.set(to); read(d, 50, null);
+    ok('...and never late with a Terra node 50 s behind, Tron silent', late(d) >= 0, String(late(d)));
+  }
+  d = device(60); read(d, 0, 0); d.sleep(3000); read(d, 60, null);
+  ok('a device that slept, then a late node: its sleep is not taken for a fast clock', late(d) >= 0, String(late(d)));
+  d.wait(5); read(d, 0, 0);
+  ok('...and right again once both chains answer', late(d) === 0, String(late(d)));
   // every pair of delays: with one of the two chains on time, a limit is never moved away
   const bad = []; let n = 0;
   for (const off of [-120, -60, -20, 0, 20, 60, 100]) for (const a of [0, 5, 20, 60, 100]) for (const b of [0, 5, 20, 60, 100]) {
@@ -173,6 +197,54 @@ group('#138 review: GRAM, the button, its words and the last check go by one clo
   }
   ok(m + ' watch-only cases, mainnet, around 1800 s: the time is asked for and said to be checked, then the guidance is there, without a button', !wrong.length && asked > 0, wrong.slice(0, 3).join(' | '));
   ok(n + ' cases, both networks, a device slow and fast: words, button and last check agree, the limit itself included', !bad.length, bad.slice(0, 5).join(' | '));
+}
+
+group('#140 review 2: the last check before the secret is published, GRAM and USDT, from the reads to the signature');
+{
+  const g = file('gram.js'), tb = file('tron-buy.js'), TX = await import('../assets/js/tron-tx.js');
+  const cut = (src, h) => { const i = src.indexOf(h); if (i < 0) throw new Error('not found: ' + h); return src.slice(i, src.indexOf('\n}', i) + 2); };
+  const readers = ['async function tronSkew(', 'function chainSkew(', 'async function readSkew(', 'async function blockSkew(', 'async function clockProblem('].map(h => cut(g, h)).join('\n');
+  // the device `off` seconds from the chains; `lag`: how old the block each one serves is, null when it does not answer
+  const attempt = async (coin, off, margin, left, tron, opened, last) => {
+    const d = device(off), end = d.chain() + left, sent = []; let lag = opened, said = '';
+    const lock = { status: 'open', timeout: end, amount: '1', recipient: 'me' };
+    const iso = age => new Date((d.chain() - age) * 1000).toISOString();
+    const D = class extends Date { static now(){ return d.C.deviceNow() * 1000; } };
+    const env = {
+      ...d.C, Date: D, CLOCK_TOL: 120, document: { dispatchEvent(){} }, CustomEvent: class {},
+      NET: { lcd: 'lcd', htlc: 'h', chain: 'c', tron: tron ? { api: 'tron' } : undefined },
+      getJSON: async () => { if (lag.terra === null) throw new Error('down'); return { block: { header: { time: iso(lag.terra) } } }; },
+      fetch: async () => { if (lag.tron === null) throw new Error('down'); return { json: async () => ({ block_header: { raw_data: { timestamp: (d.chain() - lag.tron) * 1000 } } }) }; },
+      AbortController, setTimeout, clearTimeout,
+      CLAIM_MARGIN: margin, CLAIM_FEE_MAX: 1000, human: String, amt: String, short: String, addrOf: () => 'me', canSign: () => true,
+      terraLockRead: async () => lock, saveBuy(){}, watchBuys(){}, drawBuys(){}, claimLeft: () => 1, lateClaimText: () => '',
+      buys: () => ({ x: { terraLockId: 1, secret: 's', lunc: '1', terraTimeout: end } }), buysOf: () => ({ x: { terraLockId: 1, secret: 's', lunc: '1', terraTimeout: end, stage: 'claiming', since: d.C.deviceNow() - 9999 } }),
+      TX,
+      say: (w, t) => { said = t; },
+      sendSwap: async (...a) => { const check = a[7]; if (check) check(); sent.push(end - d.chain()); return { hash: 'H'.repeat(20), wait: async () => ({}) }; },
+      consent: async (t, r, doc, act) => { d.wait(22); lag = last; try { await act('m', () => {}); } catch (e) { said = e.message; throw e; } },
+    };
+    const own = coin === 'GRAM' ? cut(g, 'async function selfClaim(id)') : cut(tb, 'async function selfClaim(me, id, btn)');
+    const M = new Function(...Object.keys(env), 'let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300, CHAIN_READ = null;\n' + readers + '\n' + own + '\nreturn { chainSkew, selfClaim };')(...Object.values(env));
+    await M.chainSkew();
+    if (coin === 'GRAM') await M.selfClaim('x'); else await M.selfClaim('me', 'x', {});
+    return { sent, said };
+  };
+  ok('selfClaimProblems still refuses under half the margin', TX.selfClaimProblems({ l: { status: 'open', timeout: 1149, recipient: 'me', amount: '1' }, b: { lunc: '1' }, me: 'me', now: 1000, claimMargin: 300, canSign: true }).some(x => /close|left|end|time/.test(x)));
+  const now = { terra: 0, tron: 0 }, late = { terra: 20, tron: null };
+  for (const coin of ['GRAM', 'USDT']) for (const tron of [true, false]) for (const [net, margin] of [['testnet', 300], ['mainnet', 3600]]) {
+    const need = margin / 2, name = coin + ', ' + net + ', ' + (tron ? 'Tron read' : 'Terra alone');
+    let r = await attempt(coin, -60, margin, need + 10, tron, now, late);
+    ok(name + ': ' + (need - 12) + ' s left, Terra late, a device 60 s slow: nothing is sent', !r.sent.length && /too close/.test(r.said), JSON.stringify(r));
+    r = await attempt(coin, -60, margin, need + 25, tron, now, late);
+    ok(name + ': ' + (need + 3) + ' s left: the claim goes', r.sent.length === 1, JSON.stringify(r));
+    const bad = [];
+    for (const off of [-119, -60, -20, 0, 20, 60, 100]) for (const t of [0, 10, 20, 40]) for (const u of [0, 30, null]) for (const left of [need + 1, need + 10, need + 21]) {
+      r = await attempt(coin, off, margin, left, tron, now, { terra: Math.min(t, 119 - off), tron: u });
+      if (r.sent.length || !/too close/.test(r.said)) bad.push([off, t, u, left, r.said].join('/'));
+    }
+    ok(name + ': 252 pairs of reads, always under the limit at the signature: none is sent', !bad.length, bad.slice(0, 4).join(' | '));
+  }
 }
 
 report();

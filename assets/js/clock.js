@@ -5,64 +5,68 @@
    So the difference last read against the latest Terra block (chainSkew) is
    taken out of the time here, for the buttons, the countdowns and the checks.
 
-   A block ahead of the device can only mean a slow device: used at once. A
-   block behind it can also be a chain that stopped, which must never make a
-   limit look further away than it is: used only once a second read, twenty
-   seconds later or more, finds the same difference (a stopped chain falls
-   further behind). A few seconds are the blocks' own rhythm: left alone.
+   No block is ahead of the real time. So every block read, of Terra or of Tron,
+   gives a time that is certainly past, and so does that time plus what has gone
+   by since. The latest of these (FLOOR) is kept for as long as the page is open,
+   on the page's own timer, which does not move when the device's clock is set: a
+   later read of a node that is late, or none at all, never takes it back (#140
+   review 2). `most`, the device less that time, is the most this device can be
+   fast:
+     - under zero, the device is slow for certain: used at once;
+     - a few seconds are the blocks' own rhythm: left alone;
+     - above, it is a fast device or chains that are late, and the second must
+       never make a limit look further away than it is. Used only once shown: two
+       chains say the same (audit E12, B02: twenty seconds can be all there is to
+       act in), or, with Terra alone, a second read twenty seconds later finds the
+       same difference (a stopped chain falls further behind). It stays shown
+       until the device's clock is set, or the device slept.
+   Chains that contradict each other show nothing: no limit is moved away.
 
-   Twenty seconds can be all there is to act in (audit E12, B02), so the latest
-   block of a second chain, Tron, is read with it. No block is ahead of the real
-   time, so the device is never faster than the smaller of the two differences:
-   that is as far as a limit may be moved away, whatever one chain says alone.
-     - both say the same: it is the device, and the first read is believed. It
-       still holds when Tron cannot be read the next time (#140 review);
-     - they contradict each other (a node that serves old blocks, even one that
-       keeps advancing): no limit is moved away;
-     - Tron was never read: Terra alone decides, with its second read.
    Until a first read has settled it, what lies within two minutes of a limit is
    not decided here: the screens say that the time is being checked (doubt),
    instead of a button that comes or goes. */
 export const SKEW_MIN = 15, SKEW_MAX = 120, SKEW_AGAIN = 20;
 const SAME = 15;            // two chains agree on a device within this many seconds
-const BOUND_FOR = 900;      // how long what Tron said still counts while it cannot be read
+// the device's clock less the page's timer: moves only when the clock is set, or
+// when the timer stood still while the device slept
+const drift = () => { const d = Date.now(); return (d - (typeof performance !== 'undefined' ? performance.now() : 0)) / 1000; };
+const still = (a, b) => Math.abs(a - b) <= 2;
+// FLOOR: the latest time known to be past, less the page's timer.
+// SHOWN: the drift when a fast device was last shown to be one.
 // SEEN: a difference Terra alone gave, waiting for its second read.
-// BOUND: the last read of both chains: { most: the smaller difference, terra, both: they agreed, at }
-let SKEW = 0, SEEN = null, BOUND = null, SETTLED = false;
+let SKEW = 0, FLOOR = null, SHOWN = null, SEEN = null, SETTLED = false;
 export const deviceNow = () => Math.floor(Date.now() / 1000);
 export const now = () => deviceNow() - SKEW;
 // s = device - block, in seconds. Answers whether another read is needed soon.
 // other = device - the latest Tron block, null when it could not be read.
 export function setSkew(s, at = deviceNow(), other = null){
-  const [skew, known] = weigh(s, at, Number.isFinite(other) ? other : null);
+  const [skew, known, again] = weigh(s, at, Number.isFinite(other) ? other : null);
   SKEW = skew; SETTLED = known;
-  // a contradiction is settled on the safe side, and read again soon all the same
-  return !known || (!!BOUND && !BOUND.both && BOUND.most >= SKEW_MIN);
+  return !!again;
 }
 // the time could not be read: the device's own is all there is. Nothing is
 // signed on it (clockProblem), so nothing more is held back either
 export function noSkew(){ SETTLED = true; }
 export const doubt = limit => !SETTLED && Math.abs(Number(limit) - now()) <= SKEW_MAX + SKEW_MIN;       // and the blocks' own rhythm
-// [the correction, whether the time is settled]
+// [the correction, whether the time is settled, whether to read again soon]
 function weigh(s, at, tron){
-  if (!Number.isFinite(s) || Math.abs(s) > SKEW_MAX) { SEEN = BOUND = null; return [0, true]; }
-  let most = s;
-  if (tron !== null) {
-    most = Math.min(s, tron);
-    BOUND = { most, terra: s, both: Math.abs(tron - s) <= SAME, at };
-  } else if (BOUND) {
-    const old = BOUND, age = at - old.at;
-    if (age < 0 || age > BOUND_FOR || s < old.terra - SAME || (old.terra <= -SKEW_MIN && s > old.terra + SAME)) {
-      // too old, or this device was set anew: Terra decides again. What both
-      // chains said counts as its first read
-      BOUND = null;
-      if (old.both && age > BOUND_FOR) SEEN = { s: old.most, at: old.at };
-    } else most = Math.min(s, old.most);
-  }
-  // a slow device is certain, and a difference this small is the blocks' own
-  if (most < SKEW_MIN) { SEEN = null; return [most <= -SKEW_MIN ? most : 0, true]; }
-  if (BOUND) { SEEN = null; return [BOUND.both ? most : 0, true]; }
-  if (!SEEN || Math.abs(SEEN.s - s) > 10) { SEEN = { s, at }; return [0, false]; }
-  if (at - SEEN.at < SKEW_AGAIN) return [SKEW, SKEW !== 0];
-  return [s, true];
+  if (!Number.isFinite(s)) { SEEN = SHOWN = null; return [0, true]; }
+  const d = drift(), terra = d - s;
+  // a block more than two minutes ahead may be the node's fault as well: not kept
+  for (const x of [s, tron]) if (x !== null && x >= -SKEW_MAX) FLOOR = FLOOR === null ? d - x : Math.max(FLOOR, d - x);
+  if (FLOOR === null) return [0, true];
+  const most = Math.round(d - FLOOR);
+  if (SHOWN !== null && !still(SHOWN, d)) SHOWN = null;
+  // so far off that nothing is signed (clockProblem)
+  if (Math.abs(s) > SKEW_MAX) { SEEN = null; return [Math.min(most, 0), true]; }
+  if (most < SKEW_MIN) { SEEN = null; return [Math.min(most, 0), true]; }
+  if (tron !== null && Math.abs(tron - s) <= SAME) SHOWN = d;
+  if (SHOWN !== null) { SEEN = null; return [most, true]; }
+  // a contradiction, now or with what was read before: the device's own time
+  if (tron !== null) { SEEN = null; return [0, true, true]; }
+  if (terra < FLOOR - 10) return [0, SETTLED, true];
+  if (!SEEN || !still(SEEN.d, d)) { SEEN = { d, at }; return [0, false, true]; }
+  if (at - SEEN.at < SKEW_AGAIN) return [0, false, true];
+  SEEN = null; SHOWN = d;
+  return [most, true];
 }

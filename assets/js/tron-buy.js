@@ -1313,9 +1313,12 @@ function refundReviewHtml(id, b){
 // Tron wallet changes, or its transaction, by its own expiration, can no longer
 // be sent (#139 review 4). Frontier locked meanwhile ends it too: what it signs
 // is refused, so the next one does not wait for it (#139 review 5).
+// Once over, it stays over: the time is read from the chains and can move back
+// across an end, and by then another tab may have asked (#140 review 2).
 const ASKED = new Map();
 const expired = a => !!a.until && now() * 1000 >= a.until;
-const asking = id => { const a = ASKED.get(id); return !!a && a.open && a.wallet === TW.current() && a.session === LOCKS && !expired(a); };
+const alive = a => { if (!a.over && !(a.open && a.wallet === TW.current() && a.session === LOCKS && !expired(a))) a.over = true; return !a.over; };
+const asking = id => { const a = ASKED.get(id); return !!a && alive(a); };
 /* Two tabs of one browser do not see each other's attempt, and each could have
    the buyer sign, and pay for, a refund of the same lock (E12, M32). So an
    attempt holds the browser's own lock on this deal (Web Locks) for as long as
@@ -1330,9 +1333,9 @@ const webLocks = () => (typeof navigator !== 'undefined' && navigator.locks && n
 async function holdRefund(id, open){
   const locks = webLocks(), own = HELD.get(id);
   if (own) { own.release(); await own.done; }              // this tab's earlier attempt, over by now
-  if (!locks) return { release: () => {} };
+  if (!locks) return { release: () => {}, lost: () => false };
   return new Promise(got => {
-    const h = { release: () => {} };
+    const h = { release: () => {}, lost: () => HELD.get(id) !== h };
     h.done = locks.request(holdName(id), { ifAvailable: true }, l => {
       if (!l) { got(null); return; }
       return new Promise(end => {
@@ -1342,7 +1345,7 @@ async function holdRefund(id, open){
         HELD.set(id, h);
         got(h);
       });
-    }).catch(() => got({ release: () => {} }));
+    }).catch(() => got({ release: () => {}, lost: () => false }));
   });
 }
 async function heldElsewhere(id){
@@ -1360,7 +1363,7 @@ async function refund(me, id, btn, signer){
   if (!signer || w.address !== signer) { say('#tr-status', 'The Tron wallet changed since the review: open the refund again to review it with ' + short(w.address) + '.', true); drawBuys(); return; }
   if (asking(id)) return;
   btn.disabled = true;
-  const session = LOCKS, ask = { wallet: w, session, open: true, until: 0 };
+  const session = LOCKS, ask = { wallet: w, session, open: true, until: 0, over: false };
   ASKED.set(id, ask);
   // the transaction this call signed: what becomes of it is said, and kept, only
   // while the buy still follows it. The watcher may have seen it fail first, and
@@ -1379,10 +1382,12 @@ async function refund(me, id, btn, signer){
     if (TW.current() !== w) throw new Error('The Tron wallet changed since the review: open the refund again to review it.');
     if (x.stage !== 'unanswered') throw new Error(x.stage === 'refunding' ? 'The refund was sent already.' : BACK_OR(x));
     if (x.ending) throw new Error(CONFIRMS);
-    if (expired(ask)) throw new Error('The time to sign this refund is over, so it was not sent. Open it again.');
+    // its time is over, or was once: the hold went with it, and only the tab that
+    // has the hold may go on (#140 review 2)
+    if (!alive(ask) || (held && held.lost())) throw new Error('The time to sign this refund is over, so it was not sent. Open it again.');
   };
   try {
-    held = await holdRefund(id, () => ASKED.get(id) === ask && asking(id));
+    held = await holdRefund(id, () => ASKED.get(id) === ask && alive(ask));
     if (!held) { if (mine()) say('#tr-status', ELSEWHERE, true); return; }
     const ended = await lockEnded(me, id);
     if (ended) { if (mine()) say('#tr-status', ended); return; }

@@ -2462,11 +2462,11 @@ group('E12 M32: two tabs, one refund to sign');
       request: async (name, opt, f) => { if (held.has(name)) return f(null); held.set(name, 1); try { return await f({ name }); } finally { held.delete(name); } },
       query: async () => ({ held: [...held.keys()].map(name => ({ name })), pending: [] }) } };
   };
-  const pair = (nav = browser()) => {
+  const pair = (nav = browser(), off = {}) => {
     const store = new Map([[KEY, JSON.stringify(record('unanswered', t0() - 60, { refundable: true, offerId: 'o1', htlc: HTLC_NEW }))]]);
-    const tab = () => { const t = { ticks: [] }; t.E = load({ store, api: quoteApi, navigator: nav, setInterval: f => { t.ticks.push(f); return t.ticks.length; }, sign: () => new Promise((yes, no) => { t.sign = yes; t.refuse = () => no(new Error('refused')); }) });
+    const tab = name => { const t = { ticks: [] }; t.E = load({ store, now: () => Math.floor(Date.now() / 1000) + (off[name] || 0), api: quoteApi, navigator: nav, setInterval: f => { t.ticks.push(f); return t.ticks.length; }, sign: () => new Promise((yes, no) => { t.sign = yes; t.refuse = () => no(new Error('refused')); }) });
       t.builds = () => t.E.calls.filter(c => c[0] === 'build').length; t.said = () => t.E.el('tr-status').textContent; return t; };
-    return [tab(), tab()];
+    return [tab('a'), tab('b')];
   };
   const settle = async () => { for (let i = 0; i < 6; i++) { await new Promise(r => setTimeout(r, 5)); await flush(); } };      // the ids are hashed off this thread
   const SAYS = /already waiting for your signature in another Frontier tab/;
@@ -2508,6 +2508,28 @@ group('E12 M32: two tabs, one refund to sign');
     await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
     ok('the same tab after such a prompt: not stopped by its own first try', a.builds() === 2, a.said());
     clockMs = was;
+  }
+  // #140 review 2: the clock moves past the end of A's prompt, then back. A is
+  // over for good, only the tab with the hold goes on, whoever signs first
+  for (const first of ['a', 'b']) {
+    const off = {}, [a, b] = pair(browser(), off), was = clockMs;
+    await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
+    clockMs += 30 * 1000; off.a = 3600; a.ticks.forEach(f => f()); await settle();     // past its end: the hold is let go
+    off.a = 0;
+    await click(b.E, '.tr-refund-buy'); await settle(); click(b.E, '.tr-refund-go'); await settle();
+    ok('the clock back before the end, ' + first + ' signs first: B has the hold and asks', b.builds() === 1, b.said());
+    const T = { a, b }; T[first].sign(); await settle(); T[first === 'a' ? 'b' : 'a'].sign(); await settle();
+    const cast = t => t.E.calls.filter(c => c[0] === 'broadcast').length;
+    ok('...only B\u2019s signature is sent, once', cast(a) === 0 && cast(b) === 1, cast(a) + ' / ' + cast(b) + ' ' + a.said());
+    clockMs = was;
+  }
+  // the same crossing with no hold to lose: still over for good
+  {
+    const off = {}, [a] = pair({}, off);
+    await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
+    off.a = 3600; a.E.M.drawBuys(); off.a = 0;
+    a.sign(); await settle();
+    ok('a prompt seen past its end once is not sent, also in a browser without these locks', !a.E.calls.some(c => c[0] === 'broadcast'), a.said());
   }
   for (const [what, nav] of [['a browser without these locks', {}], ['one that refuses them', { locks: { request: async () => { throw new Error('SecurityError'); }, query: async () => { throw new Error('SecurityError'); } } }]]) {
     const [a] = pair(nav);
