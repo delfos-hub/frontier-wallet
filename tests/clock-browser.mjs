@@ -1,0 +1,75 @@
+/* node tests/clock-browser.mjs (optional Playwright, FW_CHROME for a local Chromium).
+   Audit E12, B02: the buyer's own claim close to the end of the seller's lock, on a
+   real page, with a device two minutes fast, slow or on time. The first screen
+   decides nothing before the chain's time is known; the next one is right, the
+   same on every device. The clocks stand still, so 150 and 151 s stay what they are. */
+import fs from 'fs';
+import path from 'path';
+import { createRequire } from 'module';
+import { execFileSync } from 'child_process';
+import { group, ok, report } from './harness.mjs';
+
+let chromium;
+try { ({ chromium } = createRequire(import.meta.url)('playwright')); }
+catch {
+  try {
+    const global = execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
+    ({ chromium } = createRequire(path.join(global, 'noop.js'))('playwright'));
+  } catch { console.log('  skip clock: Playwright is not installed'); process.exit(0); }
+}
+const root = path.resolve('.'), base = 'http://localhost:3893', H = c => c.repeat(64), ID = H('2');
+const ONE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', ME = 'terra1amdttz2937a3dytmxmkany53pp6ma6dy4vsllv';
+const TA = 'TT1WRksH1E8BmvbxV84hn5gBVAdAKYYRcF', T = Math.floor(Date.now() / 1000);          // the chains' time
+const browser = await chromium.launch({ executablePath: process.env.FW_CHROME });
+const bad = [], first = [];
+let n = 0;
+async function open(width, off, tron){
+  const context = await browser.newContext({ viewport: { width, height: 720 }, reducedMotion: 'reduce' }), page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  let hold = null;                      // the chain's answer waits until the first screen was looked at
+  await page.addInitScript(t => { localStorage.setItem('fw:lang', 'en'); const D = Date; const F = class extends D { constructor(...a){ super(...(a.length ? a : [t * 1000])); } static now(){ return t * 1000; } }; window.Date = F; }, T + off);
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin === base) { const f = path.resolve(root, '.' + url.pathname); if (f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) return route.fulfill({ path: f }); }
+    const json = o => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, body: JSON.stringify(o) });
+    if (/blocks\/latest$/.test(url.pathname)) { if (hold) await hold; return json({ block: { header: { time: new Date(T * 1000).toISOString() } } }); }
+    if (/getnowblock$/.test(url.pathname) && tron) return json({ block_header: { raw_data: { timestamp: T * 1000 } } });
+    return route.abort();
+  });
+  await page.goto(base + '/index.html?gramnet=testnet&labs=1', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#fw-splash', { state: 'detached' });
+  await page.evaluate(async () => (await import('./assets/js/shell.js')).go('import'));
+  await page.fill('#imp', ONE); await page.fill('#ip1', '24681357');
+  await page.waitForSelector('#btn-import:not([disabled])');
+  await page.evaluate(() => document.querySelector('#btn-import').click());
+  await page.waitForSelector('#st-home.on');
+  const put = left => page.evaluate(([k, id, b]) => { localStorage.setItem(k, JSON.stringify({ [id]: b })); document.dispatchEvent(new CustomEvent('frontier:lang')); },
+    ['fw:tron:buys:testnet:' + ME, ID, { created: T - 900, sentAt: T - 900, stage: 'claiming', terraLockId: 5, terraTimeout: T + left, since: T - 600, relay: 'held', offerId: 'o1', lunc: '6840000000000', usdt: '250000000', fee: '1000000', hash: H('a'), secret: H('e'),
+      terms: { hash: H('a'), amount: '250000000', fee: '1000000', network_fee: '13960000', timeout: T + 7200, taker_ref: H('c'), recipient: TA, refund_to: TA, fee_to: TA, relayer: TA } }]);
+  const see = () => page.evaluate(id => ({ list: !!document.querySelector('#tr-buys .tr-selfclaim'), act: (() => { const a = document.querySelector('#dw-act'); return !!a && a.getClientRects().length > 0 && /Claim the LUNC myself/.test(a.textContent); })(),
+    checking: /Checking how much time is left/.test(document.querySelector('#tr-buys').textContent) && /Checking how much time is left/.test(document.querySelector('#dw-body').textContent) }), ID);
+  return { page, context, put, see, holdOn: () => { let go; hold = new Promise(r => { go = r; }); return () => { hold = null; go(); }; } };
+}
+try {
+  group('audit E12, B02: the claim by hand, 149 to 151 s before the end, on a device fast, slow or on time');
+  for (const width of [320, 390]) for (const off of [-120, 0, 120]) {
+    const p = await open(width, off, true), go = p.holdOn();
+    let known = false;
+    for (const left of [151, 150, 149]) {
+      await p.put(left);
+      await p.page.evaluate(id => document.dispatchEvent(new CustomEvent('frontier:deal-open', { detail: { key: 'buy:' + id }, cancelable: true })), ID);
+      if (!known) {
+        const a = await p.see();
+        first.push(a.checking && !a.list && !a.act);
+        go(); known = true;
+        await p.page.waitForFunction(() => !/Checking how much/.test(document.querySelector('#tr-buys').textContent));
+      }
+      const s = await p.see(); n++;
+      if (s.list !== (left > 150) || s.act !== (left > 150)) bad.push([width, off, left, JSON.stringify(s)].join(' '));
+    }
+    await p.context.close();
+  }
+  ok(first.length + ' first screens: neither a button nor its absence, the time is being checked', first.every(Boolean), first.join());
+  ok(n + ' screens once the time is known: the button at 151 s, none at 150 and 149, in the list and the window', !bad.length, bad.join(' | '));
+} finally { await browser.close(); }
+report();

@@ -30,7 +30,7 @@ import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
   clockProblem, chainSkew } from './gram.js';
-import { now } from './clock.js';
+import { now, doubt } from './clock.js';
 import { pinTronPolicy, lockState, solidLockState, dealRange, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
 import * as TW from './tron-wallet.js';
@@ -716,6 +716,7 @@ const relayerDownText = b => 'The relayer is not reachable; Frontier keeps tryin
 function problemOf(id, b){
   if (paidOut(b)) return '';
   if (b.stage !== 'claiming') return b.problem || '';
+  if (inDoubt(b)) return '';
   const why = b.claimWhy || (/claim the LUNC yourself (now|when)/.test(b.problem || '') ? 'late' : '');
   let text = why === 'down' ? relayerDownText(b) : why && b.terraTimeout ? lateClaimText(b) : b.problem || '';
   if (why === 'down' && selfClaimOk(b)) text = text.replace(' If it stays down, claim the LUNC yourself when the button appears.', ' You can claim the LUNC yourself now.');      // the button is there
@@ -974,7 +975,9 @@ async function watchBuys(){
           // the Tron lock has ended: whether the USDT can come back is read
           // from Tron with the saved terms, not from the offers service
           // (#97 review: a 503 or 404 there must not hide the refund)
-          if (b.stage === 'unanswered' && !b.ending && b.refundable && b.lookedAt && now() - b.lookedAt < 60) continue;
+          // every round for the first quarter of an hour: the relayer sends the
+          // USDT back in it, and the button must not stay behind (audit E12, B03)
+          if (b.stage === 'unanswered' && !b.ending && b.refundable && b.lookedAt && now() - Number(b.terms.timeout) > 900 && now() - b.lookedAt < 60) continue;
           const st = await endOf(me, id, b);
           same(st);
           if ((buysOf(me)[id] || {}).ending && !closing(st) && st !== 'refunded' && st !== 'claimed') reopened(me, id);
@@ -1071,6 +1074,7 @@ function line(b){
   if (b.stage === 'claiming') {
     const ends = b.terraTimeout ? ' The seller’s lock ends at ' + clock(b.terraTimeout) + '.' : '';
     const head = 'The seller locked your LUNC and this wallet checked it ✓.';
+    if (inDoubt(b)) return head + ' ' + CHECKING + ends;
     if (b.unsure) return head + ' The relayer confirmed earlier that it has the claim, but it cannot be asked right now: what became of it is not known yet.' + ends;
     if (b.relay === 'held') return head + ' The relayer holds back and will not claim it: too little time is left to do it safely.' + ends +
       (selfClaimOk(b) ? ' Claim it yourself below before then.' : ' If it is not claimed, your USDT comes back after the Tron lock’s timeout (' + clock(Number(b.terms.timeout)) + ').');
@@ -1094,7 +1098,12 @@ const SETTLED = 'The USDT was released to the seller, but this device has no pro
 const clock = t => new Date(Number(t) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 // the button, from what this device last read of the lock; the same test runs
 // on a fresh read after the review (audit C024)
-const selfClaimOk = b => !!b.terraTimeout && !TX.selfClaimProblems({ b, me: addrOf(), now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign(),
+// Close to its limit nothing is decided before the chain's time is known (audit
+// E12, B02): the card and the window say CHECKING, and the time is asked for now
+const CHECKING = 'Checking how much time is left…';
+const inDoubt = b => b.stage === 'claiming' && !!b.terraTimeout && doubt(Number(b.terraTimeout) - CLAIM_MARGIN / 2) && !paidOut(b);
+const refundOver = b => now() >= Number(b.terms.timeout) && !doubt(b.terms.timeout);
+const selfClaimOk = b => !!b.terraTimeout && !inDoubt(b) && !TX.selfClaimProblems({ b, me: addrOf(), now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign(),
   l: { status: 'open', hash: b.hash, recipient: addrOf(), timeout: b.terraTimeout } }).length;
 /* ---------------- the deal window (dealwin.js) ----------------
    Each purchase told to the window in a few words. It decides nothing: the
@@ -1119,7 +1128,7 @@ function viewOf(id, b){
     // the usual minute, in short; anything else in the card's own words. The
     // claim by hand is offered exactly when the card offers it: near the end of
     // the lock every minute counts (#136 review)
-    const got = b.final === 'claimed', mine = selfClaimOk(b), slow = got || mine || b.unsure || b.relay === 'held' || b.relay === 'late' || !!problem || (b.since && now() - b.since > 180);
+    const got = b.final === 'claimed', mine = selfClaimOk(b), slow = got || inDoubt(b) || mine || b.unsure || b.relay === 'held' || b.relay === 'late' || !!problem || (b.since && now() - b.since > 180);
     return Object.assign(v, { step: 2, tone: got ? 'warn' : v.tone, title: got ? 'The seller received your USDT' : 'The seller confirmed the deal', text: slow ? line(b) : 'The LUNC arrives in about a minute.',
       // mine to claim, with a time to do it in: it comes before any other deal
       // (#136 review 3). The limits are the card's own (selfClaimOk)
@@ -1138,7 +1147,7 @@ function viewOf(id, b){
   // until the USDT is back the strip stays: closing the window must not lose the refund (#136 review)
   if (b.stage === 'refunding' || b.ending) return Object.assign(v, { live: true, title: 'Your USDT is on its way back', text: b.ending ? 'Tron is confirming it. It takes about a minute.' : line(b), cards: ['tron:noanswer:' + id] });
   if (b.stage === 'refunded') return Object.assign(v, { tone: 'ok', title: 'Your USDT is back', text: 'The purchase was cancelled.', cards: ['tron:refunded:' + id, 'tron:noanswer:' + id] });
-  const over = now() >= end;
+  const over = refundOver(b);
   if (!over) rows.unshift(['Comes back', dayTime(end)]);
   return Object.assign(v, { live: true, ask: over && !!b.refundable, next: over ? 0 : end, title: b.terraLockId ? 'The LUNC was not claimed in time' : problem ? 'This purchase did not go through' : 'The seller did not answer', cards: ['tron:noanswer:' + id],
     text: over ? 'Your USDT comes back by itself in a few minutes. You can also get it back yourself.' : 'The purchase is cancelled. All your USDT comes back by itself.',
@@ -1180,6 +1189,7 @@ function drawBuys(){
   const box = $('#tr-buys');
   if (!box) return;
   const all = buysOf(me);
+  if (Object.values(all).some(b => b.terms && (inDoubt(b) || (b.stage === 'unanswered' && doubt(b.terms.timeout))))) chainSkew().catch(() => {});
   const ids = Object.keys(all).filter(k => (LIVE.includes(all[k].stage) && !FINAL[all[k].stage]) || (FINAL[all[k].stage] && !all[k].closed && all[k].stage !== 'cancelled'))
     .sort((a, b) => all[b].created - all[a].created);
   $('#tr-buys-head').hidden = !ids.length;
@@ -1188,7 +1198,7 @@ function drawBuys(){
     const step = STEP[b.stage], problem = problemOf(id, b);
     const steps = step === undefined ? '' : '<div class="gx-steps">' + STEP_NAMES.map((n, k) => '<span class="' + (k < step ? 'ok' : k === step ? 'now' : '') + '">' + n + '</span>').join('') + '</div>';
     let btn = '';
-    if (b.stage === 'unanswered' && b.refundable && !b.ending && now() >= Number(b.terms.timeout))
+    if (b.stage === 'unanswered' && b.refundable && !b.ending && refundOver(b))
       btn = REVIEW && REVIEW.me === me && REVIEW.id === id ? refundReviewHtml(id, b) : '<button class="btn solid gx-answer tr-refund-buy" type="button" data-id="' + esc(id) + '"' + (asking(id) ? ' disabled' : '') + '>Get my USDT back</button>';
     else if (b.stage === 'claiming' && selfClaimOk(b))
       btn = '<button class="btn solid gx-answer tr-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>';
@@ -1448,6 +1458,7 @@ function start(){
   // the amounts are written in the language's separators: another language draws
   // the open form and the buys again
   document.addEventListener('frontier:lang', () => { relangForm(); drawBuys(); });
+  document.addEventListener('frontier:clock', () => { if (!(REVIEW && REVIEW.me === addrOf())) drawBuys(); else feedDeals(); });
   TW.restoreWalletConnect(TRON.walletconnect, NET.name).catch(() => {});
   drawBuys();
   setInterval(watchBuys, 10000);

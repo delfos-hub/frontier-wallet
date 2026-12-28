@@ -14,7 +14,7 @@
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
-import { deviceNow, now, setSkew } from './clock.js';
+import { deviceNow, now, setSkew, noSkew, doubt, SKEW_MIN, SKEW_MAX } from './clock.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -1387,8 +1387,35 @@ function lockIdOf(res){
    seconds, so the block time trails real time by seconds; 2 min is allowed. */
 let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300;
 const CLOCK_TOL = 120;
-async function chainSkew(fresh){
-  if (!fresh && CHAIN_SKEW !== null && deviceNow() - CHAIN_SKEW_AT < CHAIN_SKEW_FOR) return CHAIN_SKEW;
+// the latest Tron block's time, a clock that does not depend on Terra: read only
+// when the device looks fast, to tell it from a Terra that stopped (clock.js)
+async function tronTime(){
+  if (!NET.tron) return null;
+  try {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 4000);
+    try {
+      const d = await (await fetch(NET.tron.api + '/wallet/getnowblock', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: c.signal })).json();
+      const ms = Number(d.block_header.raw_data.timestamp);
+      return ms > 0 ? Math.floor(ms / 1000) : null;
+    } finally { clearTimeout(t); }
+  } catch (e) { return null; }
+}
+let CHAIN_READ = null;
+function chainSkew(fresh){
+  if (!fresh && CHAIN_SKEW !== null && deviceNow() - CHAIN_SKEW_AT < CHAIN_SKEW_FOR) return Promise.resolve(CHAIN_SKEW);
+  // one read at a time for the screens; a check before signing makes its own
+  if (!fresh && CHAIN_READ) return CHAIN_READ;
+  const p = readSkew();
+  if (!fresh) { CHAIN_READ = p; const free = () => { if (CHAIN_READ === p) CHAIN_READ = null; }; p.then(free, free); }
+  return p;
+}
+async function readSkew(){
+  const was = now() - deviceNow(), unsure = doubt(now());
+  // the screens are drawn again when the time they go by has changed
+  const told = () => { if (unsure !== doubt(now()) || was !== now() - deviceNow()) document.dispatchEvent(new CustomEvent('frontier:clock')); };
+  try { return await blockSkew(); } catch (e) { if (CHAIN_SKEW === null) noSkew(); throw e; } finally { told(); }
+}
+async function blockSkew(){
   const d = await getJSON(NET.lcd + '/cosmos/base/tendermint/v1beta1/blocks/latest', 8000, 2);
   const t = Date.parse((((d || {}).block || {}).header || {}).time) / 1000;
   if (!Number.isFinite(t)) throw new Error('no block time');
@@ -1396,8 +1423,9 @@ async function chainSkew(fresh){
   CHAIN_SKEW = CHAIN_SKEW_AT - Math.floor(t);
   // the time every limit is measured by (clock.js); a clock that looks fast is
   // read once more soon, before it is believed
-  CHAIN_SKEW_FOR = setSkew(CHAIN_SKEW, CHAIN_SKEW_AT) ? 20 : 300;
-  return CHAIN_SKEW;
+  const at = CHAIN_SKEW_AT, skew = CHAIN_SKEW, other = skew >= SKEW_MIN && skew <= SKEW_MAX ? await tronTime() : null;
+  CHAIN_SKEW_FOR = setSkew(skew, at, other === null ? null : deviceNow() - other) ? 20 : 300;
+  return skew;
 }
 async function clockProblem(fresh){
   let s;
@@ -2196,6 +2224,8 @@ function problemHtml(id, b){
 // the claim margin (30 min on mainnet, 2 min 30 s on testnet), on the
 // chain's clock once known (audit E8): now() already goes by it (clock.js), as
 // the last check before signing does. The messages use the same cut (DEC13).
+const TIME_TEXT = 'Checking how much time is left\u2026';
+const inDoubt = timeout => doubt(Number(timeout) - CLAIM_MARGIN / 2);
 function selfClaimOpen(timeout){
   return Number(timeout) - now() >= CLAIM_MARGIN / 2;
 }
@@ -2231,8 +2261,9 @@ function relayerDownText(b, timeout){
 function problemOf(id, b){
   if (b.stage !== 'claiming') return b.problem || '';
   const why = b.claimWhy || (/claim the LUNC yourself (now|when)/.test(b.problem || '') ? 'late' : '');
+  if (why && b.terraTimeout && inDoubt(b.terraTimeout)) return '';           // its words depend on the time: TIME_TEXT stands in their place
   let text = why && b.terraTimeout ? (why === 'down' ? relayerDownText(b, b.terraTimeout) : lateClaimText(b, b.terraTimeout, why === 'withheld')) : b.problem || '';
-  if (why === 'down' && selfClaimBtn(id, b)) text = text.replace(' If it stays down, claim the LUNC yourself when the button appears.', ' You can claim the LUNC yourself now.');      // the button is there
+  if (why === 'down' && /<button/.test(selfClaimBtn(id, b))) text = text.replace(' If it stays down, claim the LUNC yourself when the button appears.', ' You can claim the LUNC yourself now.');      // the button is there
   return UNREAD.has(id) ? (text ? text + ' ' : '') + UNREAD_TEXT : text;
 }
 // the relayer is late: the buyer can claim the LUNC with this wallet's own key
@@ -2241,6 +2272,8 @@ function selfClaimBtn(id, b){
   if (b.stage !== 'claiming' || !canSign() || !b.terraTimeout) return '';
   const leftSec = b.terraTimeout - now();
   const late = now() - (b.since || now()) > 180 || leftSec < 2 * CLAIM_MARGIN;
+  // not decided before the chain's time is known (audit E12, B02): asked for now
+  if (inDoubt(b.terraTimeout)) { chainSkew().catch(() => {}); return late ? '<p class="gx-hint">' + TIME_TEXT + '</p>' : ''; }
   if (!late || !selfClaimOpen(b.terraTimeout)) return '';
   return '<button class="btn solid gx-selfclaim" type="button" data-id="' + esc(id) + '">Claim the LUNC myself</button>' +
     '<p class="gx-hint">The relayer has not claimed yet. Claiming yourself costs up to ' + human(BigInt(CLAIM_FEE_MAX), 6) + ' LUNC for gas' + (BAL !== null && BAL < BigInt(CLAIM_FEE_MAX) ? ' - you have less than that on ' + NET.chain : '') + '.</p>';
@@ -2593,6 +2626,7 @@ async function watchBuys(){
   } finally { WATCHING_BUYS = false; drawBuys(); }
 }
 setInterval(watchBuys, 10000);
+document.addEventListener('frontier:clock', () => drawBuys());
 setTimeout(watchBuys, 2000);
 
 /* ---------- relayer address (testnet tunnels change) ---------- */

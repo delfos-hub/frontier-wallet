@@ -57,7 +57,7 @@ function load(env){
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
     sign: async tx => { if (env.sign) await env.sign(tx); return Object.assign({}, tx, { signature: ['s'] }); } };
   const deps = {
-    now: env.now || (() => Math.floor(Date.now() / 1000)), chainSkew: async () => 0, dealRange: REAL_HTLC.dealRange,
+    now: env.now || (() => Math.floor(Date.now() / 1000)), doubt: env.doubt || (() => false), chainSkew: env.chainSkew || (async () => 0), dealRange: REAL_HTLC.dealRange,
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: env.net || 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
@@ -2428,6 +2428,27 @@ for (const stage of ['sent', 'announced']) {
   const E = load({ buys: record(stage, t0() + 3600), api: async () => ({}), lockState: async () => 'open' });
   const v = E.views()[0];
   ok(stage + ', still open: as before (the control)', /If the seller does not answer/.test(v.safe), v.title);
+}
+
+group('audit E12, B02 and B03: the time first, and no button left behind');
+{
+  const near = over => record('claiming', t0() + 7200, Object.assign({ terraLockId: 9, terraTimeout: t0() + 200, since: t0() - 600, relay: 'held' }, over));
+  let asked = 0, unsure = true;
+  const E = load({ buys: near(), doubt: () => unsure, chainSkew: async () => { asked++; } });
+  let h = E.html(), v = E.views()[0];
+  ok('the time not known yet: said, asked for, no button and no "too late"', /Checking how much time is left/.test(h) && !/tr-selfclaim/.test(h) && !/too late|comes back/.test(h) && asked > 0, h.slice(0, 400));
+  ok('the window says the same', /Checking how much time is left/.test(v.text) && !v.action && !v.ask, JSON.stringify(v).slice(0, 300));
+  unsure = false; h = E.html(); v = E.views()[0];
+  ok('known: the button, in both', /tr-selfclaim/.test(h) && !/Checking how/.test(h) && !!v.action);
+
+  // the refund offered, then sent by the relayer: the next round takes the button away
+  for (const [ago, reads] of [[30, true], [1200, false]]) {
+    let st = 'open', n = 0;
+    const R = load({ buys: record('unanswered', t0() - ago, { refundable: true, lookedAt: t0() - 12 }), lockState: async () => { n++; return st; }, solidLockState: async () => 'open', api: async () => ({}) });
+    ok('the lock ended ' + ago + ' s ago: the button is there', hasRefund(R.html()));
+    st = 'refunded'; await R.M.watchBuys();
+    ok(reads ? 'twelve seconds after the last look, Tron is read again and the button goes' : 'long after, once a minute as before', (n > 0) === reads && hasRefund(R.html()) === !reads, n + ' reads');
+  }
 }
 
 report();
