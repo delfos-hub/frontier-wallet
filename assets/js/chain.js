@@ -292,9 +292,9 @@ function paintIcons(root){
 // Some questions have no second answer. A factory that does not hold a pair
 // says so with a 500 rather than a 400, and asking again three times only
 // produces three of them - so the caller can say how many times to try.
-const smart = (addr, msg, tries) =>
+const smart = (addr, msg, tries, stop) =>
   getJSON(LCD + '/cosmwasm/wasm/v1/contract/' + addr + '/smart/' + btoa(JSON.stringify(msg)),
-          12000, tries || 3);
+          12000, tries || 3, stop);
 
 // One node, one queue. Every mapLimit caps its own fan-out, but several run at
 // the same time, so nothing ever capped the total - and the total is what a
@@ -322,18 +322,25 @@ const nap = ms => new Promise(function (r) { setTimeout(r, ms); });
 // A public node under load answers 429 or simply takes too long. One such
 // answer used to be indistinguishable from "there is nothing more here", which
 // is how a partial market got mistaken for the whole one.
-async function getJSON(url, ms = 12000, tries = 3){
+// `stop` (optional) is asked before every attempt and again once the queue lets
+// the request through: a wallet locked meanwhile sends nothing more (#135 review 4)
+function halted(){ const e = new Error('stopped'); e.stopped = e.final = true; return e; }
+async function getJSON(url, ms = 12000, tries = 3, stop){
   let last;
   for (let i = 0; i < tries; i++) {
     // A retry that leaves immediately is the same burst again, which is why the
     // node was answering 500 three times instead of once.
     if (i) await nap(200 + 300 * i * i);
+    if (stop && stop()) throw halted();
     const c = new AbortController();
     const t = setTimeout(() => c.abort(), ms);
     try {
       await slot();
       let r;
-      try { r = await fetch(url, { signal:c.signal }); }
+      try {
+        if (stop && stop()) throw halted();
+        r = await fetch(url, { signal:c.signal });
+      }
       finally { release(); }
       if (!r.ok) {
         const err = new Error(url.split('/').pop() + ' -> ' + r.status);
