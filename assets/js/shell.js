@@ -30,8 +30,15 @@ function report(where, e){
 }
 // tapping it clears it, so a stale banner cannot sit over a working screen
 crash.addEventListener('click', () => crash.classList.remove('on'));
-window.addEventListener('error', ev => report('error', ev.error || ev.message));
-window.addEventListener('unhandledrejection', ev => report('promise', ev.reason));
+// An error of another extension of the browser is not ours to show: two wallet
+// extensions that both claim window.ethereum throw into every page. Kept when
+// any line of it is in our own files.
+const ofExtension = (e, file) => {
+  const at = String((e && e.stack) || '') + ' ' + String(file || '');
+  return /\b(chrome|moz|safari-web|safari)-extension:\/\//.test(at) && at.indexOf(location.origin + '/') < 0;
+};
+window.addEventListener('error', ev => { if (!ofExtension(ev.error, ev.filename)) report('error', ev.error || ev.message); });
+window.addEventListener('unhandledrejection', ev => { if (!ofExtension(ev.reason)) report('promise', ev.reason); });
 const $$ = s => Array.from(document.querySelectorAll(s));
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
 if (tg) { tg.ready(); tg.expand(); }
