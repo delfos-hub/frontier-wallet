@@ -21,19 +21,22 @@ const root = path.resolve('.'), base = 'http://localhost:3893', H = c => c.repea
 const ONE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', ME = 'terra1amdttz2937a3dytmxmkany53pp6ma6dy4vsllv';
 const TA = 'TT1WRksH1E8BmvbxV84hn5gBVAdAKYYRcF', T = Math.floor(Date.now() / 1000);          // the chains' time
 const browser = await chromium.launch({ executablePath: process.env.FW_CHROME });
-const bad = [], first = [];
+const bad = [], first = [], asked = [];
 let n = 0;
-async function open(width, off, tron){
-  const context = await browser.newContext({ viewport: { width, height: 720 }, reducedMotion: 'reduce' }), page = await context.newPage();
+async function open(width, off, tron, shared, wallet){
+  const context = shared || await browser.newContext({ viewport: { width, height: 720 }, reducedMotion: 'reduce' }), page = await context.newPage();
   page.setDefaultTimeout(20000);
   let hold = null;                      // the chain's answer waits until the first screen was looked at
   await page.addInitScript(t => { localStorage.setItem('fw:lang', 'en'); const D = Date; const F = class extends D { constructor(...a){ super(...(a.length ? a : [t * 1000])); } static now(){ return t * 1000; } }; window.Date = F; }, T + off);
+  if (wallet) await page.addInitScript(a => { window.tronWeb = { ready: true, defaultAddress: { base58: a }, fullNode: { host: 'https://nile.trongrid.io' }, trx: {} }; window.tronLink = { ready: true, tronWeb: window.tronWeb, request: async () => ({ code: 200 }) }; }, TA);
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin === base) { const f = path.resolve(root, '.' + url.pathname); if (f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) return route.fulfill({ path: f }); }
     const json = o => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, body: JSON.stringify(o) });
     if (/blocks\/latest$/.test(url.pathname)) { if (hold) await hold; return json({ block: { header: { time: new Date(T * 1000).toISOString() } } }); }
     if (/getnowblock$/.test(url.pathname) && tron) return json({ block_header: { raw_data: { timestamp: T * 1000 } } });
+    if (wallet && /triggersmartcontract$/.test(url.pathname)) { asked.push(page); return new Promise(() => {}); }          // the first step of a signature, left open
+    if (wallet && /triggerconstantcontract$/.test(url.pathname)) return json({ result: { result: true }, constant_result: ['1'.padStart(64, '0')] });
     return route.abort();
   });
   await page.goto(base + '/index.html?gramnet=testnet&labs=1', { waitUntil: 'domcontentloaded' });
@@ -92,6 +95,34 @@ try {
     const b = await p.back();
     ok(name + ': then the refund is there only once its time has come, in the list and the window', b.now === (left < 0) && b.list === (left < 0) && b.act === (left < 0), JSON.stringify(b));
     await p.context.close();
+  }
+
+  group('E12 M32: two tabs of one browser, with the locks it really has');
+  {
+    const a = await open(390, 0, true, null, true);
+    const b = await open(390, 0, true, a.context, true);
+    const press = (p, s) => p.page.evaluate(s => document.querySelector(s).click(), s);
+    for (const p of [a, b]) {
+      await p.page.evaluate(async () => { (await import('./assets/js/shell.js')).go('tron'); });
+      await p.putBack(-60, true);
+      await press(p, '#tr-tw-tl');
+      await p.page.waitForFunction(() => !document.querySelector('#tr-tw-off').hidden);
+      await p.page.waitForSelector('#tr-buys .tr-refund-buy', { state: 'attached' });
+      await press(p, '#tr-buys .tr-refund-buy');
+      await p.page.waitForSelector('#tr-buys .tr-refund-go:not([disabled])', { state: 'attached' });
+    }
+    await press(a, '#tr-buys .tr-refund-go');
+    await a.page.waitForTimeout(1500);
+    await press(b, '#tr-buys .tr-refund-go');
+    await b.page.waitForFunction(() => /another Frontier tab/.test(document.querySelector('#tr-status').textContent));
+    ok('the second tab asks for nothing while the first one waits', asked.length === 1 && asked[0] === a.page, String(asked.length));
+    await a.page.close(); await b.page.waitForTimeout(500);
+    await press(b, '#tr-buys .tr-refund-buy');
+    await b.page.waitForSelector('#tr-buys .tr-refund-go:not([disabled])', { state: 'attached' });
+    await press(b, '#tr-buys .tr-refund-go');
+    await b.page.waitForTimeout(1500);
+    ok('the first tab closed: the second one can ask', asked.length === 2 && asked[1] === b.page, String(asked.length));
+    await a.context.close();
   }
 } finally { await browser.close(); }
 report();

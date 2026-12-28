@@ -1280,7 +1280,7 @@ async function openRefundReview(me, id){
   // a review no longer on screen changes nothing (#137 review)
   const mine = REVIEW = { me: me, id: id, energyPrice: null, signer: w ? w.address : null, wallet: w || null, ready: false };
   drawBuys();
-  const ended = await lockEnded(me, id);
+  const ended = await heldElsewhere(id) ? ELSEWHERE : await lockEnded(me, id);
   if (REVIEW !== mine) { drawBuys(); return; }
   if (ended) { REVIEW = null; say('#tr-status', ended); drawBuys(); return; }
   mine.ready = true;
@@ -1316,6 +1316,40 @@ function refundReviewHtml(id, b){
 const ASKED = new Map();
 const expired = a => !!a.until && now() * 1000 >= a.until;
 const asking = id => { const a = ASKED.get(id); return !!a && a.open && a.wallet === TW.current() && a.session === LOCKS && !expired(a); };
+/* Two tabs of one browser do not see each other's attempt, and each could have
+   the buyer sign, and pay for, a refund of the same lock (E12, M32). So an
+   attempt holds the browser's own lock on this deal (Web Locks) for as long as
+   it counts as open here, and another tab that cannot have it asks for nothing.
+   The browser frees it when the tab is closed. Where there is none, the tabs are
+   as before: the contract pays a refund once. */
+const HELD = new Map();
+const holdName = id => 'frontier:refund:' + id;
+const ELSEWHERE = 'This refund is already waiting for your signature in another Frontier tab. Nothing was asked here: sign or refuse it there.';
+const webLocks = () => (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request ? navigator.locks : null);
+// the hold, with its release(); null when another tab has it
+async function holdRefund(id, open){
+  const locks = webLocks(), own = HELD.get(id);
+  if (own) { own.release(); await own.done; }              // this tab's earlier attempt, over by now
+  if (!locks) return { release: () => {} };
+  return new Promise(got => {
+    const h = { release: () => {} };
+    h.done = locks.request(holdName(id), { ifAvailable: true }, l => {
+      if (!l) { got(null); return; }
+      return new Promise(end => {
+        // a prompt nobody answers never comes back: looked at each second
+        const t = setInterval(() => { if (!open()) h.release(); }, 1000);
+        h.release = () => { clearInterval(t); if (HELD.get(id) === h) HELD.delete(id); end(); };
+        HELD.set(id, h);
+        got(h);
+      });
+    }).catch(() => got({ release: () => {} }));
+  });
+}
+async function heldElsewhere(id){
+  const locks = webLocks();
+  if (!locks || !locks.query || HELD.has(id)) return false;
+  try { return (await locks.query()).held.some(l => l.name === holdName(id)); } catch (e) { return false; }
+}
 // anyone may call refund once the lock has timed out; it pays refund_to
 async function refund(me, id, btn, signer){
   const b = buysOf(me)[id];
@@ -1331,7 +1365,7 @@ async function refund(me, id, btn, signer){
   // the transaction this call signed: what becomes of it is said, and kept, only
   // while the buy still follows it. The watcher may have seen it fail first, and
   // another refund may be on its way since (#137 review 4)
-  let sent = null;
+  let sent = null, held = null;
   const mine = () => { const x = buysOf(me)[id] || {}; return ASKED.get(id) === ask && (!sent || (!OVER.includes(x.stage) && x.stage !== 'settled' && (!x.refundTx || x.refundTx === sent))); };
   // The one test before the wallet is asked, and again before what it signed is
   // saved and sent, as a prompt can stay open for minutes: this is still the
@@ -1348,6 +1382,8 @@ async function refund(me, id, btn, signer){
     if (expired(ask)) throw new Error('The time to sign this refund is over, so it was not sent. Open it again.');
   };
   try {
+    held = await holdRefund(id, () => ASKED.get(id) === ask && asking(id));
+    if (!held) { if (mine()) say('#tr-status', ELSEWHERE, true); return; }
     const ended = await lockEnded(me, id);
     if (ended) { if (mine()) say('#tr-status', ended); return; }
     still();
@@ -1369,7 +1405,7 @@ async function refund(me, id, btn, signer){
     if (sent && (e && (e.refused || e.failed)) && x.stage === 'refunding' && x.refundTx === sent) saveBuyOf(me, id, refundAgain(String(e.message || e)));
     if (mine()) say('#tr-status', 'Refund: ' + String(e && e.message || e), true);
   }
-  finally { ask.open = false; btn.disabled = asking(id); drawBuys(); watchBuys(); }
+  finally { ask.open = false; if (held) held.release(); btn.disabled = asking(id); drawBuys(); watchBuys(); }
 }
 const refundAgain = why => ({ stage: 'unanswered', refundable: true, refundTx: null, refundExp: 0, lookedAt: 0,
   problem: 'The refund did not go through: ' + why + '. Nothing moved: send it again.' });
