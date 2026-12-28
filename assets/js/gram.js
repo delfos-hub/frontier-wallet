@@ -1088,7 +1088,7 @@ $('#gx-post').addEventListener('click', async function(){
   });
   const lines = [
     ['You sell', human(f.total, 6) + ' LUNC'],
-    ['You receive', 'up to ' + human(gramFor(f.total, f.price), 9) + ' GRAM'],
+    ['You receive', human(gramFor(f.total, f.price), 9) + ' GRAM if all of it sells'],
     ['Buyers take', 'from ' + human(f.min, 6) + ' LUNC'],
     ['GRAM goes to', f.ton],
     ['Ends', new Date(expires * 1000).toLocaleString()],
