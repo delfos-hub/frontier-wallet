@@ -12,8 +12,8 @@ const file = f => fs.readFileSync(path.resolve('assets/js', f), 'utf8');
 function device(off){
   let chain = 1000000, slept = 0;
   const D = class extends Date { static now(){ return (chain + off) * 1000; } };
-  const C = new Function('Date', 'performance', file('clock.js').replace(/^export /mg, '') + '\nreturn { now, deviceNow, setSkew, noSkew, doubt, unsure, UNSURE_TEXT };')(D, { now: () => (chain - slept) * 1000 });
-  return { C, at: s => { chain = 1000000 + s; }, wait: s => { chain += s; }, sleep: s => { chain += s; slept += s; }, set: to => { off = to; }, chain: () => chain, read: (block = chain) => C.setSkew(C.deviceNow() - block, C.deviceNow()) };
+  const C = new Function('Date', 'performance', file('clock.js').replace(/^export /mg, '') + '\nreturn { now, deviceNow, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, sawBlock, passed };')(D, { now: () => (chain - slept) * 1000 });
+  return { C, D, timer: { now: () => (chain - slept) * 1000 }, at: s => { chain = 1000000 + s; }, wait: s => { chain += s; }, sleep: s => { chain += s; slept += s; }, set: to => { off = to; }, chain: () => chain, read: (block = chain) => C.setSkew(C.deviceNow() - block, C.deviceNow()) };
 }
 
 group('E05-10: the limits follow the chain, not a clock that is off');
@@ -341,6 +341,103 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
       if (r.sent.length || !HELD.test(r.said)) bad.push(['slept', off, t, u, left, r.said].join('/'));
     }
     ok(name + ': 504 pairs of reads, awake and slept, always under the limit at the signature: none is sent', !bad.length, bad.slice(0, 4).join(' | '));
+  }
+}
+
+group('#140 review 6: a refund is offered and sent only once a block proves the lock is over, GRAM and USDT');
+{
+  const g = file('gram.js'), tb = file('tron-buy.js');
+  const cut = (src, h) => { const i = src.indexOf(h); if (i < 0) throw new Error('not found: ' + h); return src.slice(i, src.indexOf('\n}', i) + 2); };
+  const row = (src, h) => { const i = src.indexOf(h); if (i < 0) throw new Error('not found: ' + h); return src.slice(i, src.indexOf('\n', i)); };
+  const gram = ['async function tronSkew(', 'function chainSkew(', 'async function readSkew(', 'async function blockSkew(', 'function lockOver(', 'async function provenOver(', 'function refundBtn(', 'function buyLine(', 'async function onRefund('].map(h => cut(g, h)).join('\n');
+  const usdt = row(tb, 'const refundOver =') + '\n' + cut(tb, 'async function lockEnded(') + '\n' + cut(tb, 'async function refund(');
+  // a purchase nobody answered. age: how old the block each chain serves is, null when it does not answer
+  const deal = (off, tron, limit) => {
+    const d = device(off), sent = [], said = [], drawn = []; const age = { terra: 0, tron: 0, ton: null };
+    const rec = { x: { stage: 'unanswered', timeout: limit(d), created: 0, terms: { timeout: limit(d), refund_to: 'T' } } };
+    const w = { address: 'T', name: 'TronLink' };
+    const env = {
+      ...d.C, Date: d.D, performance: d.timer, document: { dispatchEvent(){ drawn.push(1); } }, CustomEvent: class {}, AbortController, setTimeout, clearTimeout,
+      NET: { lcd: 'lcd', tonApi: 'ton', tron: tron ? { api: 'tron' } : undefined },
+      getJSON: async () => { if (age.terra === null) throw new Error('down'); return { block: { header: { time: new Date((d.chain() - age.terra) * 1000).toISOString() } } }; },
+      fetch: async u => { if (u === 'ton/sendBoc') { sent.push(d.chain()); return { json: async () => ({ ok: true }) }; } if (age.tron === null) throw new Error('down'); return { json: async () => ({ block_header: { raw_data: { timestamp: (d.chain() - age.tron) * 1000 } } }) }; },
+      readLock: async () => { if (age.ton === null) throw new Error('down'); return { chainTime: d.chain() - age.ton }; },
+      TIME_TEXT: 'CHECKING', POLICY: null, KEEP_OPEN: '', esc: String, left: s => s + ' s', refundMessage: String, short: String, buys: () => rec, buysOf: () => rec, addrOf: () => 'me',
+      saveBuyOf: (me, id, x) => Object.assign(rec.x, x), drawBuys(){}, watchBuys(){}, say: (_, m) => { if (m) said.push(m); },
+      TW: { current: () => w }, ASKED: new Map(), asking: () => false, alive: () => true, holdRefund: async () => ({ lost: () => false, release(){} }), endOf: async () => 'open', closing: () => null, OVER: [], LOCKED: '', ELSEWHERE: '', CONFIRMS: '', CLOSED: '', BACK_OR: () => 'closed',
+      TX: { SIG: {}, encodeTerms: async () => '' }, htlcOf: () => 'h', REFUND_LIMIT: 1, refundAgain: () => ({}),
+      call: async (_, o, keep) => { o.ready(0); sent.push(d.chain()); keep('tx', {}); },
+    };
+    const M = new Function(...Object.keys(env), 'let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300, CHAIN_READ = null, PAST_ASKED = null, LOCKS = 0;\n' + row(g, 'const NOT_OVER =') + '\n' + gram + '\n' + usdt
+      + '\nreturn { chainSkew, refundBtn, buyLine, onRefund, refundOver, refund, lockEnded };')(...Object.values(env));
+    const btn = { dataset: { id: 'x' }, disabled: false };
+    return { d, age, rec, sent, said, drawn, M,
+      shown: coin => (coin === 'GRAM' ? /<button/.test(M.refundBtn('x', rec.x)) : M.refundOver(rec.x)),
+      // pressed whatever the screen shows: a list drawn before, a second window
+      press: coin => (coin === 'GRAM' ? M.onRefund({ target: { closest: () => btn } }) : M.refund('me', 'x', btn, 'T')) };
+  };
+  // the steps of the review: the difference known, 300 s asleep, two reads 25 s apart; the lock ends `left` seconds after
+  const slept = async (coin, off, tron, left, clock) => {
+    const D = deal(off, tron, d => d.chain() + 25 + 300 + 25 + left), { d, M } = D;
+    await M.chainSkew(true); d.wait(25); await M.chainSkew(true);
+    d.sleep(300); if (clock !== null) d.set(clock);
+    await M.chainSkew(true); d.wait(25); await M.chainSkew(true);
+    return D;
+  };
+  for (const coin of ['GRAM', 'USDT']) for (const tron of [true, false]) {
+    const early = [], missed = [];
+    for (const off of [60, 100, 0, -60, -110]) for (const clock of [null, 0, 60, -60]) for (const left of [90, 30, 1, 0, -1, -60]) {
+      const D = await slept(coin, off, tron, left, clock), shown = D.shown(coin), what = [off, clock, left].join('/');
+      await D.press(coin);
+      if (left > 0 && (shown || D.sent.length || !/not ended yet/.test(D.said.join()))) early.push(what + ' ' + shown + D.sent.length + D.said);
+      if (left <= 0 && (!shown || D.sent.length !== 1 || D.rec.x.stage !== 'refunding')) missed.push(what + ' ' + shown + D.sent.length + D.said);
+    }
+    const name = coin + ', ' + (tron ? 'both chains read' : 'Terra alone');
+    ok(name + ': 90, 30 and 1 s before the end: no button, and nothing reaches the wallet or TON', !early.length, early.slice(0, 4).join(' | '));
+    ok(name + ': at the end, 1 and 60 s after: the button is there and the refund goes', !missed.length, missed.slice(0, 4).join(' | '));
+  }
+  // chains that are late, or silent, never open it early, and it opens once one of them has got there
+  for (const coin of ['GRAM', 'USDT']) {
+    const early = [], stuck = [];
+    for (const off of [-119, -60, 0, 60, 119, 600, -600]) for (const terra of [0, 20, 90, null]) for (const tron of [0, 20, 90, null]) {
+      const D = deal(off, true, d => d.chain() + 100), { d, age, M } = D, what = [off, terra, tron].join('/');
+      Object.assign(age, { terra, tron });
+      for (let i = 0; i < 12; i++) {
+        try { await M.chainSkew(true); } catch (e) {}
+        if (i === 4) d.sleep(7);
+        await D.press(coin);
+        if (D.sent.length && D.sent[0] < D.rec.x.terms.timeout) early.push(what);
+        if (D.sent.length) break;
+        d.wait(9);
+      }
+      if (!D.sent.length) { Object.assign(age, { terra: 0, tron: 0 }); d.wait(400); await D.press(coin); if (!D.sent.length) await D.press(coin); if (D.sent.length !== 1) stuck.push(what); }
+    }
+    ok(coin + ': a late or silent chain never opens a refund early', !early.length, early.slice(0, 4).join(' | '));
+    ok(coin + ': and it goes once a chain has got there, whatever the device says', !stuck.length, stuck.slice(0, 4).join(' | '));
+  }
+  // what the screen says between the two, and who asks for the time
+  {
+    const D = await slept('GRAM', 60, false, 30, null), { d, M } = D;
+    ok('30 s before, the page 30 s past it: the time is being checked, not "now"', /CHECKING/.test(M.buyLine(D.rec.x)) && !/now\./.test(M.buyLine(D.rec.x)), M.buyLine(D.rec.x));
+    D.age.terra = null; d.sleep(40);
+    ok('asleep past the end: no button before a new block', !D.shown('GRAM'));
+    d.wait(10); D.age.terra = 0; D.drawn.length = 0; D.shown('GRAM'); await new Promise(r => setTimeout(r, 5));
+    ok('...it is asked for by the screen itself, which is drawn again with the button', D.drawn.length > 0 && D.shown('GRAM') && /come back now/.test(M.buyLine(D.rec.x)));
+  }
+  {
+    const D = deal(0, false, d => d.chain() - 5); D.age.terra = null; D.age.ton = 3;
+    await D.press('GRAM');
+    ok('GRAM, Terra not answering: TON\u2019s own time proves the end', D.sent.length === 1, D.said.join());
+    const E = deal(0, false, d => d.chain() + 5); E.age.terra = null; E.age.ton = 3;
+    await E.press('GRAM');
+    ok('...and only the end', !E.sent.length && /not ended yet/.test(E.said.join()), E.said.join());
+  }
+  {
+    const d = device(0);
+    d.C.sawBlock(d.chain() + 5000);
+    ok('one block far ahead of the device proves nothing', !d.C.passed(d.chain() + 10) && !d.C.passed(d.chain() - 10));
+    d.C.sawBlock(d.chain());
+    ok('...a usual one does', d.C.passed(d.chain()) && !d.C.passed(d.chain() + 1));
   }
 }
 

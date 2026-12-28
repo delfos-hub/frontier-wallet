@@ -396,6 +396,11 @@ group('W-F01: recovery words are shown as they are, in every language');
     const out = tr(parse('<p>' + t + '</p>'), l.code).all().join(' ');
     ok(l.code + ': the time not certain after a sleep, translated', !/device|signed|minute\./.test(out.replace(/dispositivo/g, '')), out);
   }
+  const over = /const NOT_OVER = '([^']+)'/.exec(fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8'))[1].replace('\\u2019', '\u2019');
+  for (const l of LANGS.slice(1)) for (const t of [over, 'Refund: ' + over]) {
+    const out = tr(parse('<p>' + t + '</p>'), l.code).all().join(' ');
+    ok(l.code + ': a refund before the end, translated (#140 review 6)', !/has not ended|nothing was|Try again/.test(out), out);
+  }
   for (const l of LANGS.slice(1)) {
     const left = T3.filter(t => { const out = tr(parse('<p>' + t + '</p>'), l.code).all().join(' '); return /Checking|seller|lock ends|LUNC was/.test(out) || (t.includes('18:05') && !out.includes('18:05')); });
     ok(l.code + ': all of it is translated, the end time kept', !left.length, left.join(' | '));

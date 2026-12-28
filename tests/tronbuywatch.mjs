@@ -37,6 +37,8 @@ const terms = timeout => ({ hash: 'ab'.repeat(32), amount: '381', fee: '1000000'
 const record = (stage, timeout, extra = {}) => ({ [ID]: Object.assign({ created: t0() - 5000, stage, lunc: '10000000', usdt: '381',
   fee: '1000000', secret: 'ee'.repeat(32), terms: terms(timeout) }, extra) });
 
+// a lock is over once its time has come and is known (clock.js, tests/clock.mjs)
+const past = env => t => (env.now ? env.now() : Math.floor(Date.now() / 1000)) >= Number(t) && !(env.doubt && env.doubt(t));
 function load(env){
   const store = env.store || new Map([[KEY.replace('testnet', env.net || 'testnet'), JSON.stringify(env.buys)]]);
   const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
@@ -57,7 +59,7 @@ function load(env){
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
     sign: async tx => { if (env.sign) await env.sign(tx); return Object.assign({}, tx, { signature: ['s'] }); } };
   const deps = {
-    now: env.now || (() => Math.floor(Date.now() / 1000)), doubt: env.doubt || (() => false), unsure: env.unsure || (() => false), UNSURE_TEXT: 'not certain', chainSkew: env.chainSkew || (async () => 0), dealRange: REAL_HTLC.dealRange,
+    now: env.now || (() => Math.floor(Date.now() / 1000)), doubt: env.doubt || (() => false), unsure: env.unsure || (() => false), UNSURE_TEXT: 'not certain', passed: env.passed || past(env), lockOver: env.lockOver || env.passed || past(env), provenOver: env.provenOver || (async t => (env.passed || past(env))(t)), NOT_OVER: 'not over yet', chainSkew: env.chainSkew || (async () => 0), dealRange: REAL_HTLC.dealRange,
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: env.net || 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },

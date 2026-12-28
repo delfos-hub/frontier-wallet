@@ -43,7 +43,7 @@ function load(env){
   const consented = [];
   const deps = {
     getJSON: env.getJSON || (async () => ({})), iconHTML: () => '', paintIcons: () => {},
-    now: env.now || (() => Math.floor(Date.now() / 1000)), chainSkew: async () => 0, dealRange,
+    now: env.now || (() => Math.floor(Date.now() / 1000)), chainSkew: async () => 0, lockOver: t => (env.now ? env.now() : Math.floor(Date.now() / 1000)) >= Number(t), dealRange,
     swapRates: env.swapRates || (async () => null), rateOk: env.rateOk || (() => true),
     GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000', htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j', htlc_before: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},

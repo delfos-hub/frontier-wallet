@@ -36,12 +36,19 @@
 
    Until a first read has settled it, what lies within two minutes of a limit is
    not decided here: the screens say that the time is being checked (doubt),
-   instead of a button that comes or goes. */
+   instead of a button that comes or goes.
+
+   A refund is the other way round (#140 review 6): the safe side there is that a
+   limit looks further away than it is, never closer. So a refund never goes by
+   now(), only by what a block has proven (passed): the latest block time read,
+   plus what the page's timer has counted since. The device's clock has no part in
+   it, and a timer that stood still in a sleep only makes it wait for a new block. */
 export const SKEW_MIN = 15, SKEW_MAX = 120, SKEW_AGAIN = 20;
 const SAME = 15;            // two chains agree on a device within this many seconds
 // the device's clock less the page's timer: moves only when the clock is set, or
 // when the timer stood still while the device slept
-const drift = () => { const d = Date.now(); return (d - (typeof performance !== 'undefined' ? performance.now() : 0)) / 1000; };
+const timer = () => (typeof performance !== 'undefined' ? performance.now() : 0);
+const drift = () => { const d = Date.now(); return (d - timer()) / 1000; };
 const still = (a, b) => Math.abs(a - b) <= 2;
 // FLOOR: the latest time known to be past, less the page's timer.
 // SHOWN: the drift when a fast device was last shown to be one.
@@ -49,6 +56,25 @@ const still = (a, b) => Math.abs(a - b) <= 2;
 // LAST: the drift at the last read. BROKE: it moved and no read has settled it yet.
 // CAP: since it moved, the most this device is taken to be fast: never over zero.
 let LAST = null, BROKE = false, CAP = null, SKEW = 0, FLOOR = null, SHOWN = null, SEEN = null, SETTLED = false;
+// PAST: the latest block time read, less the page's timer. FAR: one more than two
+// minutes ahead of the device, not believed until a second one says the same.
+let PAST = null, FAR = null;
+export function sawBlock(t){
+  if (!Number.isFinite(t)) return;
+  const at = t - timer() / 1000;
+  if (t - Date.now() / 1000 > SKEW_MAX) {
+    const twice = FAR !== null && Math.abs(at - FAR) <= SAME;
+    const least = twice ? Math.min(at, FAR) : null;
+    FAR = at;
+    if (least === null) return;
+    PAST = PAST === null ? least : Math.max(PAST, least);
+    return;
+  }
+  PAST = PAST === null ? at : Math.max(PAST, at);
+}
+// true once the chains' own time has reached this limit for certain (a millisecond
+// is left for the sums)
+export const passed = limit => PAST !== null && PAST + timer() / 1000 >= Number(limit) - 0.001;
 export const deviceNow = () => Math.floor(Date.now() / 1000);
 export const now = () => deviceNow() - SKEW;
 // s = device - block, in seconds. Answers whether another read is needed soon.

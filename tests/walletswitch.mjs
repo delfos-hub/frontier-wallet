@@ -102,7 +102,7 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
       `const $ = s => document.getElementById(s.replace('#', ''));
        const addrOf = () => S.ADDR;
        const card = $('#xc-gram');
-       const now = () => Date.now();
+       const now = () => Date.now(), lockOver = t => now() >= Number(t);
        const human = (raw, dec) => String(Number(raw) / Math.pow(10, dec));
        const hm = () => '1 h';
        const buysOf = a => buysFor[a] || {};
@@ -147,7 +147,7 @@ group('GRAM Home card: the same book painted for the wallet that is open (#100 r
     `const $ = s => document.getElementById(s.replace('#', ''));
      const addrOf = () => S.ADDR;
      const card = $('#xc-gram');
-     const now = () => Math.floor(Date.now() / 1000);
+     const now = () => Math.floor(Date.now() / 1000), lockOver = t => now() >= Number(t);
      const human = (raw, dec) => String(Number(raw) / Math.pow(10, dec));
      const hm = () => '1 h';
      const buysOf = a => buysFor[a] || {};

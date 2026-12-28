@@ -29,8 +29,8 @@ import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
-  clockProblem, chainSkew } from './gram.js';
-import { now, doubt, unsure, UNSURE_TEXT } from './clock.js';
+  clockProblem, chainSkew, lockOver, provenOver, NOT_OVER } from './gram.js';
+import { now, doubt, unsure, UNSURE_TEXT, passed } from './clock.js';
 import { pinTronPolicy, lockState, solidLockState, dealRange, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
 import * as TW from './tron-wallet.js';
@@ -948,22 +948,22 @@ async function watchBuys(){
           if (x.ending && st === 'none') continue;
           if (st === 'open' && endsOf(x) !== before) continue;
           if (x.ending) saveBuyOf(me, id, { ending: null });
-          if (st === 'open' && now() >= Number(b.terms.timeout)) saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(), unseen: false,
+          if (st === 'open' && refundOver(b)) saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(), unseen: false,
             problem: 'Found on the offers service: this device does not hold this buy, so it can only send your USDT back, to ' + short(b.terms.refund_to) + '. Your Tron lock has ended.' });
-          else if (st === 'open') saveBuyOf(me, id, { lookedAt: now(), unseen: false });
+          else if (st === 'open') saveBuyOf(me, id, { lookedAt: now() >= Number(b.terms.timeout) ? 0 : now(), unseen: false });      // about to end: read again next round
           else saveBuyOf(me, id, { lookedAt: now(), unseen: true });
         } else if (b.stage === 'paying' || b.stage === 'sent') {
           const st = await endOf(me, id, b);
           same(st);
           if (st === 'open' && (buysOf(me)[id] || {}).ending) reopened(me, id);
           if (closing(st)) saveBuyOf(me, id, { stage: 'unanswered', refundable: true, ending: closing(st), lookedAt: 0 });
-          else if (st === 'open' && now() >= Number(b.terms.timeout)) {
+          else if (st === 'open' && refundOver(b)) {
             // never announced (the offers service down), and now expired: the
             // chain says the USDT can come back; announcing is pointless (#97 review 3)
             saveBuyOf(me, id, { stage: 'unanswered', refundable: true, lookedAt: now(),
               problem: 'Your Tron lock has ended before the seller could be told. Your USDT can come back now.' });
           }
-          else if (st === 'open') { if (b.stage === 'paying') saveBuyOf(me, id, { stage: 'sent' }); await announce(me, id); }
+          else if (st === 'open') { if (b.stage === 'paying') saveBuyOf(me, id, { stage: 'sent' }); if (now() < Number(b.terms.timeout)) await announce(me, id); }
           // the lock never landed: nothing moved. Not before the two signing
           // windows (approve, lock) and a margin have passed
           else if (now() - Number(b.sentAt || b.created) > 2 * TX.SIGN_WINDOW_MS / 1000 + 300) saveBuyOf(me, id, { stage: 'cancelled', problem: null });
@@ -971,7 +971,7 @@ async function watchBuys(){
           if (b.lookedAt && now() - b.lookedAt < 60) continue;
           saveBuyOf(me, id, { lookedAt: now() });
           await proveLunc(me, id, b, same);
-        } else if ((b.stage === 'unanswered' && b.ending) || ((b.stage === 'announced' || b.stage === 'unanswered') && now() >= Number(b.terms.timeout))) {
+        } else if ((b.stage === 'unanswered' && b.ending) || ((b.stage === 'announced' || b.stage === 'unanswered') && refundOver(b))) {
           // the Tron lock has ended: whether the USDT can come back is read
           // from Tron with the saved terms, not from the offers service
           // (#97 review: a 503 or 404 there must not hide the refund)
@@ -1063,7 +1063,7 @@ const STEP_NAMES = ['You lock USDT', 'Seller locks LUNC', 'You receive LUNC'];
 const FINAL = { done: 'Received', refunded: 'USDT back', cancelled: 'Not paid', settled: 'Closed on Tron' };
 const ENDING = { refunded: 'Your USDT is on its way back. Tron is confirming it, about a minute.', claimed: 'Tron is confirming that this payment was closed, about a minute.' };
 function line(b){
-  const late = refundOver(b), wait = doubt(b.terms.timeout);
+  const late = refundOver(b), wait = !late && (doubt(b.terms.timeout) || now() >= Number(b.terms.timeout));
   if (b.ending) return ENDING[b.ending];
   if (b.stage === 'settled') return SETTLED;
   if (b.stage === 'paying') return 'Sign in your Tron wallet. If you already did, this wallet finds the lock on Tron by itself.';
@@ -1102,7 +1102,8 @@ const clock = t => new Date(Number(t) * 1000).toLocaleTimeString([], { hour: '2-
 // E12, B02): the card and the window say CHECKING, and the time is asked for now
 const CHECKING = 'Checking how much time is left…';
 const inDoubt = b => b.stage === 'claiming' && !!b.terraTimeout && doubt(Number(b.terraTimeout) - CLAIM_MARGIN / 2) && !paidOut(b);
-const refundOver = b => now() >= Number(b.terms.timeout) && !doubt(b.terms.timeout);
+// a refund goes by what a block has proven, never by the clock (#140 review 6)
+const refundOver = b => passed(b.terms.timeout);
 const selfClaimOk = b => !!b.terraTimeout && !inDoubt(b) && !TX.selfClaimProblems({ b, me: addrOf(), now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign(),
   l: { status: 'open', hash: b.hash, recipient: addrOf(), timeout: b.terraTimeout } }).length;
 /* ---------------- the deal window (dealwin.js) ----------------
@@ -1190,6 +1191,8 @@ function drawBuys(){
   if (!box) return;
   const all = buysOf(me);
   if (Object.values(all).some(b => b.terms && (inDoubt(b) || (b.stage === 'unanswered' && doubt(b.terms.timeout))))) chainSkew().catch(() => {});
+  // past its end by the clock, not proven by a block yet: asked for
+  for (const b of Object.values(all)) if (b.terms && OPEN.includes(b.stage) && b.stage !== 'refunding' && !b.ending) lockOver(b.terms.timeout);
   const ids = Object.keys(all).filter(k => (LIVE.includes(all[k].stage) && !FINAL[all[k].stage]) || (FINAL[all[k].stage] && !all[k].closed && all[k].stage !== 'cancelled'))
     .sort((a, b) => all[b].created - all[a].created);
   $('#tr-buys-head').hidden = !ids.length;
@@ -1252,6 +1255,7 @@ async function lockEnded(me, id){
   const b = buysOf(me)[id];
   if (!b) return CLOSED;
   if (b.stage !== 'unanswered') return b.stage === 'refunding' ? 'The refund was sent already.' : BACK_OR(b);
+  if (!await provenOver(b.terms.timeout)) return NOT_OVER;
   // null: Tron did not answer at all. The refund is not held back for that,
   // unless an end was seen before (E08-10)
   let st = null;
@@ -1382,6 +1386,7 @@ async function refund(me, id, btn, signer){
     if (TW.current() !== w) throw new Error('The Tron wallet changed since the review: open the refund again to review it.');
     if (x.stage !== 'unanswered') throw new Error(x.stage === 'refunding' ? 'The refund was sent already.' : BACK_OR(x));
     if (x.ending) throw new Error(CONFIRMS);
+    if (!refundOver(x)) throw new Error(NOT_OVER);
     // its time is over, or was once: the hold went with it, and only the tab that
     // has the hold may go on (#140 review 2)
     if (!alive(ask) || (held && held.lost())) throw new Error('The time to sign this refund is over, so it was not sent. Open it again.');

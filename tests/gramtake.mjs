@@ -93,7 +93,7 @@ async function finish({ terra, ton, clock = NOW }){
   const env = {
     CHECKING: false, OPEN_SEEN: new Set(), RELEASE: {}, REFUND_DUE: {}, LOST_SEEN: {}, DRAWN: [],
     mineFor: () => ({ watched: true }), watchDeal: async () => {}, terraLockRead: async () => terra,
-    readLock: async () => ton, NET: { tonApi: '', tonCodeHash: '' }, now: () => clock, human: x => String(x),
+    readLock: async () => ton, NET: { tonApi: '', tonCodeHash: '' }, now: () => clock, lockOver: t => clock >= Number(t), human: x => String(x),
     setFinal: (k, v) => { finalsSet[k] = v; }, notify: n => notes.push(n), sendGramClaim: async (t, s) => sent.push(s), drawTakes: () => {}
   };
   const names = Object.keys(env);
@@ -138,7 +138,7 @@ async function finishTwice({ terra, ton, clock = NOW }){
   const env = {
     CHECKING: false, OPEN_SEEN: new Set(), RELEASE: {}, REFUND_DUE: {}, LOST_SEEN: {}, DRAWN: [],
     mineFor: () => ({ watched: true }), watchDeal: async () => {}, terraLockRead: async () => terra,
-    readLock: async () => ton, NET: { tonApi: '', tonCodeHash: '' }, now: () => clock, human: x => String(x),
+    readLock: async () => ton, NET: { tonApi: '', tonCodeHash: '' }, now: () => clock, lockOver: t => clock >= Number(t), human: x => String(x),
     setFinal: (k, v) => { finalsSet[k] = v; }, notify: () => {}, sendGramClaim: async (t, s) => sent.push(s), drawTakes: () => {}
   };
   const names = Object.keys(env);

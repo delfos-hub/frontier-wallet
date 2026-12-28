@@ -14,7 +14,7 @@
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
-import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT } from './clock.js';
+import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, sawBlock, passed } from './clock.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -316,13 +316,13 @@ function homeDeal(){
     const b = Object.keys(buys).map(k => buys[k]).filter(x => x && x.stage in RANK)
       .sort((x, y) => RANK[x.stage] - RANK[y.stage])[0];
     if (b) {
-      const late = !(Number(b.timeout) > now());
+      const late = lockOver(b.timeout);
       // the stages refundBtn offers "Get my GRAM back" for once the TON lock ended
       const back = late && ['unanswered', 'announced', 'sent', 'refunding', 'claiming'].indexOf(b.stage) >= 0;
       d = { t: 'Buying ' + human(b.lunc, 6) + ' LUNC for ' + human(b.gram, 9) + ' GRAM', tab: 'buy',
         s: b.stage === 'claiming' ? 'The seller locked your LUNC \u00b7 finishing' + (b.terraTimeout ? ', ' + hm(b.terraTimeout - now()) + ' left' : '')
           : b.stage === 'announced' ? 'Waiting for the seller to lock your LUNC'
-          : b.stage === 'unanswered' ? 'The seller did not answer \u00b7 your GRAM can come back ' + (late ? 'now' : 'in ' + hm(Number(b.timeout) - now()))
+          : b.stage === 'unanswered' ? 'The seller did not answer' + (late ? ' \u00b7 your GRAM can come back now' : Number(b.timeout) > now() ? ' \u00b7 your GRAM can come back in ' + hm(Number(b.timeout) - now()) : '')
           : b.stage === 'refunding' ? 'Refund sent \u00b7 the GRAM comes back to your TON wallet shortly'
           : 'Your GRAM is going into the lock on TON',
         step: b.stage === 'claiming' ? 2 : 1,
@@ -782,7 +782,7 @@ function drawTakes(list, stats){
     const head = '<b>' + human(t.lunc, 6) + ' LUNC</b> for ' + human(t.gram, 9) + ' GRAM';
     const pair = '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'GRAM' }) + iconHTML({ sym: 'LUNC' }) + '</span>';
     // a lock of mine open past its timeout, answered or not: it can come back (audit D2)
-    const dueId = REFUND_DUE[t.ton_lock] || (mine.id && !t.terra_lock_id && mine.timeout && now() >= mine.timeout ? mine.id : null);
+    const dueId = REFUND_DUE[t.ton_lock] || (mine.id && !t.terra_lock_id && mine.timeout && lockOver(mine.timeout) ? mine.id : null);
     if (dueId) {
       return '<div class="gx-item gx-deal" data-ton="' + esc(t.ton_lock) + '">' + pair +
         '<div class="gx-l">' + head + '<span>Your LUNC lock #' + dueId + ' was not claimed in time: it can come back to you now, ' + backNote() + '</span></div>' +
@@ -831,7 +831,7 @@ async function checkFinished(list){
       if (st === 'open') {
         OPEN_SEEN.add(t.ton_lock);
         // past its timeout and still open: the LUNC can come back (audit D2)
-        if (tl.timeout && now() >= Number(tl.timeout) && REFUND_DUE[t.ton_lock] !== t.terra_lock_id) { REFUND_DUE[t.ton_lock] = t.terra_lock_id; changed = true; }
+        if (tl.timeout && lockOver(tl.timeout) && REFUND_DUE[t.ton_lock] !== t.terra_lock_id) { REFUND_DUE[t.ton_lock] = t.terra_lock_id; changed = true; }
         continue;
       }
       if (REFUND_DUE[t.ton_lock]) { delete REFUND_DUE[t.ton_lock]; changed = true; }
@@ -1396,6 +1396,7 @@ async function tronSkew(){
     try {
       const d = await (await fetch(NET.tron.api + '/wallet/getnowblock', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: c.signal })).json();
       const ms = Number(d.block_header.raw_data.timestamp);
+      if (ms > 0) sawBlock(ms / 1000);
       return ms > 0 ? deviceNow() - Math.floor(ms / 1000) : null;
     } finally { clearTimeout(t); }
   } catch (e) { return null; }
@@ -1417,9 +1418,12 @@ async function readSkew(){
 }
 async function blockSkew(){
   const tron = tronSkew();               // asked together: it adds no wait of its own
-  const d = await getJSON(NET.lcd + '/cosmos/base/tendermint/v1beta1/blocks/latest', 8000, 2);
+  let d;
+  try { d = await getJSON(NET.lcd + '/cosmos/base/tendermint/v1beta1/blocks/latest', 8000, 2); }
+  catch (e) { await tron; throw e; }     // Tron's block still proves what has passed
   const t = Date.parse((((d || {}).block || {}).header || {}).time) / 1000;
   if (!Number.isFinite(t)) throw new Error('no block time');
+  sawBlock(t);
   CHAIN_SKEW_AT = deviceNow();
   CHAIN_SKEW = CHAIN_SKEW_AT - Math.floor(t);
   // the time every limit is measured by (clock.js); a clock that looks fast is
@@ -1428,6 +1432,29 @@ async function blockSkew(){
   CHAIN_SKEW_FOR = setSkew(skew, at, await tron) ? 20 : 300;
   return skew;
 }
+// Whether a lock is past its end, for a refund: only once a block says so (passed
+// in clock.js; #140 review 6). When it should be and nothing proves it yet, the
+// chains are asked, every ten seconds at most, and the screens drawn again.
+// tonLock: the GRAM lock itself, whose chain also tells the time, for when Terra
+// does not answer.
+let PAST_ASKED = null;
+function lockOver(limit, tonLock){
+  if (passed(limit)) return true;
+  const t = performance.now();
+  if (now() >= Number(limit) && (PAST_ASKED === null || t - PAST_ASKED > 9000)) {
+    PAST_ASKED = t;
+    provenOver(limit, tonLock).then(yes => { if (yes) document.dispatchEvent(new CustomEvent('frontier:clock')); });
+  }
+  return false;
+}
+// the same, asked now: before anything is signed or sent
+async function provenOver(limit, tonLock){
+  if (passed(limit)) return true;
+  try { await chainSkew(true); } catch (e) {}
+  if (!passed(limit) && tonLock) try { sawBlock((await readLock(NET.tonApi, tonLock, NET.tonCodeHash)).chainTime || NaN); } catch (e) {}
+  return passed(limit);
+}
+const NOT_OVER = 'The lock has not ended yet by the chain\u2019s time, so nothing was sent. Try again in a minute.';
 async function clockProblem(fresh){
   let s;
   try { s = await chainSkew(fresh); } catch (e) { return 'the chain\u2019s time could not be read, try again in a minute'; }
@@ -2198,14 +2225,14 @@ function announceBy(b){
 }
 const LIVE = ['paying', 'sent', 'announced', 'claiming', 'refunding', 'unanswered'];
 function buyLine(b){
-  const late = now() >= b.timeout;
+  const late = b.stage === 'unanswered' && passed(b.timeout);
   if (b.stage === 'paying') return (b.validUntil && now() > b.validUntil) ? 'Checking on TON whether your payment went through.' : 'Confirm the payment in your TON wallet. If you already did, this wallet finds it on TON by itself.';
   if (b.stage === 'sent') return b.intent
     ? 'Your GRAM is on its way into the lock on TON. The seller is told as soon as it lands. Keep Frontier open until the LUNC arrives' + KEEP_OPEN + ': it finishes the swap once the seller has locked.'
     : 'Your GRAM is on its way into the lock on TON. Usually under a minute. Keep this page open' + announceBy(b) + ', so the seller is told, then until the LUNC arrives.';
   if (b.stage === 'announced') return 'The seller has been told. Waiting for them to lock your LUNC (up to ' + left(Math.max(0, (POLICY ? POLICY.answer_window_sec : 900))) + '). Keep Frontier open meanwhile' + KEEP_OPEN + ': it hands the secret to the relayer once it has checked the seller\u2019s lock.';
   if (b.stage === 'claiming') return 'The seller locked your LUNC and this wallet checked it \u2713. The relayer is claiming it for you now.';
-  if (b.stage === 'unanswered') return 'The seller did not answer. Your GRAM can come back ' + (late ? 'now.' : 'in ' + left(b.timeout - now()) + '.');
+  if (b.stage === 'unanswered') return 'The seller did not answer. ' + (!late && now() >= b.timeout ? TIME_TEXT : 'Your GRAM can come back ' + (late ? 'now.' : 'in ' + left(b.timeout - now()) + '.'));
   if (b.stage === 'refunding') return 'Refund sent. The GRAM comes back to your TON wallet in a minute.';
   return b.stage;
 }
@@ -2342,7 +2369,7 @@ async function selfClaim(id){
 }
 
 function refundBtn(id, b){
-  const late = now() >= b.timeout;
+  const late = ['unanswered', 'announced', 'sent', 'refunding', 'claiming'].includes(b.stage) && lockOver(b.timeout, id);
   // refunding and claiming too: a refund that never landed, a claim stuck on an
   // unreadable node, both past the TON timeout (audit C3)
   return (late && ['unanswered', 'announced', 'sent', 'refunding', 'claiming'].includes(b.stage))
@@ -2412,12 +2439,14 @@ async function onRefund(e){
   const b = e.target.closest('.gx-refund');
   if (!b) return;
   b.disabled = true;
+  const me = addrOf(), id = b.dataset.id;
   try {
+    if (!await provenOver((buys()[id] || {}).timeout, id)) throw new Error(NOT_OVER);
     const r = await fetch(NET.tonApi + '/sendBoc', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ boc: refundMessage(b.dataset.id) }) });
+      body: JSON.stringify({ boc: refundMessage(id) }) });
     const j = await r.json();
     if (!j.ok) throw new Error('TON refused the refund: ' + (j.error || r.status));
-    saveBuy(b.dataset.id, { stage: 'refunding' });
+    saveBuyOf(me, id, { stage: 'refunding' });
     say('#gx-status', 'Refund sent. The GRAM comes back to your TON wallet in a minute.');
     drawBuys();
   } catch (err) { say('#gx-status', String(err.message || err), true); b.disabled = false; }
@@ -2864,5 +2893,5 @@ async function terraPolicy(){
   if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
   return POLICY;
 }
-export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, chainSkew, needTerms, backNote,
+export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, chainSkew, lockOver, provenOver, NOT_OVER, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS };
