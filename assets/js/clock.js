@@ -23,12 +23,14 @@
    Chains that contradict each other show nothing: no limit is moved away.
 
    When the clock and the page's timer no longer agree, the device slept, or its
-   clock was set: one cannot be told from the other (#140 review 3). What was known
-   is still true, but says little about the time that went by. A clock that went
-   forward and a block that finds the difference known before: it slept, and all is
-   as it was. Anything else takes two reads, twenty seconds apart, that say the
-   same. Until then no limit is moved away, and nothing is claimed close to one
-   (unsure).
+   clock was set (#140 review 3). A clock that went forward by itself says nothing:
+   after a sleep the difference is the one known before, after a clock set forward it
+   is larger. One that went back was set back by that much. So the most the device
+   can be fast is still known (CAP), and it stands for as long as the reads say
+   otherwise: a node that is late by the same each time never makes it larger (#140
+   review 4). It ends when a read finds that difference again, or when both chains
+   say another one twice. Until a read, or two of them twenty seconds apart, have
+   settled it, nothing is claimed close to a limit either (unsure).
 
    Until a first read has settled it, what lies within two minutes of a limit is
    not decided here: the screens say that the time is being checked (doubt),
@@ -42,9 +44,9 @@ const still = (a, b) => Math.abs(a - b) <= 2;
 // FLOOR: the latest time known to be past, less the page's timer.
 // SHOWN: the drift when a fast device was last shown to be one.
 // SEEN: a difference Terra alone gave, waiting for its second read.
-// LAST: the drift at the last read. BROKE: it moved and no read has settled it yet,
-// 'on' for a clock that only went forward, 'back' otherwise.
-let LAST = null, BROKE = '', SKEW = 0, FLOOR = null, SHOWN = null, SEEN = null, SETTLED = false;
+// LAST: the drift at the last read. BROKE: it moved and no read has settled it yet.
+// CAP: since it moved, the most this device can be fast by what was known before.
+let LAST = null, BROKE = false, CAP = null, SKEW = 0, FLOOR = null, SHOWN = null, SEEN = null, SETTLED = false;
 export const deviceNow = () => Math.floor(Date.now() / 1000);
 export const now = () => deviceNow() - SKEW;
 // s = device - block, in seconds. Answers whether another read is needed soon.
@@ -61,29 +63,38 @@ export const doubt = limit => !SETTLED && Math.abs(Number(limit) - now()) <= SKE
 export const UNSURE_TEXT = 'this device slept, or its clock was changed, and the time left is not certain yet. Nothing was signed; try again in half a minute.';
 // for the last check of a claim: true when the time is not known well enough for
 // this limit, since the device slept or its clock was set, even a moment ago
-export const unsure = limit => (!!BROKE || (LAST !== null && !still(LAST, drift()))) && Math.abs(Number(limit) - now()) <= SKEW_MAX + SKEW_MIN;
+export const unsure = limit => (BROKE || (LAST !== null && !still(LAST, drift()))) && Math.abs(Number(limit) - now()) <= SKEW_MAX + SKEW_MIN;
 // [the correction, whether the time is settled, whether to read again soon]
 function weigh(s, at, tron){
   if (!Number.isFinite(s)) { SEEN = SHOWN = null; return [0, true]; }
   const d = drift(), terra = d - s;
-  if (LAST !== null && !still(LAST, d)) { BROKE = d > LAST && BROKE !== 'back' ? 'on' : 'back'; SEEN = SHOWN = null; }
+  if (LAST !== null && !still(LAST, d)) {
+    CAP = (CAP === null ? SKEW : CAP) + Math.min(0, Math.round(d - LAST));
+    BROKE = true; SEEN = SHOWN = null;
+  }
   LAST = d;
   // a block more than two minutes ahead may be the node's fault as well: not kept
   for (const x of [s, tron]) if (x !== null && x >= -SKEW_MAX) FLOOR = FLOOR === null ? d - x : Math.max(FLOOR, d - x);
   if (FLOOR === null) return [0, true];
   const most = Math.round(d - FLOOR);
-  if (BROKE) {
-    // had the clock been set forward instead, the difference kept is on the safe side.
-    // The time slept is added to what is known, as the timer missed it
-    if (BROKE === 'on' && SKEW <= 0 && Math.abs(s) <= SKEW_MAX && Math.abs(most - SKEW) <= 10) { BROKE = ''; const kept = Math.min(most, SKEW); FLOOR = Math.max(FLOOR, d - kept); return [kept, true]; }
-    const best = tron === null ? terra : Math.max(terra, d - tron);
-    const same = !!SEEN && FLOOR - SEEN.floor <= 10 && best >= FLOOR - 10;
-    if (Math.abs(s) > SKEW_MAX || !same || at - SEEN.at < SKEW_AGAIN) {
-      if (!same) SEEN = { at, floor: FLOOR };
-      return [Math.min(most, SKEW, 0), false, true];
+  if (CAP !== null) {
+    const kept = Math.min(most, CAP), agree = tron !== null && Math.abs(tron - s) <= SAME;
+    if (Math.abs(s) > SKEW_MAX) { SEEN = null; return [kept, !BROKE, true]; }
+    // found again. The time slept is added to what is known, as the timer missed it
+    if (Math.abs(most - CAP) <= 10) {
+      BROKE = false; CAP = SEEN = null; FLOOR = Math.max(FLOOR, d - kept);
+      if (kept >= SKEW_MIN) SHOWN = d;
+      return [kept, true];
     }
-    BROKE = ''; SEEN = null;
-    if (tron === null) SHOWN = d;
+    const best = tron === null ? terra : Math.max(terra, d - tron);
+    if (!SEEN || FLOOR - SEEN.floor > 10 || best < FLOOR - 10 || (agree && !SEEN.agree)) {
+      SEEN = { at, floor: FLOOR, agree };
+      return [kept, !BROKE, true];
+    }
+    if (at - SEEN.at < SKEW_AGAIN) return [kept, !BROKE, true];
+    BROKE = false;
+    if (!agree) return [kept, true];
+    CAP = SEEN = null;                                 // both chains, twice: the clock was set
   }
   // so far off that nothing is signed (clockProblem)
   if (Math.abs(s) > SKEW_MAX) { SEEN = null; return [Math.min(most, 0), true]; }
