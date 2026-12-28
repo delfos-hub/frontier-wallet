@@ -846,6 +846,10 @@ group('#102 review 3: Pay off while another offer loads, and stale allowance rea
     ok('Pay pressed while B loads: nothing registered, for A or anyone', intents.length === 0 && !E.calls.some(c => c[0] === 'build'));
     held.B(offer('B')); await b; await flush();
     ok('B’s details and quote in: Pay on again, for B', E.M.getBuying().id === 'B' && E.el('tr-bb-pay').disabled === false);
+    // an offer that is gone says so, and only until another one is opened
+    const said = () => E.el('tr-status').textContent, c = E.M.openBuy('B'); held.B(Object.assign(offer('B'), { live: false })); await c; await flush();
+    const gone = said(); await E.M.openBuy('A'); await flush();
+    ok('an offer that is gone: said, and no longer once another one is open', /no longer available/.test(gone) && !said() && E.M.getBuying().id === 'A', gone + ' | ' + said());
   }
   // 2. A's allowance read is still out when B is shown with enough approved; A's read then fails
   {

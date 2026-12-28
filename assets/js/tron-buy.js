@@ -202,8 +202,13 @@ function relangForm(){
 // no other language could be made from (#123 follow-up)
 let FORM_MSG = '', MSG = { text: '', bad: false };
 function tell(text, bad){ MSG = { text: text || '', bad: !!bad }; say('#tr-bb-msg', text, bad); }
+// an offer that could not be opened says so above the tabs; it is about that
+// offer only, so it goes when another one is opened
+let OFFER_NOTE = false;
+const offerNote = text => { OFFER_NOTE = !!text; say('#tr-status', text, !!text); };
 async function openBuy(id){
   if (holdForSigning()) return;
+  if (OFFER_NOTE) offerNote('');
   const seq = ++OPEN_SEQ;
   // the offer on screen stops being a payment target at once: Pay comes back
   // only with the new offer's details and quote (#102 review 3)
@@ -212,9 +217,9 @@ async function openBuy(id){
   // the size a deal can have, for the form's range; unread, Pay reads it again
   const sizes = rules().catch(() => null);
   let o;
-  try { o = await api('/tron/offers/' + encodeURIComponent(id)); } catch (e) { if (seq === OPEN_SEQ) say('#tr-status', 'This offer could not be read just now.', true); return; }
+  try { o = await api('/tron/offers/' + encodeURIComponent(id)); } catch (e) { if (seq === OPEN_SEQ) offerNote('This offer could not be read just now.'); return; }
   if (seq !== OPEN_SEQ) return;
-  if (!o || !o.live) { say('#tr-status', 'This offer is no longer available.', true); return; }
+  if (!o || !o.live) { offerNote('This offer is no longer available.'); return; }
   await sizes;
   if (seq !== OPEN_SEQ) return;
   BUYING = o;
