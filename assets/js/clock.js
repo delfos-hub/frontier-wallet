@@ -22,15 +22,17 @@
        until the device's clock is set, or the device slept.
    Chains that contradict each other show nothing: no limit is moved away.
 
-   When the clock and the page's timer no longer agree, the device slept, or its
-   clock was set (#140 review 3). A clock that went forward by itself says nothing:
-   after a sleep the difference is the one known before, after a clock set forward it
-   is larger. One that went back was set back by that much. So the most the device
-   can be fast is still known (CAP), and it stands for as long as the reads say
-   otherwise: a node that is late by the same each time never makes it larger (#140
-   review 4). It ends when a read finds that difference again, or when both chains
-   say another one twice. Until a read, or two of them twenty seconds apart, have
-   settled it, nothing is claimed close to a limit either (unsure).
+   When the clock and the page's timer no longer agree, the device slept, its clock
+   was set, or both at once (#140 review 3 to 5). From then on this page never takes
+   the device for a fast one again: a clock put right during a sleep and a late
+   block look just like the difference known before, and two chains can be late by
+   the same, as often as they are read. A slow device stays as slow as it was known
+   to be, and slower if its clock went back (CAP). That is the safe side for a claim:
+   a limit can look closer than it is, until the page is loaded again. The one thing
+   it does not cover is a clock set back while the device slept, when that made it
+   slow, or when both cancel out to two seconds and nothing shows.
+   Until a read finds CAP again, or two of them twenty seconds apart agree, nothing
+   is claimed close to a limit either (unsure).
 
    Until a first read has settled it, what lies within two minutes of a limit is
    not decided here: the screens say that the time is being checked (doubt),
@@ -45,7 +47,7 @@ const still = (a, b) => Math.abs(a - b) <= 2;
 // SHOWN: the drift when a fast device was last shown to be one.
 // SEEN: a difference Terra alone gave, waiting for its second read.
 // LAST: the drift at the last read. BROKE: it moved and no read has settled it yet.
-// CAP: since it moved, the most this device can be fast by what was known before.
+// CAP: since it moved, the most this device is taken to be fast: never over zero.
 let LAST = null, BROKE = false, CAP = null, SKEW = 0, FLOOR = null, SHOWN = null, SEEN = null, SETTLED = false;
 export const deviceNow = () => Math.floor(Date.now() / 1000);
 export const now = () => deviceNow() - SKEW;
@@ -69,7 +71,7 @@ function weigh(s, at, tron){
   if (!Number.isFinite(s)) { SEEN = SHOWN = null; return [0, true]; }
   const d = drift(), terra = d - s;
   if (LAST !== null && !still(LAST, d)) {
-    CAP = (CAP === null ? SKEW : CAP) + Math.min(0, Math.round(d - LAST));
+    CAP = Math.min(0, (CAP === null ? SKEW : CAP) + Math.min(0, Math.round(d - LAST)));
     BROKE = true; SEEN = SHOWN = null;
   }
   LAST = d;
@@ -78,23 +80,21 @@ function weigh(s, at, tron){
   if (FLOOR === null) return [0, true];
   const most = Math.round(d - FLOOR);
   if (CAP !== null) {
-    const kept = Math.min(most, CAP), agree = tron !== null && Math.abs(tron - s) <= SAME;
+    const kept = Math.min(most, CAP);
     if (Math.abs(s) > SKEW_MAX) { SEEN = null; return [kept, !BROKE, true]; }
     // found again. The time slept is added to what is known, as the timer missed it
     if (Math.abs(most - CAP) <= 10) {
       BROKE = false; CAP = SEEN = null; FLOOR = Math.max(FLOOR, d - kept);
-      if (kept >= SKEW_MIN) SHOWN = d;
       return [kept, true];
     }
     const best = tron === null ? terra : Math.max(terra, d - tron);
-    if (!SEEN || FLOOR - SEEN.floor > 10 || best < FLOOR - 10 || (agree && !SEEN.agree)) {
-      SEEN = { at, floor: FLOOR, agree };
+    if (!SEEN || FLOOR - SEEN.floor > 10 || best < FLOOR - 10) {
+      SEEN = { at, floor: FLOOR };
       return [kept, !BROKE, true];
     }
     if (at - SEEN.at < SKEW_AGAIN) return [kept, !BROKE, true];
     BROKE = false;
-    if (!agree) return [kept, true];
-    CAP = SEEN = null;                                 // both chains, twice: the clock was set
+    return [kept, true];
   }
   // so far off that nothing is signed (clockProblem)
   if (Math.abs(s) > SKEW_MAX) { SEEN = null; return [Math.min(most, 0), true]; }

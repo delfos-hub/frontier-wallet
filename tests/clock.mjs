@@ -120,7 +120,7 @@ group('#140 review: what Tron said is kept when it cannot be read, and a contrad
   d = device(-60); read(d, 0, 0); d.set(0); read(d, 0, null); d.wait(21); read(d, 0, null);
   ok('put right by its owner while Tron is silent: the safe side is kept', late(d) === 60, String(late(d)));
   read(d, 0, 0); d.wait(21); read(d, 0, 0);
-  ok('...and the correction goes once both chains have said so twice', late(d) === 0 && d.C.now() === d.C.deviceNow(), String(late(d)));
+  ok('...also when both chains say so twice: they can be late alike (#140 review 5)', late(d) === 60, String(late(d)));
   // #140 review 2: one late read, the other chain silent, does not take back what is known
   for (const [name, second] of [['both chains, then Tron silent', 0], ['Terra alone, as GRAM on mainnet', null]]) for (const [left, need] of [[160, 138], [1810, 1788]]) {
     d = device(-60); const stop = d.chain() + left;
@@ -137,14 +137,14 @@ group('#140 review: what Tron said is kept when it cannot be read, and a contrad
   // the clock set by hand, or a device that slept (its timer stood still)
   for (const [from, to] of [[60, 0], [0, 60], [-60, 30], [100, 40]]) {
     d = device(from); read(d, 0, 0); d.set(to); read(d, 0, 0); const once = late(d); d.wait(21); read(d, 0, 0);
-    ok('the clock set from ' + from + ' to ' + to + ' s off: never late at the next read, right at the one after', once >= 0 && late(d) === 0, once + ' ' + late(d));
+    ok('the clock set from ' + from + ' to ' + to + ' s off: never late, and right when it was only put right', once >= 0 && late(d) >= 0 && (from < to || to > 0 || late(d) === 0), once + ' ' + late(d));
     d = device(from); read(d, 0, 0); d.set(to); read(d, 50, null);
     ok('...and never late with a Terra node 50 s behind, Tron silent', late(d) >= 0, String(late(d)));
   }
   d = device(60); read(d, 0, 0); d.sleep(3000); read(d, 60, null);
   ok('a device that slept, then a late node: its sleep is not taken for a fast clock', late(d) >= 0, String(late(d)));
   d.wait(5); read(d, 0, 0); d.wait(21); read(d, 0, 0);
-  ok('...and right again once both chains have said the same twice', late(d) === 0, String(late(d)));
+  ok('...and not taken for a fast one again on this page: its own time, the safe side', late(d) === 60 && !d.C.unsure(d.chain() + 100), String(late(d)));
   // #140 review 3: the timer stood still while the device slept. The next read
   // settles it when it finds the difference known before, else a second one does
   for (const [name, second] of [['both chains', 0], ['Terra alone', null]]) for (const slept of [3, 20, 600, 7200]) {
@@ -166,6 +166,17 @@ group('#140 review: what Tron said is kept when it cannot be read, and a contrad
     if (back < 0 || (off <= 0 && back !== 0)) lag.push(['caught up', off, second, slept, behind, back].join('/'));
   }
   ok('after a sleep, twelve reads of a node always as late: no limit moves away, and all is right once it has caught up', !lag.length, lag.slice(0, 6).join(' | '));
+  // #140 review 5: the clock put right during the sleep, and both chains late alike
+  const both = [];
+  for (const off of [-100, -60, -20, 0, 20, 60, 100]) for (const sync of [false, true]) for (const slept of [3, 10, 20, 80, 3600]) for (const [t, u] of [[20, null], [20, 20], [22, 17], [17, 22], [45, 40], [60, 60], [5, 60], [60, 5], [0, 0]]) {
+    if (sync && off < 0 ? false : off + t > 119) continue;
+    // a sleep as long as the clock was fast, to two seconds: put right, it shows no jump at all, nothing here can tell
+    if (sync && Math.abs(slept - off) <= 2) continue;
+    d = device(off); read(d, 0, null); d.wait(22); read(d, 0, null); d.wait(2); d.sleep(slept); if (sync) d.set(0);
+    for (let i = 0; i < 6; i++) { read(d, t, u); if (late(d) < -10 || (late(d) < 0 && Math.min(t, u === null ? 999 : u) > 10)) both.push([off, sync, slept, t, u, i, late(d)].join('/')); d.wait(30); }
+    read(d, 0, null); if (late(d) < 0) both.push(['fresh', off, sync, slept, t, u, late(d)].join('/'));
+  }
+  ok('a sleep, its clock put right or not, then one or two late chains, read six times: no limit moves away', !both.length, both.length + ' ' + both.slice(0, 6).join(' | '));
   // slept or set, any device, any two nodes late at once: never late while it says it is certain
   const wrong = []; let seenN = 0;
   for (const off of [-119, -60, -20, 0, 20, 60, 119]) for (const [how, to] of [['slept', off], ['set', -90], ['set', -40], ['set', 0], ['set', 40], ['set', 90]]) for (const t of [0, 10, 20, 40, 60]) for (const u of [0, 10, 30, 60, null]) {
@@ -239,7 +250,7 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
   const readers = ['async function tronSkew(', 'function chainSkew(', 'async function readSkew(', 'async function blockSkew(', 'async function clockProblem('].map(h => cut(g, h)).join('\n');
   // the device `off` seconds from the chains; `lag`: how old the block each one serves is, null when it does not answer
   // `asleep`: seconds of the time the sheet is open that the device sleeps, its timer stopped
-  const attempt = async (coin, off, margin, left, tron, opened, last, asleep = 0, inFee = 0, retry = null) => {
+  const attempt = async (coin, off, margin, left, tron, opened, last, asleep = 0, inFee = 0, retry = null, sync = null, twice = false) => {
     let pause = 22;
     const d = device(off), end = d.chain() + left, sent = []; let lag = opened, said = '';
     const lock = { status: 'open', timeout: end, amount: '1', recipient: 'me' };
@@ -257,12 +268,13 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
       TX,
       say: (w, t) => { said = t; },
       sendSwap: async (...a) => { d.sleep(inFee); const check = a[7]; if (check) check(); sent.push(end - d.chain()); return { hash: 'H'.repeat(20), wait: async () => ({}) }; },
-      consent: async (t, r, doc, act) => { d.wait(pause - asleep); d.sleep(asleep); lag = last; try { await act('m', () => {}); } catch (e) { said = e.message; throw e; } },
+      consent: async (t, r, doc, act) => { d.wait(Math.max(2, pause - asleep)); d.sleep(asleep); if (sync !== null) d.set(sync); lag = last; try { await act('m', () => {}); } catch (e) { said = e.message; throw e; } },
     };
     let first = null;
     const own = coin === 'GRAM' ? cut(g, 'async function selfClaim(id)') : cut(tb, 'async function selfClaim(me, id, btn)');
     const M = new Function(...Object.keys(env), 'let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300, CHAIN_READ = null;\n' + readers + '\n' + own + '\nreturn { chainSkew, selfClaim };')(...Object.values(env));
     await M.chainSkew();
+    if (twice) { d.wait(22); await M.chainSkew(); }
     const go = async () => { said = ''; try { if (coin === 'GRAM') await M.selfClaim('x'); else await M.selfClaim('me', 'x', {}); } catch (e) {} };
     await go();
     if (!retry) return { sent, said };
@@ -307,6 +319,23 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
     ok(name + ', ...with ' + (need + 6) + ' s left and a node on time: the second try goes', r.first.sent === 0 && r.button && r.sent.length === 1, JSON.stringify(r));
     r = await attempt(coin, -60, margin, need + 60, tron, now, late, 20, 0, late);
     ok(name + ', ...with ' + (need + 6) + ' s left and the node as late: it goes as well, the time is known', r.button && r.sent.length === 1, JSON.stringify(r));
+    // #140 review 5: 20 s fast, its clock put right during 80 s of sleep, Terra 20 s late on waking
+    r = await attempt(coin, 20, margin, need + 70 + 22, tron, now, late, 80, 0, null, 0, true);
+    ok(name + ', a fast clock put right during the sleep, Terra late: ' + (need - 12) + ' s left, nothing is sent', !r.sent.length && HELD.test(r.said), JSON.stringify(r));
+    r = await attempt(coin, 20, margin, need + 70 + 22, tron, now, { terra: 0, tron: null }, 80, 0, null, 0, true);
+    ok(name + ', ...a node on time: refused too', !r.sent.length && /too close/.test(r.said), JSON.stringify(r));
+    // both chains late alike, at the first try and at the second
+    for (const [t, u] of [[22, 17], [20, 20]]) {
+      const two = { terra: t, tron: u };
+      r = await attempt(coin, 0, margin, need + 42, tron, now, two, 20, 0, two);
+      ok(name + ', slept, Terra ' + t + ' and Tron ' + u + ' s late twice: no button at ' + (need - 10) + ' s, nothing sent at ' + (need - 12), r.first.sent === 0 && !r.button && !r.sent.length && /too close/.test(r.said), JSON.stringify(r));
+      for (const ok1 of [{ terra: 0, tron: u }, { terra: t, tron: 0 }]) {
+        r = await attempt(coin, 0, margin, need + 42, tron, now, two, 20, 0, ok1);
+        ok(name + ', ...one of them caught up: refused too', !r.button && !r.sent.length && /too close/.test(r.said), JSON.stringify(r));
+        r = await attempt(coin, 0, margin, need + 60, tron, now, two, 20, 0, ok1);
+        ok(name + ', ...and with ' + (need + 6) + ' s left it goes', r.button && r.sent.length === 1, JSON.stringify(r));
+      }
+    }
     for (const off of [-119, -60, -20, 0, 20, 60, 100]) for (const t of [0, 10, 20, 40]) for (const u of [0, 30, null]) for (const left of [need + 1, need + 10, need + 21]) {
       r = await attempt(coin, off, margin, left, tron, now, { terra: Math.min(t, 119 - off), tron: u }, 20);
       if (r.sent.length || !HELD.test(r.said)) bad.push(['slept', off, t, u, left, r.said].join('/'));
