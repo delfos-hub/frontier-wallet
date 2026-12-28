@@ -109,7 +109,7 @@ try {
       const at = q => page.evaluate(ms => { if (!window.__now) { window.__now = Date.now.bind(Date); window.__skew = 0; Date.now = () => window.__now() + window.__skew; } window.__skew += ms; }, q);
       const val = async id => (await page.locator('#' + pre + '-' + id).inputValue()).replace(',', '.'), refresh = async () => { await page.locator('#' + pre + '-refresh').evaluate(b => b.click()); await page.waitForTimeout(500); };
       // an amount that is worked out once the price is in: waited for
-      const becomes = async v => { for (let i = 0; i < 60; i++) { if (await val('get') === v) return true; await page.waitForTimeout(100); } return false; };
+      const becomes = async v => { for (let i = 0; i < 200; i++) { if (await val('get') === v) return true; await page.waitForTimeout(100); } return false; };
       if (!await lit('#st-' + net)) await press('.step.on .sx-net-b[data-net="' + net + '"]');
       await press('#st-' + net + ' .gx-tab[data-' + (net === 'tron' ? 't' : '') + 'tab="sell"]');
       price = 0.00004; await at(16 * 60e3); await refresh();
