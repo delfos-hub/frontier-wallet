@@ -14,7 +14,11 @@ group('the USDT pair on mainnet, team-only trial');
   ok('the same settings as on testnet are there', Object.keys(n).every(k => k === 'htlc_before' || t[k] !== undefined), Object.keys(n).filter(k => t[k] === undefined).join());
   ok('Tether, the treasury and the relayer of mainnet', t.usdt === 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t' && t.fee_to === 'TJeNqksD561khcbyc6n9G25mxdSEF5PDDE' && t.relayer === 'TUEYM4BebamtNDtHwBTnnfgY1V9JXn3jTu' && t.fee_bps === 30 && t.min_fee === '1000000');
   ok('nothing of testnet but the WalletConnect project', ['api', 'htlc', 'usdt', 'fee_to', 'relayer', 'explorer'].every(k => t[k] !== n[k]));
-  ok('the address of the contract is filled in (set after its deployment)', /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(t.htlc), t.htlc);
+  // written here a second time, from contracts/htlc-tron/deployments/mainnet.json of
+  // delfos-hub/widgets, once the deployment is verified. Until then this is red (widgets#89)
+  const HTLC = 'NOT_DEPLOYED_YET';
+  ok('the contract is the verified deployment', /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(HTLC) && t.htlc === HTLC, t.htlc + ' / ' + HTLC);
+  ok('...and none of the other addresses', ![t.usdt, t.fee_to, t.relayer, n.htlc, n.usdt, 'TJs4QLC3pxiEQ9VWHii9A2zjEshZATfFaH'].concat(n.htlc_before || []).includes(t.htlc));
 }
 {
   const plain = open('');
