@@ -14,7 +14,7 @@
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
-import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, sawBlock, passed } from './clock.js';
+import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed } from './clock.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -2348,7 +2348,7 @@ function selfClaimBtn(id, b){
 // was below what a mainnet claim costs, so it was refused every time
 const CLAIM_FEE_MAX = Math.ceil((NET.claim_gas_max || 400000) * 28.325);
 async function selfClaim(id){
-  const b = buys()[id];
+  const b = buys()[id], me = addrOf();
   if (!b || !b.terraLockId) return;
   const step = { contract: NET.htlc, msg: { claim: { id: b.terraLockId, secret: b.secret } }, funds: [] };
   try {
@@ -2369,18 +2369,22 @@ async function selfClaim(id){
         const l = await terraLockRead(b.terraLockId);
         if (!l || l.status !== 'open') throw new Error('the seller\u2019s lock is no longer open. Nothing was signed.');
         // a device clock far behind would publish the secret in a claim that fails (audit E8)
-        const clk = await clockProblem(true, id);
-        if (clk) throw new Error(clk + '. Nothing was signed.');
-        // once now, and once more after the fee is worked out, right before signing
-        const lastCheck = () => {
+        // once now, and once more after the fee is worked out, right before signing:
+        // the chains' time read again, as the device can sleep and have its clock
+        // set in between with nothing to show for it (#142 review)
+        const lastCheck = async () => {
+          const clk = await clockProblem(true, id);
+          if (clk) throw new Error(clk + '. Nothing was signed.');
+          if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
           if (Number(l.timeout) - now() < CLAIM_MARGIN / 2) throw new Error('too close to the end of the seller\u2019s lock to claim safely now. Nothing was signed.');
           // the device slept, or its clock was set, with this sheet open (#140 review 3)
-          if (unsure(Number(l.timeout) - CLAIM_MARGIN / 2)) throw new Error(UNSURE_TEXT);
-          if (alone(Number(l.timeout) - CLAIM_MARGIN / 2)) throw new Error(ALONE_TEXT);      // (issue 141)
+          const end = Number(l.timeout) - CLAIM_MARGIN / 2;
+          if (unsure(end)) throw new Error(heldText(UNSURE_TEXT, end));
+          if (alone(end)) throw new Error(heldText(ALONE_TEXT, end));      // (issue 141)
         };
-        lastCheck();
+        await lastCheck();
         let r;
-        try { r = await sendSwap(addrOf(), [step], m, NET, '', fee, undefined, lastCheck); }
+        try { r = await sendSwap(me, [step], m, NET, '', fee, undefined, lastCheck); }
         catch (e) {
           // checkFee words it against the reviewed fee (the ceiling / 1.25);
           // this sheet showed the ceiling (Pablo, #61)

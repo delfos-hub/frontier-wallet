@@ -32,8 +32,8 @@
    back while the device slept can show nothing here: the two cancel out, or it made
    the device slow. Only a block read then tells, and one chain that is late by as
    much hides it. So the last check of a claim close to its limit wants a second
-   chain read with the first (ALONE; issue 141). What is left is every chain read
-   being late alike at that moment.
+   chain read with the first, saying the same time to within fifteen seconds (ALONE;
+   issue 141). What is left is every chain read being late alike at that moment.
    Until a read finds CAP again, or two of them twenty seconds apart agree, nothing
    is claimed close to a limit either (unsure).
 
@@ -59,7 +59,7 @@ const still = (a, b) => Math.abs(a - b) <= 2;
 // LAST: the drift at the last read. BROKE: it moved and no read has settled it yet.
 // CAP: since it moved, the most this device is taken to be fast: never over zero.
 let LAST = null, BROKE = false, CAP = null, SKEW = 0, FLOOR = null, SHOWN = null, SEEN = null, SETTLED = false;
-// ALONE: the last read had one chain only, or a second one too far off to count.
+// ALONE: the last read had one chain only, or two that do not say the same time.
 let ALONE = true;
 // PAST: the latest block time read, less the page's timer. FAR: one more than two
 // minutes ahead of the device, not believed until a second one says the same.
@@ -87,19 +87,25 @@ export const now = () => deviceNow() - SKEW;
 export function setSkew(s, at = deviceNow(), other = null){
   const [skew, known, again] = weigh(s, at, Number.isFinite(other) ? other : null);
   SKEW = skew; SETTLED = known;
-  ALONE = !Number.isFinite(s) || !Number.isFinite(other) || Math.abs(other) > SKEW_MAX;
+  ALONE = !Number.isFinite(s) || !Number.isFinite(other) || Math.abs(s - other) > SAME;
   return !!again;
 }
 // the time could not be read: the device's own is all there is. Nothing is
 // signed on it (clockProblem), so nothing more is held back either
 export function noSkew(){ SETTLED = true; }
 export const doubt = limit => !SETTLED && Math.abs(Number(limit) - now()) <= SKEW_MAX + SKEW_MIN;       // and the blocks' own rhythm
-export const UNSURE_TEXT = 'this device slept, or its clock was changed, and the time left is not certain yet. Nothing was signed; try again in half a minute.';
+export const UNSURE_TEXT = 'this device slept, or its clock was changed, and the time left is not certain yet.';
 // for the last check of a claim: true when the time is not known well enough for
 // this limit, since the device slept or its clock was set, even a moment ago
 export const unsure = limit => (BROKE || (LAST !== null && !still(LAST, drift()))) && near(limit);
-export const ALONE_TEXT = 'the time left could not be confirmed by a second chain. Nothing was signed; try again in half a minute.';
-// the same check: true when one chain alone gave the time, this close to the limit
+export const ALONE_TEXT = 'the time left could not be confirmed by a second chain.';
+// what a claim that is held says: why, and how long there is to try again (#142
+// review), as well as it can be told
+export const heldText = (why, limit) => {
+  const s = Math.floor(Number(limit) - now()), m = Math.floor(s / 60);
+  return why + ' Nothing was signed. ' + (s > 0 ? 'Try again now: about ' + (m ? m + ' min ' : '') + (s % 60) + ' s left to claim.' : 'Try again now.');
+};
+// the same check: true when no second chain confirms the time, this close to the limit
 export const alone = limit => ALONE && near(limit);
 const near = limit => Math.abs(Number(limit) - now()) <= SKEW_MAX + SKEW_MIN;
 // [the correction, whether the time is settled, whether to read again soon]
