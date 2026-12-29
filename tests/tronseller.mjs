@@ -11,6 +11,9 @@ import { pathToFileURL } from 'url';
 import { ok, group, report } from './harness.mjs';
 import { pauseWords } from './pausewords.mjs';
 import { dealRange, luncBoundsFor, usdtFor as REAL_USDT } from '../assets/js/tron-htlc.js';
+// what the balance backs (assets/js/commit.js), as shipped, a copy per screen
+const commitSrc = fs.readFileSync(path.resolve('assets/js/commit.js'), 'utf8').replace(/^export /mg, '');
+const commitOf = () => new Function(commitSrc + '\nreturn { committed, offerOver, pairOf, readOthers };')();
 
 const src = fs.readFileSync(path.resolve('assets/js/tron-swap.js'), 'utf8');
 const { formatRaw: REAL_FORMAT } = await import(pathToFileURL(path.resolve('assets/js/amount.js')).href);
@@ -41,7 +44,9 @@ function load(env){
   const S = { ADDR: A, SAVED: { blob: 'x', addr: A } };
   const P = screen();
   const consented = [];
-  const deps = {
+  const CM = commitOf();
+  if (env.pair) env.pair(CM);
+  const deps = { ...CM,
     getJSON: env.getJSON || (async () => ({})), iconHTML: () => '', paintIcons: () => {},
     now: env.now || (() => Math.floor(Date.now() / 1000)), chainSkew: async () => 0, lockOver: t => (env.now ? env.now() : Math.floor(Date.now() / 1000)) >= Number(t), dealRange,
     swapRates: env.swapRates || (async () => null), rateOk: env.rateOk || (() => true),
@@ -63,7 +68,7 @@ function load(env){
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { seen: (id, st) => { SEEN_ON_TRON[id] = st; }, summary, loadMarket, setMode: m => { MODE = m; follow(); }, answerTake, tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes, bookTick, available, view: () => ({ BAL, MY_LIVE, book: BOOK.map(o => o.id).join(), mine: MY_OFFERS.map(o => o.id).join() }),
+    + `\nreturn { seen: (id, st) => { SEEN_ON_TRON[id] = st; }, summary, loadMarket, setMode: m => { MODE = m; follow(); }, answerTake, tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes, bookTick, available, cancel, view: () => ({ BAL, COMMIT, book: BOOK.map(o => o.id).join(), mine: MY_OFFERS.map(o => o.id).join() }),
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
@@ -931,13 +936,13 @@ group('counter-audit E08: the seller\u2019s side');
 {
   // the offers of an open screen are read again by themselves
   const T0 = Math.floor(Date.now() / 1000), of = (id, over) => Object.assign({ id, maker: B, price: '100000000', min_lunc: '1000000', max_lunc: '1000000000', total_lunc: '1000000000', remaining_lunc: '1000000000', expires: T0 + 5000, live: true, maker_tron: TA }, over);
-  let offers = [of('o1'), of('m1', { maker: A })], bal = '5000000000', down = false, balDown = false, gate = null, skip = 0, reads = 0;
-  const E = load({ now: () => T0 + skip, api: async p => { if (p === '/tron/offers') { reads++; const v = offers; if (gate) await gate; if (down) throw new Error('503'); return { offers: v }; } return p.startsWith('/tron/takes') ? { takes: [], stats: {} } : {}; },
+  let offers = [of('o1'), of('m1', { maker: A })], bal = '5000000000', down = false, balDown = false, gate = null, skip = 0, reads = 0, sold = [];
+  const E = load({ now: () => T0 + skip, api: async p => { if (p === '/tron/offers') { reads++; const v = offers; if (gate) await gate; if (down) throw new Error('503'); return { offers: v }; } return p.startsWith('/tron/takes') ? { takes: sold, stats: {} } : {}; },
     getJSON: async () => { if (balDown) throw new Error('down'); return { balance: { amount: bal } }; } });
-  const on = E.P.el('st-tron').classList, v = () => { const x = E.M.view(); return [x.book, x.mine, x.BAL, x.MY_LIVE].join('|'); };
+  const on = E.P.el('st-tron').classList, v = () => { const x = E.M.view(); return [x.book, x.mine, x.BAL, x.COMMIT].join('|'); };
   await E.M.loadPolicy(); on.add('on'); await E.M.load(); await flush();
   ok('the list as it was read on entering', v() === 'o1,m1|m1|5000000000|1000000000', v());
-  offers = [of('o2'), of('m1', { maker: A, remaining_lunc: '400000000' })]; bal = '4400000000'; await E.M.bookTick();
+  offers = [of('o2'), of('m1', { maker: A, remaining_lunc: '400000000' })]; bal = '4400000000'; sold = [{ lock_id: 'S', offer_id: 'm1', status: 'locked', lunc: '600000000', usdt: '1', created: T0 }]; await E.M.bookTick();
   ok('half a minute later: the new one is there, the sold one is not, mine has what is left', v() === 'o2,m1|m1|4400000000|400000000' && /data-id="o2">Buy</.test(E.P.el('tr-book').innerHTML) && !/o1/.test(E.P.el('tr-book').innerHTML), v());
   offers = [of('o2')]; balDown = true; const was = E.M.available(); await E.M.bookTick();
   ok('mine sold and the balance not read: no LUNC is freed on the old balance', E.M.available() === was && E.M.view().mine === '', String(E.M.available()) + ' ' + was); balDown = false;
@@ -949,6 +954,64 @@ group('counter-audit E08: the seller\u2019s side');
   ok('...and one for another wallet', E.M.view().book === 'new'); E.S.ADDR = A;
   const n = reads; on.remove('on'); await E.M.bookTick(); on.add('on'); E.P.document.hidden = true; await E.M.bookTick(); E.P.document.hidden = false;
   ok('not read with the screen closed or the page out of view', reads === n);
+}
+{
+  // #146 review: what the seller can still offer, and a first load that failed
+  const T0 = Math.floor(Date.now() / 1000), L = n => String(n * 1000000);
+  const market = (o = {}) => {
+    const w = { offers: [], one: {}, takes: [], bal: L(5400000), fail: {}, gate: {}, asked: [], say: true };
+    const hit = async (k, v) => { w.asked.push(k); const g = w.gate[k]; const val = v(); if (g) await g; if (w.fail[k]) throw Object.assign(new Error('503'), { status: 503 }); return val; };
+    w.E = load(Object.assign({ say: true, api: async p => {
+      if (p === '/tron/policy') return {};
+      if (p === '/tron/offers') return hit('book', () => ({ offers: w.offers }));
+      if (p.startsWith('/tron/takes')) return hit('takes', () => ({ takes: w.takes, stats: {} }));
+      if (p.startsWith('/tron/offers/')) { const id = p.split('/')[3]; return hit('one', () => { if (!w.one[id]) throw Object.assign(new Error('no such offer'), { status: 404 }); return w.one[id]; }); }
+      if (p === '/offers') return hit('gbook', () => ({ offers: w.gram || [] })); if (p.startsWith('/takes')) return hit('gtakes', () => ({ takes: w.gtakes || [] }));
+      return {}; }, getJSON: async u => (/balances/.test(u) ? hit('bal', () => ({ balance: { amount: w.bal } })) : {}) }, o));
+    w.on = async () => { await w.E.M.loadPolicy(); w.E.P.el('st-tron').classList.add('on'); await w.E.M.load(); await flush(); };
+    w.tick = async () => { await w.E.M.bookTick(); await flush(); return w.max(); };
+    w.max = () => { const a = w.E.M.available(); return a === null ? null : Number(a / 1000000n); };
+    return w;
+  };
+  const mine = over => Object.assign({ id: 'm', maker: A, maker_tron: TA, price: '100000000', min_lunc: L(2500000), max_lunc: L(3000000), total_lunc: L(3000000), remaining_lunc: L(3000000), expires: T0 + 9000, live: true, maker_stats: {} }, over);
+  const take = st => ({ lock_id: 'K', offer_id: 'm', status: st, lunc: L(2600000), usdt: '1', created: T0, terms: { amount: '1', recipient: TA, timeout: T0 + 9000 } });
+  let w = market(); w.offers = [mine()]; await w.on();
+  ok('5,400,000 LUNC, 3,000,000 offered, 100 for gas: 2,399,900 left to offer', w.max() === 2399900, String(w.max()));
+  // the buyer takes 2,600,000; the 400,000 left are under the smallest part: the row leaves the book
+  w.offers = []; w.one.m = mine({ remaining_lunc: L(400000), live: false }); w.takes = [take('pending')];
+  w.fail.takes = true; ok('the row is gone and the takes cannot be read: Max does not move', await w.tick() === 2399900 && w.E.M.view().mine === '', String(w.max()));
+  w.fail.takes = false; let free; w.gate.takes = new Promise(r => { free = r; }); const slow = w.E.M.bookTick(); await flush();
+  ok('...nor while they are awaited, and the balance is not asked for before them', w.max() === 2399900 && w.asked.lastIndexOf('takes') > w.asked.lastIndexOf('bal')); free(); await slow; w.gate = {};
+  ok('all read: the buyer waiting and the hidden rest both count', w.max() === 2399900, String(w.max()));
+  w.one = {}; w.fail.one = true; const again = market(); again.takes = [take('pending')]; again.one.m = mine({ remaining_lunc: L(400000), live: false }); await again.on();
+  ok('the screen opened now: the hidden rest is found through the buyer\u2019s take', again.max() === 2399900, String(again.max()));
+  // answered: 2,600,000 left the balance, 400,000 stay committed
+  again.takes = [take('locked')]; again.bal = L(2800000); ok('answered: the rest under the smallest part still counts', await again.tick() === 2399900, String(again.max()));
+  again.bal = L(5400000); again.takes = [take('unanswered')]; again.offers = [mine()]; ok('the buyer went away: the whole offer again', await again.tick() === 2399900);
+  // cancelled from here: only the buyer still waiting counts
+  again.takes = [take('pending')]; again.offers = []; await again.E.M.cancel({ target: { closest: () => ({ dataset: { id: 'm' } }) } }); await flush();
+  ok('cancelled here, a buyer still waiting: 2,600,000 count', again.max() === 2799900, String(again.max()));
+  w = market(); w.takes = [take('pending')]; w.one.m = mine({ remaining_lunc: L(400000), live: false }); w.fail.one = true; await w.on();
+  ok('an offer of an unknown size: no Max, and nothing can be published', w.max() === null && w.E.P.el('tr-max-btn').disabled && w.E.P.el('tr-post').disabled);
+  w.fail.one = false; ok('...until it is read', await w.tick() === 2399900, String(w.max()));
+  // the other pair counts too, as the Worker counts it
+  const gram = { pair: c => c.pairOf('gram', { offers: '/offers', takes: '/takes', signed: () => ({}) }) };
+  w = market(gram); w.gram = [{ id: 'g', maker: A, total_lunc: L(1000000), min_lunc: '1', remaining_lunc: L(1000000), expires: T0 + 9000, live: true }]; w.offers = [mine()]; await w.on();
+  ok('an offer on GRAM counts as well', w.max() === 1399900, String(w.max()));
+  w.fail.gbook = true; for (let k = 0; k < 5; k++) await w.tick(); ok('...also when that list cannot be read any more', w.max() === 1399900);
+  // the first load fails
+  for (const what of ['book', 'takes']) {
+    w = market(); w.offers = [mine({ id: 'x1', maker: B }), mine({ id: 'x2', maker: B })]; w.fail[what] = true; await w.on();
+    const st = () => w.E.P.el('tr-status').textContent; const bad = /Could not load/.test(st()) && w.E.M.view().book === '';
+    await w.tick(); w.fail = {}; await w.tick();
+    ok('the first read of the ' + what + ' fails: the next tick loads the screen', bad && w.E.M.view().book === 'x1,x2' && w.max() === 5399900 && st() === '', st() + ' ' + w.E.M.view().book);
+  }
+  w = market(); w.fail.book = true; await w.on(); w.fail = {}; w.offers = [mine()]; w.gate.book = new Promise(r => { free = r; }); const rec = w.E.M.bookTick(); await flush();
+  w.E.S.ADDR = B; w.gate = {}; w.bal = L(700); free(); await rec; await flush(); await flush();
+  ok('another wallet opened while it recovers: that wallet\u2019s own figures', w.E.M.view().mine === '' && w.E.M.view().BAL === 700000000n && w.max() === 600, JSON.stringify([w.max(), String(w.E.M.view().BAL)]));
+  // the balance alone was down
+  w = market(); w.fail.bal = true; await w.on(); const warned = /balance could not be read/.test(w.E.P.el('tr-status').textContent); w.fail = {}; await w.tick();
+  ok('the balance is back: its warning goes', warned && w.max() === 5399900 && w.E.P.el('tr-status').textContent === '', w.E.P.el('tr-status').textContent);
 }
 {
   // #144 review, point 2: the seller's own way to the USDT stays in reach

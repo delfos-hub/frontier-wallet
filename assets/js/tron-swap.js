@@ -20,6 +20,7 @@
    network and address under fw:tron:*, apart from the GRAM ones. */
 import { getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
+import { committed, offerOver, pairOf, readOthers } from './commit.js';
 import { GRAM_NET } from './gram-net.js';
 import { $, buzz, go, report as report_ } from './shell.js';
 import { S } from './state.js';
@@ -105,6 +106,7 @@ const tk = (kind, who) => 'fw:tron:' + kind + ':' + NET.name + ':' + (who || add
 const readJ = k => { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) { return {}; } };
 const writeJ = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 function signedAll(who){ return readJ(tk('signed', who)); }
+if (TRON) pairOf('tron', { offers: '/tron/offers', takes: '/tron/takes', signed: signedAll });
 function signedOffer(id){ const s = signedAll()[id]; try { return s ? JSON.parse(s) : null; } catch (e) { return null; } }
 function keepSigned(id, payload, who){
   const all = signedAll(who), t = now();
@@ -345,7 +347,7 @@ function homeMine(){
 // answer): the book, the form and the takes still show, nothing is offered
 // against a balance not known (rebel-2 LCD down, 17 Dec 2026)
 let BAL_DOWN = false;
-let BAL = null, BOOK = [], MY_OFFERS = [], MY_LIVE = 0n, TAKES = [], TAKES_FOR = '', STATS = {}, TAX_BPS = null;
+let BAL = null, BOOK = [], MY_OFFERS = [], COMMIT = null, TICKS = 0, TAKES = [], TAKES_FOR = '', STATS = {}, TAX_BPS = null;
 // BAL_FOR: the wallet BAL was read for. LOAD_AGAIN: a load was asked for
 // while one ran (another wallet opened, a refresh); it runs once that one
 // ends, so the wallet open now always gets its own read (#104 review)
@@ -354,12 +356,12 @@ let LOADING = false, LOAD_GEN = 0, LOAD_AGAIN = false, BAL_FOR = '';
 // While refreshing the same wallet its offers can stay visible. A switch or
 // a failed load clears them too.
 function clearOfferRead(loading = false){
-  BAL = null; BAL_FOR = ''; BAL_DOWN = false;
+  BAL = null; BAL_FOR = ''; BAL_DOWN = false; COMMIT = null;
   $('#tr-bal').textContent = loading ? '…' : 'not available right now';
   $('#tr-post').disabled = true;
   $('#tr-max-btn').disabled = true;
   if (loading) return;
-  BOOK = []; MY_OFFERS = []; MY_LIVE = 0n;
+  BOOK = []; MY_OFFERS = [];
   repaint($('#tr-offers'), '');
   repaint($('#tr-book'), '');
   $('#tr-book-n').textContent = '';
@@ -378,10 +380,14 @@ async function load(){
   loadMarket();
   try {
     const bookAsk = askBook();
-    const [book, takes, bal] = await Promise.all([
+    const takesRead = me ? api('/tron/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} });
+    const others = me ? readOthers('tron', me, api) : Promise.resolve([]);
+    const [book, takes, bal, rest] = await Promise.all([
       api('/tron/offers').then(b => { takeBook(bookAsk, b); return b; }),
-      me ? api('/tron/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} }),
-      me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2).catch(e => { report_('tron', e); return null; }) : Promise.resolve({})
+      takesRead,
+      // after the takes: what was answered by then has left it (commit.js)
+      me ? Promise.all([takesRead, others]).then(() => getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2)).catch(e => { report_('tron', e); return null; }) : Promise.resolve({}),
+      others
     ]);
     if (!fresh()) return;
     await loadPolicy();
@@ -389,13 +395,16 @@ async function load(){
     // another wallet opened during the policy reads: these results are the
     // previous wallet's and are dropped; the load below reads the new one (#104 review)
     if (!fresh()) return;
+    const lunc = bal === null ? null : BigInt((bal.balance && bal.balance.amount) || '0');
+    const c = lunc === null ? null : await counted(me, { book: book.offers || [], takes: takes && takes.takes, others: rest, balance: lunc, again: true });
+    if (!fresh()) return;
     BAL_DOWN = bal === null;
-    BAL = BAL_DOWN ? null : BigInt((bal.balance && bal.balance.amount) || '0');
+    BAL = lunc;
     BAL_FOR = me;
+    COMMIT = c;
     $('#tr-bal').textContent = BAL_DOWN ? 'not available right now' : amt(BAL, 6) + ' LUNC';
     const offers = book.offers || [];
     MY_OFFERS = offers.filter(o => o.maker === me);
-    MY_LIVE = MY_OFFERS.reduce((s, o) => s + BigInt(o.remaining_lunc), 0n);
     BOOK = offers;
     // Home follows this read at once (a publish or a cancel shows there now)
     HOME_AT = now();
@@ -427,25 +436,40 @@ async function load(){
 
 /* The offers are read again every half minute while the screen is open and in
    view (as in gram.js): a new one shows up, a sold one goes, and My offers says
-   what is left. With them the balance, as what can still be offered is worked
-   out from both. A failed read leaves the last ones, without those past their
-   end; Pay and Publish read the offer and the rules again in any case. */
+   what is left. A failed read leaves the last ones, without those past their
+   end; Pay and Publish read the offer and the rules again in any case. What can
+   still be offered moves only with all of its reads, the balance after the takes
+   (commit.js), and a screen whose first load failed is loaded again (#146
+   review). */
+// null when it cannot be told: no Max, and nothing is published against it
+const counted = async (me, r) => {
+  try { return await committed(Object.assign({ pair: 'tron', me, now: now(), api, tax: BigInt(TAX_BPS !== null ? TAX_BPS : (NET.policy.min_tax_bps || 0)) }, r)); }
+  catch (e) { report_('tron', e); return null; }
+};
 async function bookTick(){
   const st = $('#st-tron'), me = addrOf();
   if (!me || LOADING || document.hidden || !st || !st.classList.contains('on')) return;
+  if (BAL_FOR !== me) return load();
   const gen = LOAD_GEN, bookAsk = askBook();
-  const [book, bal] = await Promise.all([api('/tron/offers').catch(() => null),
-    getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 1).catch(() => null)]);
   // a full load since, or another wallet: its reads count, not these
-  if (gen !== LOAD_GEN || LOADING || addrOf() !== me || BAL_FOR !== me) return;
+  const still = () => gen === LOAD_GEN && !LOADING && addrOf() === me && BAL_FOR === me;
+  const takesRead = api('/tron/takes?maker=' + encodeURIComponent(me)).then(d => (d && Array.isArray(d.takes) ? d.takes : null)).catch(() => null);
+  const others = COMMIT === null || ++TICKS % 4 === 0 ? readOthers('tron', me, api) : Promise.resolve(null);
+  const [book, takes, bal, rest] = await Promise.all([api('/tron/offers').catch(() => null), takesRead,
+    Promise.all([takesRead, others]).then(() => getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 1)).catch(() => null), others]);
+  if (!still()) return;
   if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
     HOME_AT = now();
     BOOK = book.offers; MY_OFFERS = book.offers.filter(o => o.maker === me);
-    // both or neither: the offers alone would free LUNC the old balance still counts
-    if (bal) {
-      BAL = BigInt((bal.balance && bal.balance.amount) || '0'); BAL_DOWN = false;
-      $('#tr-bal').textContent = amt(BAL, 6) + ' LUNC';
-      MY_LIVE = MY_OFFERS.reduce((s, o) => s + BigInt(o.remaining_lunc), 0n);
+    // all or nothing: one without the others would offer LUNC that are taken
+    if (takes && bal) {
+      const lunc = BigInt((bal.balance && bal.balance.amount) || '0'), c = await counted(me, { book: book.offers, takes, others: rest, balance: lunc });
+      if (!still()) return;
+      if (c !== null) {
+        BAL = lunc; COMMIT = c;
+        $('#tr-bal').textContent = amt(BAL, 6) + ' LUNC';
+        if (BAL_DOWN) { BAL_DOWN = false; say('#tr-status', ''); }
+      }
     }
     pairNotice('#tr-notice', TP_ERR && TP_ERR + ' Not trading under these rules.', book.paused, 'USDT');
   }
@@ -738,10 +762,10 @@ function paintRates(){
     MARKET.toPrecision(3) + ' · ' + MARKET_AT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span>';
 }
 function available(){
-  if (BAL === null) return null;
+  if (BAL === null || COMMIT === null) return null;
   const tax = BigInt(TAX_BPS !== null ? TAX_BPS : (NET.policy.min_tax_bps || 0));
-  const pending = TAKES.filter(t => t.status === 'pending').reduce((a, t) => a + BigInt(t.lunc), 0n);
-  const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - MY_LIVE - pending;
+  // live offers and buyers waiting, on both pairs, as the Worker counts them (commit.js)
+  const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - COMMIT;
   return a > 0n ? a : 0n;
 }
 let AUTO = false;            // the amount asked was worked out from the market price
@@ -832,7 +856,7 @@ function readForm(){
   out.hours = HOURS;
   const av = available();
   if (BAL_DOWN && out.total > 0n) out.errs.push('Your LUNC balance on ' + NET.chain + ' could not be read, so no offer can be made against it yet. Press refresh to try again.');
-  if (av !== null && out.total > av) out.errs.push('You can offer up to ' + amt(av, 6) + ' LUNC (balance after the burn tax, minus your other live Tron offers and takes waiting for you, and ' + amt(GAS_RESERVE, 6) + ' LUNC kept for gas).');
+  if (av !== null && out.total > av) out.errs.push('You can offer up to ' + amt(av, 6) + ' LUNC (balance after the burn tax, minus your other live offers and takes waiting for you, and ' + amt(GAS_RESERVE, 6) + ' LUNC kept for gas).');
   return out;
 }
 function summary(){
@@ -853,7 +877,7 @@ function summary(){
   } else box.hidden = true;
   const warn = f.errs.find(e => !/^Enter /.test(e) && !/^Add the Tron/.test(e));
   say('#tr-msg', warn || '', !!warn);
-  const ready = BAL !== null && BAL_FOR === addrOf();
+  const ready = BAL !== null && COMMIT !== null && BAL_FOR === addrOf();
   $('#tr-max-btn').disabled = !ready;
   $('#tr-post').disabled = !ready || !canSign() || f.errs.length > 0 || !TP;
 }
@@ -865,7 +889,7 @@ function summary(){
 // (#104 review)
 function balanceProblem(who, total){
   if (LOADING) return 'Your LUNC balance is being read again, so this offer was not published. Publish once the balance shows.';
-  if (BAL_DOWN || BAL === null || BAL_FOR !== who) return 'The balance, offers and deals for this wallet could not all be read, so this offer was not published. Press refresh to try again.';
+  if (BAL_DOWN || BAL === null || COMMIT === null || BAL_FOR !== who) return 'The balance, offers and deals for this wallet could not all be read, so this offer was not published. Press refresh to try again.';
   const av = available();
   if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + amt(av || 0n, 6) + ' LUNC now, so this offer was not published.';
   return '';
@@ -967,6 +991,7 @@ async function cancel(e){
       const signed = await signArbitrary(m, addrOf(), payload);
       step(1);
       await api('/tron/offers/' + encodeURIComponent(id) + '/cancel', signed);
+      offerOver('tron', addrOf(), id);
     }, null, {
       steps: ['Signing the cancellation', 'Taking it off the market'],
       done: () => ({ title: 'Offer cancelled', text: 'Buyers no longer see it. Deals a buyer already started still need your answer under Active deals.' })
