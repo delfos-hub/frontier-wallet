@@ -210,7 +210,7 @@ group('#138 review: GRAM, the button, its words and the last check go by one clo
 {
   const g = file('gram.js');
   const lift = h => { const i = g.indexOf(h); return g.slice(i, g.indexOf('\n}', i) + 2); };
-  const last = /if \((Number\(l\.timeout\) - now\(\) < CLAIM_MARGIN \/ 2)\) throw/.exec(g);
+  const last = /if \((Number\(l\.timeout\) - now\(\) <= CLAIM_MARGIN \/ 2)\) throw/.exec(g);
   ok('the last check before signing is where this test reads it', !!last);
   const bad = []; let n = 0;
   for (const [name, margin] of [['testnet', 300], ['mainnet', 3600]]) for (const off of [-60, -119, 0, 60, 119]) {
@@ -222,7 +222,7 @@ group('#138 review: GRAM, the button, its words and the last check go by one clo
       const M = new Function(...Object.keys(env), lift('function selfClaimOpen(') + lift('function selfClaimBtn(') + '\nreturn { open: selfClaimOpen, btn: selfClaimBtn, last: l => !(' + last[1] + ') };')(...Object.values(env));
       n++;
       const got = [M.open(end), !!M.btn('x', b), M.last({ timeout: end })];
-      if (got.some(x => x !== (over >= 0))) bad.push([name, off, margin / 2 + over, got.join('/')].join(' '));
+      if (got.some(x => x !== (over > 0))) bad.push([name, off, margin / 2 + over, got.join('/')].join(' '));
     }
   }
   // a watch-only wallet has no button, but its guidance waits for the same time (#140 review)
@@ -237,7 +237,7 @@ group('#138 review: GRAM, the button, its words and the last check go by one clo
     if (first && !(/CHECKING/.test(a) && asked > before && !/watch-only|GRAM/.test(a))) wrong.push('first ' + off + '/' + over + ' ' + a);
     d.C.setSkew(off, d.C.deviceNow(), off);
     const c = M(b);
-    if (/CHECKING|<button/.test(c) || /watch-only/.test(c) !== (over >= 0) || !/GRAM comes back/.test(c)) wrong.push(off + '/' + over + ' ' + c);
+    if (/CHECKING|<button/.test(c) || /watch-only/.test(c) !== (over > 0) || !/GRAM comes back/.test(c)) wrong.push(off + '/' + over + ' ' + c);
   }
   ok(m + ' watch-only cases, mainnet, around 1800 s: the time is asked for and said to be checked, then the guidance is there, without a button', !wrong.length && asked > 0, wrong.slice(0, 3).join(' | '));
   ok(n + ' cases, both networks, a device slow and fast: words, button and last check agree, the limit itself included', !bad.length, bad.slice(0, 5).join(' | '));
