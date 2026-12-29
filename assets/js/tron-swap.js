@@ -452,6 +452,7 @@ async function bookTick(){
   // a full load since, or another wallet: its reads count, not these
   const still = () => gen === LOAD_GEN && !LOADING && addrOf() === me && BAL_FOR === me;
   const [book] = await Promise.all([api('/tron/offers').catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).then(r => { if (still()) takeRoom(r); }).catch(() => {})]);
+  if (TAX_BPS === null) { try { TAX_BPS = Number((await terraPolicy()).tax_bps); } catch (e) {} }
   if (!still()) return;
   if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
     HOME_AT = now();
@@ -747,8 +748,9 @@ function paintRates(){
     MARKET.toPrecision(3) + ' · ' + MARKET_AT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span>';
 }
 function available(){
-  if (BAL === null || COMMIT === null) return null;
-  const tax = BigInt(TAX_BPS !== null ? TAX_BPS : (NET.policy.min_tax_bps || 0));
+  // the burn tax not read: not known, as on the GRAM screen (#146 review 4)
+  if (BAL === null || COMMIT === null || TAX_BPS === null) return null;
+  const tax = BigInt(TAX_BPS);
   // less its live offers and the buyers waiting, on both pairs (commit.js)
   const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - COMMIT;
   return a > 0n ? a : 0n;
@@ -841,7 +843,7 @@ function readForm(){
   out.hours = HOURS;
   const av = available();
   if (BAL_DOWN && out.total > 0n) out.errs.push('Your LUNC balance on ' + NET.chain + ' could not be read, so no offer can be made against it yet. Press refresh to try again.');
-  if (!BAL_DOWN && BAL !== null && COMMIT === null && out.total > 0n) out.errs.push(ROOM_TEXT);
+  if (!BAL_DOWN && BAL !== null && (COMMIT === null || TAX_BPS === null) && out.total > 0n) out.errs.push(ROOM_TEXT);
   if (av !== null && out.total > av) out.errs.push('You can offer up to ' + amt(av, 6) + ' LUNC (balance after the burn tax, minus your other live offers and takes waiting for you, and ' + amt(GAS_RESERVE, 6) + ' LUNC kept for gas).');
   return out;
 }
@@ -863,7 +865,7 @@ function summary(){
   } else box.hidden = true;
   const warn = f.errs.find(e => !/^Enter /.test(e) && !/^Add the Tron/.test(e));
   say('#tr-msg', warn || '', !!warn);
-  const ready = BAL !== null && COMMIT !== null && BAL_FOR === addrOf();
+  const ready = BAL !== null && COMMIT !== null && TAX_BPS !== null && BAL_FOR === addrOf();
   $('#tr-max-btn').disabled = !ready;
   $('#tr-post').disabled = !ready || !canSign() || f.errs.length > 0 || !TP;
 }
@@ -875,7 +877,7 @@ function summary(){
 // (#104 review)
 function balanceProblem(who, total){
   if (LOADING) return 'Your LUNC balance is being read again, so this offer was not published. Publish once the balance shows.';
-  if (BAL_DOWN || BAL === null || COMMIT === null || BAL_FOR !== who) return 'The balance, offers and deals for this wallet could not all be read, so this offer was not published. Press refresh to try again.';
+  if (BAL_DOWN || BAL === null || COMMIT === null || TAX_BPS === null || BAL_FOR !== who) return 'The balance, offers and deals for this wallet could not all be read, so this offer was not published. Press refresh to try again.';
   const av = available();
   if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + amt(av || 0n, 6) + ' LUNC now, so this offer was not published.';
   return '';

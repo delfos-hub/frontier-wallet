@@ -21,11 +21,14 @@ const ONE = 'abandon abandon abandon abandon abandon abandon abandon abandon aba
 const root = path.resolve('.'), base = 'http://localhost:3893', now = () => Math.floor(Date.now() / 1000);
 const TA = 'TT1WRksH1E8BmvbxV84hn5gBVAdAKYYRcF', MK = 'terra1' + 'q'.repeat(38);
 const mk = (id, over) => Object.assign({ id, maker: MK, maker_tron: TA, price: '36900000', min_lunc: '6840000000000', max_lunc: '13680000000000', total_lunc: '13680000000000', remaining_lunc: '13680000000000', expires: now() + 80000, live: true, maker_stats: {} }, over);
+// the rules as the offers service publishes them for the testnet pin
+if (!globalThis.window) Object.assign(globalThis, { window: globalThis, location: { search: '?gramnet=testnet', hostname: 'localhost' }, localStorage: { getItem: () => null, setItem() {} } });
+const PIN = (await import('../assets/js/gram-net.js')).NETS.testnet, RULES = Object.assign({}, PIN.policy, { tax_bps: 50, ton_code_hash: PIN.tonCodeHash });
 const browser = await chromium.launch({ executablePath: process.env.FW_CHROME });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }), page = await context.newPage(), errors = [];
 page.setDefaultTimeout(15000); page.on('pageerror', e => errors.push(e.message));
-await page.addInitScript(() => { try { localStorage.setItem('fw:tours', JSON.stringify({ off: true, seen: [] })); } catch (e) {} const si = window.setInterval; window.setInterval = (f, ms, ...a) => si(f, ms === 30000 ? 500 : ms, ...a); });
-const W = { offers: [mk('a1')], down: false, takesDown: false, takes: [], one: {}, paused: null, bal: '20000000000000', reads: 0, owed: '0', owedDown: false, asked: 0, posted: 0 };
+await page.addInitScript(() => { try { localStorage.setItem('fw:tours', JSON.stringify({ off: true, seen: [] })); } catch (e) {} const si = window.setInterval; window.setInterval = (f, ms, ...a) => si(ms === 30000 ? () => { if (!window.__still) f(...a); } : f, ms === 30000 ? 500 : ms, ...a); });
+const W = { offers: [mk('a1')], down: false, takesDown: false, takes: [], one: {}, paused: null, bal: '20000000000000', reads: 0, owed: '0', owedDown: false, asked: 0, posted: 0, rules: RULES };
 await page.route('**/*', async route => {
   const url = new URL(route.request().url()), p = url.pathname;
   if (url.origin === base) { const f = path.resolve(root, '.' + p); if (f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) return route.fulfill({ path: f }); }
@@ -34,8 +37,8 @@ await page.route('**/*', async route => {
     if (route.request().method() === 'POST') { if (/offers$/.test(p)) W.posted++; return json({}); }
     if (p === '/committed') { W.asked++; return W.owedDown ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ maker: url.searchParams.get('maker'), committed_lunc: W.owed }); }
     // one read of the offers kept back until it is let go (#146 review 3)
-    if ((p === '/tron/offers' || p === '/offers') && W.hold && !W.hold.taken) { const h = W.hold, was = JSON.stringify({ offers: W.offers }); h.taken = true; await h.go; return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
-    if (p === '/tron/offers' || p === '/offers') { W.reads++; return W.down ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ offers: W.net && (p === '/offers') !== (W.net === 'GRAM') ? [] : W.offers }); }
+    if ((p === '/tron/offers' || p === '/offers') && W.hold && !W.hold.taken) { const h = W.hold, was = JSON.stringify({ policy: W.rules, offers: W.offers }); h.taken = true; await h.go; return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
+    if (p === '/tron/offers' || p === '/offers') { W.reads++; return W.down ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ policy: W.rules, offers: W.net && (p === '/offers') !== (W.net === 'GRAM') ? [] : W.offers }); }
     if (/^(\/tron)?\/offers\/./.test(p)) { const o = W.one[p.split('/').pop()] || W.offers.find(o => p.endsWith(o.id)); return o ? json(o) : route.fulfill({ status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }); }
     if (/takes$/.test(p) && url.searchParams.get('maker')) return W.takesDown ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ takes: p === '/takes' && W.net === 'GRAM' || p === '/tron/takes' && W.net === 'USDT' ? W.takes : [], stats: {} });
     if (/takes$/.test(p)) return json({ buys: [] });
@@ -94,7 +97,7 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
   await until(async () => await page.locator('#' + pre + '-offers button').count() === 0); const seen = new Set(); for (let i = 0; i < 12; i++) { if (i === 6) W.takesDown = false; seen.add(await max()); await page.waitForTimeout(250); }
   ok('a buyer takes 2,600,000, the rest leaves the book, the takes come late: Max never moves', seen.size === 1 && seen.has(full), [...seen].join() + ' / ' + full);
   // the buyer was answered: 2,600,000 left the balance, the rest of 400,000 is in no list and still counts
-  W.owedDown = true; W.bal = pre === 'tr' ? '2786934673366' : '2800000000000'; const asked = W.asked; await until(async () => W.asked > asked + 3);
+  W.owedDown = true; W.bal = '2786934673366'; const asked = W.asked; await until(async () => W.asked > asked + 3);
   ok('the count cannot be read while the balance moves: Max stays', await max() === full, await max());
   W.owedDown = false; W.owed = '400000000000'; { const k = W.asked; await until(async () => W.asked > k + 4); }
   ok('#146 review 2: the hidden rest still counts: the same Max', await max() === full, await max());
@@ -129,6 +132,23 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
       await page.fill('#gx-pin', '24681357'); await page.waitForSelector('#gx-sheet[data-mode="fail"]');
       ok('the balance falls while the sheet is open: nothing is signed or sent', /balance changed: you can offer up to/.test(await page.locator('#gx-done-text').innerText()) && W.posted === 0, await page.locator('#gx-done-text').innerText() + ' ' + W.posted);
       await press('#gx-done-btns button');
+      // #146 review 4: the offers, and with them the rules, fail on the first load; count and balance are read
+      W.down = true; W.bal = '5400000000000'; await page.evaluate(async () => { (await import('./assets/js/shell.js')).go('home'); }); await page.reload({ waitUntil: 'domcontentloaded' }); await page.waitForSelector('#fw-splash', { state: 'detached' });
+      await page.waitForSelector('#st-unlock.on, #st-home.on'); if (await page.locator('#st-unlock.on').count()) await page.fill('#pu', '24681357'); await page.waitForSelector('#st-home.on');
+      // without the half-minute reads: they would start the load again and again here
+      await page.evaluate(() => { window.__still = true; }); const cold = W.asked; await show(); await until(async () => W.asked > cold + 1 && /5,400,000/.test(await page.locator('#gx-bal').innerText()));
+      const shut = []; for (let i = 0; i < 40; i++) { await form('5390000', '240'); shut.push(await off() && await page.locator('#gx-max-btn').isDisabled()); await page.waitForTimeout(37); }
+      ok('#146 review 4: the rules not read, count and balance there: Max and Publish wait', shut.every(Boolean) && /Could not load/.test(await said()), shut.join() + ' ' + await said());
+      await press('#gx-post'); await page.waitForTimeout(200); ok('...pressed all the same: no sheet', await page.locator('#gx-sheet').isHidden() && await page.locator('#gx-terms').isHidden());
+      W.down = false; await page.evaluate(() => { window.__still = false; }); ok('...they are back, the same wallet: refused with the limit after the tax', await until(async () => /up to 5,372,900\.5 LUNC/.test(await msg())) && await off(), await msg());
+      // the rules change, or cannot be read, while the sheet is open
+      const sheet = async change => { await form('5370000', '240'); await until(async () => !(await off())); await press('#gx-post'); await page.waitForSelector('#gx-terms:not([hidden]), #gx-sheet:not([hidden])'); if (await page.locator('#gx-terms').isVisible()) await press('#gx-terms-ok'); await page.waitForSelector('#gx-sheet:not([hidden])');
+        change(); await page.fill('#gx-pin', '24681357'); await page.waitForSelector('#gx-sheet[data-mode="fail"]'); const text = await page.locator('#gx-done-text').innerText(); await press('#gx-done-btns button'); W.rules = RULES; W.down = false; return text; };
+      for (const [what, change, re] of [['a higher tax', () => { W.rules = Object.assign({}, RULES, { tax_bps: 100 }); }, /you can offer up to 5,345,901 LUNC now/], ['a pause', () => { W.rules = Object.assign({}, RULES, { paused: 'closed for a test' }); }, /closed for a test/],
+        ['rules that are not this wallet\u2019s', () => { W.rules = Object.assign({}, RULES, { fee_bps: 9 }); }, /Not published: .*fee_bps/], ['no answer', () => { W.down = true; }, /rules could not be read, so this offer was not published/]]) {
+        const text = await sheet(change); ok('...the sheet open, then ' + what + ': nothing is signed or sent', re.test(text) && W.posted === 0, text + ' ' + W.posted);
+        await press('#gx-refresh'); await until(async () => await page.locator('#gx-notice').isHidden() && !/Could not load/.test(await said())); await page.waitForTimeout(700);
+      }
     }
   }
   if (pre === 'gx') {

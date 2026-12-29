@@ -1024,6 +1024,12 @@ group('counter-audit E08: the seller\u2019s side');
     await w.on(); await w.E.M.checkAddr(); w.E.P.el('tr-sell').value = '2600000'; w.E.P.el('tr-get').value = '104'; w.gate.book = new Promise(r => { free = r; }); const a = w.E.M.bookTick(); await flush(); w.gate = {};
     const p = w.E.M.post(); await flush(); await flush(); const open = !!goOn; w.owed = L(3000000); w.offers = [mine()]; await w.tick(); free(); await a; await flush(); if (goOn) goOn(); await p.catch(() => {}); await flush();
     ok('...an open confirmation for 2,600,000: refused, nothing is signed', open && !signed.length && w.max() === 2399900, JSON.stringify([open, signed.length, w.max(), w.E.P.el('tr-msg').textContent])); }
+  // #146 review 4: count and balance there, the burn tax not
+  { let down = true; w = market({ terraPolicy: async () => { if (down) throw new Error('503'); return { paused: false, tax_bps: '50' }; } }); await w.on();
+    w.E.P.el('tr-sell').value = '5390000'; w.E.P.el('tr-get').value = '240'; w.E.M.summary();
+    ok('#146 review 4: the burn tax not read: no Max, no Publish', w.max() === null && w.E.P.el('tr-max-btn').disabled && w.E.P.el('tr-post').disabled, String(w.max()));
+    await w.E.M.post(); ok('...pressed all the same: nothing to sign', !w.E.consented.length);
+    down = false; await w.tick(); w.E.M.summary(); ok('...the next read has it: the limit is after the tax', Math.abs(w.max() - 5372900.5) < 1 && /You can offer up to/.test(w.E.P.el('tr-msg').textContent), w.max() + ' ' + w.E.P.el('tr-msg').textContent); }
   // never read: nothing to go by
   for (const bad of ['503', 'other', 'text']) {
     w = market(bad === '503' ? {} : { committed: async maker => (bad === 'other' ? { maker: B, committed_lunc: '0' } : { maker, committed_lunc: 'x' }) }); if (bad === '503') w.fail.owed = true;

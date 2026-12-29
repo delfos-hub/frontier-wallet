@@ -989,8 +989,9 @@ const dec = (n, d) => formatRaw(rawFromNumber(n, d), d, currentLang(), { group: 
 // a maker who offers everything could not pay for the answer and would get a strike
 const GAS_RESERVE = 100000000n;     // 100 LUNC: an answer costs ~8.5 LUNC of gas (review of D10)
 function available(){
-  if (BAL === null || !COMMIT || COMMIT.me !== addrOf()) return null;
-  const tax = BigInt(POLICY ? POLICY.tax_bps || 0 : 0);
+  // no swap rules, no burn tax: without it the figure would be too high (#146 review 4)
+  if (BAL === null || !POLICY || !COMMIT || COMMIT.me !== addrOf()) return null;
+  const tax = BigInt(POLICY.tax_bps);
   // less its live offers and takes waiting for an answer, on both pairs (commit.js)
   const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - COMMIT.lunc;
   return a > 0n ? a : 0n;
@@ -1125,7 +1126,7 @@ function preview(){ showTon(); follow(); }
 // the USDT screen (#146 review 2): not known, or no longer enough, stops it
 function roomProblem(total){
   const av = available();
-  if (av === null) return ROOM_TEXT;
+  if (av === null) return POLICY_ERR ? 'Not published: ' + POLICY_ERR : ROOM_TEXT;
   return total > av ? 'Your LUNC balance changed: you can offer up to ' + human(av, 6) + ' LUNC now, so this offer was not published.' : '';
 }
 $('#gx-post').addEventListener('click', async function(){
@@ -1163,9 +1164,13 @@ $('#gx-post').addEventListener('click', async function(){
   try {
     await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
+      // the rules as they are now, not as they were when the sheet opened (#146 review 4)
+      let rules;
+      try { rules = (await api('/offers')).policy; } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
+      setPolicy(rules);
       if (addrOf() !== who) throw new Error('Another wallet was opened, so this offer was not published. Check the form and publish again.');
       // no wait between this and the signature
-      const rp = roomProblem(f.total);
+      const rp = POLICY && POLICY.paused ? pausedMsg(POLICY.paused) : roomProblem(f.total);
       if (rp) throw new Error(rp);
       const signed = await signArbitrary(m, who, payload);
       // the offer's id is the sha256 of the signed text, as the Worker works it

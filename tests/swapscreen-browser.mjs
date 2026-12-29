@@ -20,6 +20,8 @@ const root = path.resolve('.'), base = 'http://localhost:3893', now = () => Math
 const TA = 'TT1WRksH1E8BmvbxV84hn5gBVAdAKYYRcF', MK = 'terra1' + 'q'.repeat(38);
 const offer = (id, price, st) => ({ id, maker: MK, maker_tron: TA, price, min_lunc: '6840000000000', max_lunc: '13680000000000', total_lunc: '13680000000000', remaining_lunc: '13680000000000', expires: now() + 80000, live: true, maker_stats: st });
 const OFFERS = [offer('o2', '36900000', { answered: 8, unanswered: 1 }), offer('o1', '36549700', { answered: 12, unanswered: 0 }), offer('o3', '37313400', {})];
+if (!globalThis.window) Object.assign(globalThis, { window: globalThis, location: { search: '?gramnet=testnet', hostname: 'localhost' }, localStorage: { getItem: () => null, setItem() {} } });
+const PIN = (await import('../assets/js/gram-net.js')).NETS.testnet, RULES = Object.assign({}, PIN.policy, { tax_bps: 50, ton_code_hash: PIN.tonCodeHash });
 const browser = await chromium.launch({ executablePath: process.env.FW_CHROME });
 try {
   for (const [width, height] of [[320, 640], [390, 844], [1440, 900]]) {
@@ -41,7 +43,7 @@ try {
         if (/^\/tron\/offers\/./.test(url.pathname)) return json(OFFERS.find(o => url.pathname.endsWith(o.id)));
         if (url.pathname === '/tron/offers') return json({ offers: empty ? [] : OFFERS });
         // the GRAM side: empty lists. Unread, nothing can be published there either (#146 review 2)
-        if (url.pathname === '/offers') return json({ offers: [] });
+        if (url.pathname === '/offers') return json({ policy: RULES, offers: [] });
         if (url.pathname === '/takes') return json({ takes: [], stats: {} });
         if (url.pathname === '/committed') return json({ maker: url.searchParams.get('maker'), committed_lunc: '0' });
         if (url.pathname === '/tron/takes') return json(url.searchParams.get('maker') ? { takes: [], stats: {} } : { buys: [] });
