@@ -70,7 +70,7 @@ for (const [name, o, re, set] of [
   ['the lock is over', { terms: { timeout: NOW - 1 } }, /has ended/],
   ['the lock ends in under three minutes', { terms: { timeout: NOW + C.ROOM - 1 } }, /too soon/],
   ['the contract would refuse', {}, /would refuse/, w => { w.refuse = true; }],
-  ['not enough TRX', {}, /needs about 10 TRX .* has 5\b/, w => { w.trx = 5000000; }]]) {
+  ['not enough TRX', {}, /needs 10 TRX \(up to 9 for energy and 1 for bandwidth\) and has 5\./, w => { w.trx = 5000000; }]]) {
   const w = await world(o); if (set) set(w);
   const m = await said(C.claim(net, 74, w.locks[0], w.link, () => {}, w.fetch));
   ok(name, re.test(m) && !w.signed.length && !w.sent.length, m);
@@ -85,7 +85,7 @@ group('the claim');
   const want = await TX.encodeTerms(w.locks[0].terms) + w.secret;
   ok('it goes out once, from the connected wallet, to the pinned contract', w.sent.length === 1 && w.sent[0].txID === id && w.built.owner_address === '41' + await H.tronHex(BUYER) && w.built.contract_address === '41' + await H.tronHex(T.htlc));
   ok('claim(terms, secret): the ten terms, then the secret, no TRX with it', w.built.function_selector === C.CLAIM && w.built.parameter === want && w.tried.parameter === want && w.built.parameter.length === 704 && w.built.call_value === 0);
-  ok('the fee limit is half above the measured cost', w.built.fee_limit === 9000000 && /up to about 7 TRX/.test(lines.join()), lines.join('|'));
+  ok('the fee limit is half above the measured cost', w.built.fee_limit === 9000000 && /Estimated energy: 6 TRX, limited to 9 TRX\. Bandwidth can take up to 1 TRX more\./.test(lines.join()), lines.join('|'));
   ok('it expires in ten minutes', w.signed[0].raw_data.expiration === (NOW + 600) * 1000);
   const e = await world({ terms: { timeout: NOW + 300 } }); await C.claim(net, 74, e.locks[0], e.link, () => {}, e.fetch);
   ok('...and never after the lock has ended', e.signed[0].raw_data.expiration === (NOW + 299) * 1000);
@@ -93,5 +93,84 @@ group('the claim');
   ok('another transaction than the one made here is not sent', /did not sign the claim made here/.test(await said(C.claim(net, 74, c.locks[0], c.link, () => {}, c.fetch))) && !c.sent.length);
   const f = await world(); f.result = 'OUT_OF_ENERGY';
   ok('a claim that fails on Tron is said to have failed', /failed on Tron \(OUT_OF_ENERGY\)/.test(await said(C.claim(net, 74, f.locks[0], f.link, () => {}, f.fetch))));
+}
+group('#144 review: read again right before the wallet, and before the broadcast');
+{
+  const go = async (o, set) => { const w = await world(o); set(w); const m = await said(C.claim(net, 74, w.locks[0], w.link, () => {}, w.fetch)); return { w, m, signed: w.signed.length, sent: w.sent.length }; };
+  // the transaction is built: something happens meanwhile
+  const during = (w, f) => { const get = w.fetch; w.fetch = async (u, i) => { const r = await get(u, i); if (u.endsWith('/wallet/triggersmartcontract')) f(w); return r; }; };
+  const confirming = (w, f) => { const sign = w.link.sign; w.link.sign = async tx => { const s = await sign(tx); f(w); return s; }; };
+  let r = await go({ terms: { timeout: NOW + 181 } }, w => during(w, () => { w.time += 3; }));
+  ok('181 s left, 3 s of setup: the wallet is not opened with 178', /too soon/.test(r.m) && !r.signed && !r.sent, r.m);
+  r = await go({ terms: { timeout: NOW + 183 } }, w => during(w, () => { w.time += 3; }));
+  ok('183 s left, 3 s of setup: 180 is enough', r.signed === 1 && r.sent === 1, r.m);
+  r = await go({}, w => during(w, () => { w.locks[0].state = 2; }));
+  ok('the relayer paid during the setup: the wallet is not opened', /already released.*Nothing was sent/.test(r.m) && !r.signed, r.m);
+  r = await go({}, w => confirming(w, () => { w.locks[0].state = 2; }));
+  ok('the relayer paid while the wallet was open: nothing is broadcast', /already released.*Nothing was sent/.test(r.m) && r.signed === 1 && !r.sent, r.m);
+  r = await go({}, w => confirming(w, () => { w.locks[0].state = 3; }));
+  ok('refunded while the wallet was open: nothing is broadcast', /refunded to the buyer/.test(r.m) && !r.sent, r.m);
+  r = await go({}, w => confirming(w, () => { w.time += 610; }));
+  ok('610 s to confirm: expired, nothing is broadcast', /too late.*expired\. Nothing was sent/.test(r.m) && !r.sent, r.m);
+  r = await go({ terms: { timeout: NOW + 300 } }, w => confirming(w, () => { w.time += 300; }));
+  ok('the lock ended while the wallet was open: nothing is broadcast', /expired/.test(r.m) && !r.sent, r.m);
+  r = await go({}, w => confirming(w, () => { w.time += 590; }));
+  ok('590 s to confirm: still in time, sent', r.sent === 1, r.m);
+  r = await go({}, w => { const get = w.fetch; let off = false; w.fetch = async (u, i) => { if (off) throw new Error('down'); return get(u, i); }; confirming(w, () => { off = true; }); });
+  ok('Tron cannot be read after the confirmation: nothing is broadcast', /could not be read after you confirmed\. Nothing was sent/.test(r.m) && !r.sent, r.m);
+}
+group('#144 review: the figures');
+{
+  const lines = [], w = await world(); w.energy = 77694;
+  await C.claim(net, 74, w.locks[0], w.link, t => lines.push(t), w.fetch);
+  ok('Nile: 7.7694 TRX expected, 11.6541 the limit signed, 1 for bandwidth', w.built.fee_limit === 11654100 && /Estimated energy: 7\.7694 TRX, limited to 11\.6541 TRX\. Bandwidth can take up to 1 TRX more/.test(lines.join()), lines.join('|'));
+  const p = await world(); p.trx = 9999999;
+  const m = await said(C.claim(net, 74, p.locks[0], p.link, () => {}, p.fetch));
+  ok('9.999999 TRX is not said to be 10', /needs 10 TRX .* has 9\.999999\./.test(m), m);
+  ok('exact to the sixth decimal', ['397999999', '1', '1000000', '0', '10000000', '1500000', 123456789012345678n].map(C.units).join() === '397.999999,0.000001,1,0,10,1.5,123456789012.345678', C.units('397999999'));
+}
+group('#144 review: the page holds one Terra lock at a time');
+{
+  const pause = ms => new Promise(r => setTimeout(r, ms)), tick = () => pause(120), until = async f => { for (let i = 0; i < 400 && !f(); i++) await pause(10); };
+  const node = tag => { const e = { tag, kids: [], on: {}, text: '', disabled: false, value: '',
+    get textContent(){ return e.text + e.kids.map(k => (typeof k === 'string' ? k : k.textContent)).join(' '); }, set textContent(t){ e.text = t; e.kids = []; },
+    append(...k){ e.kids.push(...k); k.forEach(x => { if (typeof x !== 'string') x.up = e; }); }, replaceChildren(...k){ e.text = ''; e.kids = []; e.append(...k); },
+    remove(){ e.up.kids = e.up.kids.filter(k => k !== e); }, addEventListener(n, f){ e.on[n] = f; },
+    all(t){ return e.kids.flatMap(k => (typeof k === 'string' ? [] : (k.tag === t ? [k] : []).concat(k.all(t)))); } }; return e; };
+  const open = async (o = {}) => {
+    const els = {}, w = await world({ terms: { amount: '397999999' } }), P = { w, asked: [], hold: {} };
+    globalThis.document = { querySelector: s => els[s] || (els[s] = node(s)), createElement: node }; globalThis.location = { search: '?net=testnet' };
+    const get = w.fetch;
+    const fetchImpl = async (u, i) => { if (u.includes('/smart/')) { const id = JSON.parse(atob(decodeURIComponent(u.split('/smart/')[1]))).lock.id; P.asked.push(id); if (P.hold[id]) await P.hold[id]; } return get(u, i); };
+    C.page({ fetchImpl, connect: async () => { if (P.connecting) P.connecting(); return w.link; } });
+    P.type = v => { els['#lock'].value = v; els['#lock'].on.input(); };
+    P.send = () => els['#form'].on.submit({ preventDefault(){} });
+    P.look = async () => { P.send(); await until(() => P.buttons().length); };
+    P.buttons = () => els['#found'].all('button'); P.found = () => els['#found'].textContent; P.said = () => els['#status'].textContent; P.els = els;
+    return P;
+  };
+  let P = await open(); P.type('9'); await P.look();
+  ok('looked up: the card names the Terra lock and the exact amount', /#9/.test(P.found()) && /397\.999999 USDT/.test(P.found()) && P.buttons().length === 1, P.found());
+  const old = P.buttons()[0];
+  P.type('10');
+  ok('the number is edited: the cards of 9 are gone', !P.buttons().length && !P.found().trim());
+  await old.onclick(); await tick();
+  ok('...and an old button that is still pressed opens no wallet', !P.w.signed.length && /number was changed.*Nothing was sent/.test(P.said()), P.said());
+  // two lookups, the older one answered last
+  P = await open(); let free; P.hold[9] = new Promise(r => { free = r; });
+  P.type('9'); P.send(); await tick(); P.type('10'); await P.look();
+  ok('a second lookup does not wait for the first', /#10/.test(P.found()), P.said());
+  free(); await tick();
+  ok('the late answer for 9 is dropped', /#10/.test(P.found()) && !/#9/.test(P.found()) && P.buttons().length === 1);
+  P = await open(); P.hold[9] = new Promise(r => { free = r; }); P.type('9'); P.send(); await tick(); P.type('10'); free(); await tick();
+  ok('edited while it is looked up: nothing is shown for 9', !P.found().trim());
+  // changed without an input event while the wallet connects
+  P = await open(); P.type('9'); await P.look(); P.connecting = () => { P.els['#lock'].value = '10'; };
+  await P.buttons()[0].onclick(); await tick();
+  ok('changed while TronLink connects: not opened for signing', !P.w.signed.length && /number was changed/.test(P.said()), P.said());
+  P = await open(); P.type(' #9 '); await P.look(); let locked; P.connecting = () => { locked = P.els['#lock'].disabled; };
+  await P.buttons()[0].onclick(); await tick();
+  ok('the claim: the field is held meanwhile, and what was paid is said to the last decimal', locked === true && !P.els['#lock'].disabled && P.w.sent.length === 1 && /397\.999999 USDT was paid to .*Terra lock #9/.test(P.said()), P.said());
+  delete globalThis.document; delete globalThis.location;
 }
 report();

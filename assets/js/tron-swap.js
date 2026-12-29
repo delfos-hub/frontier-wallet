@@ -138,8 +138,32 @@ async function saleLockState(id, who){
   if (old !== 'none' && rec.id) remember(id, { htlc: TRON.htlc_before }, who);
   return sure(at(TRON.htlc_before), old);
 }
+// When the buyer took the LUNC, per deal: the time of the claim's block once a
+// Terra node gives it, the first time it was seen here until then. Kept on this
+// device with the Tron lock's end, so a reload or the offers service being away
+// does not start the wait again (#144 review).
+const claimsOf = who => readJ(tk('claims', who));
+const CLAIM_ASKED = {};
+const tronEndOf = (d, who) => Number((d.terms && d.terms.timeout) || mineFor(d.lock_id, who).tron_end || (claimsOf(who)[d.lock_id] || {}).end) || 0;
+async function claimedAt(d, terraEnd, who){
+  const id = d.lock_id, was = claimsOf(who)[id] || {}, t = now();
+  // a claim is only taken before the Terra lock's end: a late first visit
+  const c = { at: was.at || Math.min(t, Number(terraEnd) || t), sure: !!was.sure, end: tronEndOf(d, who) };
+  if (!c.sure && t - (CLAIM_ASKED[id] || 0) >= 60) {
+    CLAIM_ASKED[id] = t;
+    try {
+      const q = "wasm._contract_address='" + NET.htlc + "' AND wasm.action='claim' AND wasm.id='" + Number(d.terra_lock_id) + "'";
+      const r = await getJSON(NET.lcd + '/cosmos/tx/v1beta1/txs?query=' + encodeURIComponent(q) + '&pagination.limit=5', 8000, 1);
+      const x = ((r && r.tx_responses) || []).find(y => y && !Number(y.code)), s = Math.floor(Date.parse(x && x.timestamp) / 1000);
+      if (s > 0) { c.at = Math.min(s, t); c.sure = true; }
+    } catch (e) {}
+  }
+  if (c.at !== was.at || c.sure !== !!was.sure || c.end !== was.end) { const all = claimsOf(who); all[id] = c; writeJ(tk('claims', who), all); }
+  return c.at;
+}
 function finals(who){ return readJ(tk('final', who)); }
-function setFinal(id, v, who){ const f = finals(who); f[id] = v; writeJ(tk('final', who), f); }
+function setFinal(id, v, who){ const f = finals(who); f[id] = v; writeJ(tk('final', who), f);
+  const c = claimsOf(who); if (c[id]) { delete c[id]; writeJ(tk('claims', who), c); } }
 
 /* ---------------- tabs and navigation ---------------- */
 function tab(name){
@@ -538,11 +562,13 @@ function drawTakes(){
       btn = '<button class="btn solid gx-answer tr-refund" type="button" data-id="' + d.terra_lock_id + '" data-lock="' + esc(d.lock_id) + '">Refund</button>';
     } else if (s.terra === 'claimed') {
       step = 3;
+      const end = tronEndOf(d);
       line = usdtSaid(s) || 'The buyer claimed the LUNC · the relayer is releasing your USDT to your Tron address';
-      if (!usdtSaid(s) && s.since && now() - s.since > 1800) line += '. It is taking longer than usual: the Tron lock gives it until ' +
-        new Date(Number((d.terms && d.terms.timeout) || 0) * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '; tell the Delfos team if it does not arrive';
-      // ten minutes after the buyer's claim, the way without the relayer (claim-usdt.html)
-      if (!usdtSaid(s) && s.since && now() - s.since > SELF_CLAIM_USDT && Number(d.terra_lock_id) > 0)
+      if (!usdtSaid(s) && s.since && now() - s.since > 1800) line += '. It is taking longer than usual' + (end > now() ? ': the Tron lock gives it until ' +
+        new Date(end * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ';' : ':') + ' tell the Delfos team if it does not arrive';
+      // ten minutes after the buyer's claim, the way without the relayer
+      // (claim-usdt.html), as long as that page would still claim
+      if (!usdtSaid(s) && s.since && now() - s.since > SELF_CLAIM_USDT && !(end && end - now() < SELF_CLAIM_ROOM) && Number(d.terra_lock_id) > 0)
         btn = '<a class="btn solid gx-answer" target="_blank" rel="noopener" href="claim-usdt.html?net=' + NET.name + '&lock=' + Number(d.terra_lock_id) + '">Claim it yourself</a>';
     }
     rows.push('<div class="gx-item gx-deal" data-lock="' + esc(d.lock_id) + '">' + pair +
@@ -556,7 +582,7 @@ function drawTakes(){
 
 // the answered deals, read from both chains: Terra tells whether the buyer
 // took the LUNC, Tron whether the USDT reached me
-const SELF_CLAIM_USDT = 600;
+const SELF_CLAIM_USDT = 600, SELF_CLAIM_ROOM = 180;      // the room is ROOM in usdt-claim.js
 let FOLLOWING = false;
 const WATCHED_AT = {};
 // who the contract pays a refund to, read from the lock itself: it may be
@@ -605,7 +631,8 @@ async function followDeals(){
         title: 'The buyer did not take the LUNC', text: takeBackText(STATUS[d.lock_id]),
         live: true, valid: () => (STATUS[d.lock_id] || {}).terra === 'open', actions: [{ label: 'Open', primary: true, run: () => openWin(d.lock_id) }] });
       if (st !== 'claimed') continue;
-      if (!s.since) s.since = now();
+      const since = await claimedAt(d, s.timeout, me);
+      if (s.since !== since) { s.since = since; changed = true; }
       let ts;
       try { ts = await saleLockState(d.lock_id, me); } catch (e) { continue; }
       // a node that does not know the lock does not undo the end that was seen
@@ -1062,7 +1089,7 @@ async function answerTake(t, b){
       step.msg.lock.timeout = terraTimeoutFor(p, t.terms.timeout, now());
       if (step.msg.lock.timeout < answerFloorFor(p, now())) throw new Error('too late to answer this take safely now. Nothing was locked.');
       if (tooLate()) throw new Error(TOO_LATE);
-      const rec = h => remember(t.lock_id, { tx: h, at: now(), timeout: step.msg.lock.timeout, lunc: t.lunc, usdt: t.terms.amount, offer_id: t.offer_id, htlc: TRON.htlc }, who);
+      const rec = h => remember(t.lock_id, { tx: h, at: now(), timeout: step.msg.lock.timeout, lunc: t.lunc, usdt: t.terms.amount, offer_id: t.offer_id, htlc: TRON.htlc, tron_end: Number(t.terms.timeout) || 0 }, who);
       // once more after the fee is worked out, right before signing (E05-05)
       const lastCheck = () => {
         if (addrOf() !== who) throw new Error('Another wallet was opened, so nothing was locked.');
@@ -1301,7 +1328,12 @@ async function watchTakes(){
   WATCHING = true;
   try {
     let d;
-    try { d = await api('/tron/takes?maker=' + encodeURIComponent(me)); } catch (e) { return; }
+    try { d = await api('/tron/takes?maker=' + encodeURIComponent(me)); }
+    catch (e) {
+      // the deals already known here go on from the chains (#144 review)
+      if (addrOf() === me && ownDeals(me).length) { if ($('#st-tron').classList.contains('on')) drawTakes(); else followDeals(); }
+      return;
+    }
     if (addrOf() !== me || !d || !Array.isArray(d.takes)) return;
     // the time their limits are measured by (clock.js), when there is one to answer
     if (d.takes.some(t => t.status === 'pending')) { try { await chainSkew(); } catch (e) {} if (addrOf() !== me) return; }

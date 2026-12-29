@@ -356,7 +356,7 @@ group('#101 review: an old Nile sale is read on the contract it was made in');
   await E.M.followDeals(); await flush();
   ok('a sale that kept its contract is read there directly', reads.includes(OLD + ':OLDSALE2') && !reads.includes(NEW + ':OLDSALE2'), reads.join(' '));
 }
-ok('a sale answered from here keeps the contract', /offer_id: t\.offer_id, htlc: TRON\.htlc \}, who\)/.test(src));
+ok('a sale answered from here keeps the contract', /offer_id: t\.offer_id, htlc: TRON\.htlc, tron_end: Number\(t\.terms\.timeout\) \|\| 0 \}, who\)/.test(src));
 
 group('#86 item 2: the seller’s answer reads the solidified state');
 for (const [solid, head, want] of [['open', 'open', 'open'], ['none', 'open', 'unconfirmed'], ['none', 'none', 'none'], ['claimed', 'claimed', 'claimed']]) {
@@ -927,6 +927,46 @@ group('counter-audit E08: the seller\u2019s side');
   ok('released meanwhile: no link', !/claim-usdt/.test(await card(700)));
   head = solid = 'claimed'; await E.M.followDeals(); await flush();
   ok('E08-04: final: the USDT is yours', view.title === 'The USDT is yours' && cards.some(c => c.key === 'tron:done:Z1'), view.title);
+}
+{
+  // #144 review, point 2: the seller's own way to the USDT stays in reach
+  const T0 = Math.floor(Date.now() / 1000), END = T0 + 9000, iso = s => new Date(s * 1000).toISOString();
+  const t = { lock_id: 'Z2', status: 'locked', terra_lock_id: 9, created: T0 - 300, lunc: '1000000000', usdt: '2000000', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: END } };
+  const world = ({ mined = null, store, own = true, terraEnd = T0 + 5000 } = {}) => {
+    const w = { at: T0, worker: true, searches: 0, mined };
+    w.E = load({ store, now: () => w.at, lockState: async () => 'open', api: async p => { if (!w.worker) throw new Error('503'); return p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}; },
+      getJSON: async u => { if (!/\/txs\?query=/.test(u)) return { data: { status: 'claimed', timeout: terraEnd, refund_to: A } };
+        w.searches++; if (!w.mined) throw new Error('no index'); return { tx_responses: [{ code: 0, timestamp: iso(w.mined) }] }; } });
+    if (own) w.E.M.remember('Z2', { id: 9, lunc: t.lunc, usdt: t.usdt, tron_end: END, reported: true });
+    w.E.P.el('st-tron').classList.add('on');
+    w.cycle = async s => { w.at = T0 + s; await w.E.M.watchTakes(); await flush(); await w.E.M.watchTakes(); await flush(); return /claim-usdt/.test(w.E.P.el('tr-takes').innerHTML); };
+    return w;
+  };
+  let w = world(), store;
+  await w.cycle(0);
+  ok('the first observation is kept per network, wallet and deal', JSON.parse(w.E.store.get('fw:tron:claims:testnet:' + A)).Z2.at === T0);
+  store = w.E.store; w = world({ store });
+  ok('a reload does not start the wait again', !(await w.cycle(590)) && await w.cycle(610));
+  w = world(); await w.cycle(0); w.worker = false;
+  ok('the offers service away after that: the link still comes, from the chains', !(await w.cycle(590)) && await w.cycle(610));
+  w = world({ store }); w.worker = false;
+  ok('...also when it is away from the start', await w.cycle(610));
+  w = world({ mined: T0 - 700 });
+  ok('a late first visit: the claim\u2019s own block time counts, the link is there at once', await w.cycle(0));
+  const n = w.searches; await w.cycle(120);
+  ok('...and is not searched for again', n === 1 && w.searches === 1, n + ' ' + w.searches);
+  w = world({ terraEnd: T0 - 900 });
+  ok('no block time: the claim is at least as old as the end of the Terra lock', await w.cycle(0));
+  w = world(); await w.cycle(0); w.mined = T0 - 500;
+  ok('a block time that comes later replaces the first observation', await w.cycle(120));
+  w = world(); await w.cycle(0);
+  ok('exactly 180 s before the Tron lock\u2019s end: still there, as on the page', await w.cycle(8820));
+  ok('179 s, 100 s, and after the end: gone', !(await w.cycle(8821)) && !(await w.cycle(8900)) && !(await w.cycle(9100)));
+  ok('...without a date of 1970 or one gone by', !/gives it until/.test(w.E.P.el('tr-takes').innerHTML) && /tell the Delfos team/.test(w.E.P.el('tr-takes').innerHTML));
+  store = w.E.store; w = world({ store }); w.worker = false;
+  ok('the cut-off holds without the offers service, from what was kept here', !(await w.cycle(8900)));
+  const { ROOM } = await import(pathToFileURL(path.resolve('assets/js/usdt-claim.js')).href);
+  ok('one cut-off for the link and the page', ROOM === 180 && /SELF_CLAIM_ROOM = 180;/.test(src));
 }
 {
   // E08-06 and E08-11: three buyers, and what the click finds
