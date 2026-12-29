@@ -223,7 +223,7 @@ group('#144 review: the page holds one Terra lock at a time');
   const open = async (o = {}) => {
     const els = {}, w = await world({ terms: { amount: '397999999' } }), P = { w, asked: [], hold: {} };
     globalThis.document = { querySelector: s => els[s] || (els[s] = node(s)), createElement: node }; globalThis.location = { search: '?net=testnet' };
-    const get = w.fetch;
+    const own = w.fetch, get = (u, i) => (w.fetch === own ? own : w.fetch)(u, i);
     const fetchImpl = async (u, i) => { if (u.includes('/smart/')) { const id = JSON.parse(atob(decodeURIComponent(u.split('/smart/')[1]))).lock.id; P.asked.push(id); if (P.hold[id]) await P.hold[id]; } return get(u, i); };
     C.page({ fetchImpl, connect: async () => { if (P.connecting) P.connecting(); return w.link; }, sleep: async s => { w.time += s / 1000; await pause(5); } });
     P.link = () => els['#status'].all('a').map(a => a.href)[0] || '';
@@ -262,14 +262,27 @@ group('#144 review: the page holds one Terra lock at a time');
   P.type('9'); P.send(); await until(() => P.found()); await tick();
   ok('looked up again: still no button', !P.buttons().length && /A claim was sent from this browser/.test(P.found()) && P.w.signed.length === 1, P.found());
   P.w.lag = 0; P.w.time = NOW + 700; await until(() => P.buttons().length); await until(() => /claim again/.test(P.said()));
-  ok('expired without a trace: the button is back, and why', P.buttons().length === 1 && /has expired\. The USDT was not paid\. You can claim again/.test(P.said()), P.said());
+  ok('expired without a trace: the button is back, and why', P.buttons().length === 1 && /has expired\. The USDT is still in the lock\. You can claim again/.test(P.said()), P.said());
   // a failure final with 116 s left: the three minutes hold for the new offer too
   for (const [left, back] of [[116, false], [300, true]]) {
     P = await open(); P.w.result = 'OUT_OF_ENERGY'; P.w.final = false; P.type('9'); await P.look(); const end = Number(P.w.locks[0].terms.timeout);
     P.buttons()[0].onclick(); await until(() => P.w.sent.length); P.w.time = end - left; P.w.final = true;
-    await until(() => /was not paid/.test(P.said()));
+    await until(() => /OUT_OF_ENERGY/.test(P.said()));
     ok('failed with ' + left + ' s left: ' + (back ? 'offered again' : 'not offered again, and why'), /OUT_OF_ENERGY/.test(P.said()) && P.buttons().length === (back ? 1 : 0) && (back ? /You can claim again\./ : /ends too soon to claim safely\./).test(P.said()) && (back || !/can claim again/.test(P.said())), P.said());
   }
+  // the relayer pays right after this claim's failure is known (#144, the approval)
+  P = await open(); P.w.result = 'OUT_OF_ENERGY'; P.type('9'); await P.look();
+  { const get = P.w.fetch, w = P.w; let after = false;
+    w.fetch = async (u, i) => { if (u.endsWith('/walletsolidity/triggerconstantcontract') && w.sent.length && !after) { const v = await get(u, i); after = true; w.locks[0].state = 2; return v; } return get(u, i); }; }
+  P.buttons()[0].onclick(); await until(() => /already released/.test(P.said()));
+  ok('failed, and the relayer paid meanwhile: the failure of this claim, then the payout as the lock has it', /^\s*Your claim failed on Tron \(OUT_OF_ENERGY\)\. This USDT was already released to the seller\./.test(P.said()) && !/not paid|still in the lock/.test(P.said()) && !P.buttons().length, P.said());
+  // a browser that saves nothing
+  globalThis.localStorage = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); }, removeItem: () => {} };
+  P = await open(); P.w.stuck = true; P.w.lag = 1e6; P.type('9'); await P.look(); P.buttons()[0].onclick(); await until(() => P.w.sent.length && /could not save it/.test(P.said()));
+  ok('the claim could not be saved: "keep this tab open", and no claim elsewhere', /A claim was sent.*could not save it\. Keep this tab open, and do not claim from another tab, browser or device/.test(P.said()), P.said());
+  await until(() => !P.els['#lock'].disabled); P.type('9'); P.send(); await until(() => /could not save it/.test(P.said())); 
+  ok('...said again when the lock is looked up again', !P.buttons().length && P.w.signed.length === 1, P.said());
+  delete globalThis.localStorage;
   P.type('10');
   delete globalThis.document; delete globalThis.location;
 }
