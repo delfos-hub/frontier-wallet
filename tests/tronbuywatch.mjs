@@ -59,7 +59,7 @@ function load(env){
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
     sign: async tx => { if (env.sign) await env.sign(tx); return Object.assign({}, tx, { signature: ['s'] }); } };
   const deps = {
-    now: env.now || (() => Math.floor(Date.now() / 1000)), doubt: env.doubt || (() => false), unsure: env.unsure || (() => false), UNSURE_TEXT: 'not certain', passed: env.passed || past(env), lockOver: env.lockOver || env.passed || past(env), provenOver: env.provenOver || (async t => (env.passed || past(env))(t)), NOT_OVER: 'not over yet', chainSkew: env.chainSkew || (async () => 0), dealRange: REAL_HTLC.dealRange,
+    now: env.now || (() => Math.floor(Date.now() / 1000)), doubt: env.doubt || (() => false), unsure: env.unsure || (() => false), UNSURE_TEXT: 'not certain', alone: env.alone || (() => false), ALONE_TEXT: 'one chain only', heldText: w => w, clockHeld: c => c + '. Nothing was signed.', passed: env.passed || past(env), lockOver: env.lockOver || env.passed || past(env), provenOver: env.provenOver || (async t => (env.passed || past(env))(t)), NOT_OVER: 'not over yet', chainSkew: env.chainSkew || (async () => 0), dealRange: REAL_HTLC.dealRange,
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: env.net || 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
@@ -1888,7 +1888,7 @@ group('counter-audit E05: the buyer\u2019s limits, to the second');
     const E = load(Object.assign({ now, buys: record('claiming', clock + 4000, { hash: 'ab'.repeat(32), terraLockId: 7, terraTimeout: end, since: clock - 300, relay: 'accepted' }), api: async () => ({}),
       getJSON: async () => ({ data: { status: 'open', hash: 'ab'.repeat(32), recipient: A, timeout: end } }),
       consent: async (a, b, c, go) => { log.push('review'); try { await go('m', () => {}); } catch (e) { log.push(e.message); } },
-      sendSwap: async (from, steps, m, net, memo, fee, rec, last) => { clock += prepare; if (last) last(); log.push('signed'); return { hash: 'AB'.repeat(32), wait: async () => ({}) }; } }, extra));
+      sendSwap: async (from, steps, m, net, memo, fee, rec, last) => { clock += prepare; if (last) await last(); log.push('signed'); return { hash: 'AB'.repeat(32), wait: async () => ({}) }; } }, extra));
     return { E, log, end };
   };
   for (const s of [1, 2, 3]) {

@@ -935,13 +935,14 @@ async function dryRunSwap(from, steps, mnemonic, net = MAINNET, memo = ''){
 
 // Rebuilt from scratch rather than reusing the reviewed bytes: the sequence
 // moves whenever anything else touches this account.
-// lastCheck: called after the last wait and right before the signature, with
-// nothing in between; it throws when the time for this has run out meanwhile
-// (counter-audit E05-05)
+// lastCheck: called once the fee is known and right before the signature, with
+// nothing after it; it throws when the time for this has run out meanwhile
+// (counter-audit E05-05). One that reads the chains again first is waited for
+// (#142 review): what it decides, it decides after that read
 async function sendSwap(from, steps, mnemonic, net = MAINNET, memo = '', maxFee, onSigned, lastCheck){
   const p = await execPlan(from, steps, mnemonic, net, memo);
   checkFee(p.gasFee, maxFee);
-  if (lastCheck) lastCheck();
+  if (lastCheck) await lastCheck();
   const real = execTx(p.url, from, steps, p.key.pub, p.acc.seq,
     [{ denom: 'uluna', amount: String(p.gasFee) }], p.gas, memo);
   const doc = signDoc(real.body, real.auth, net.chain, p.acc.num);
