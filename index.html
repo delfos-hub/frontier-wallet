@@ -1118,6 +1118,10 @@ body.fw-enter .step.on>*:nth-child(n+5){animation-delay:.56s}
         <li><b>A swap cannot be undone.</b> Each side's coins stay in a smart contract until the swap completes or its time limit passes.</li>
         <li><b>If the seller does not respond, the buyer’s GRAM may be locked for about 30 hours and the buyer’s USDT for about 31 hours.</b> After that, the buyer recovers GRAM manually in Frontier, while USDT is refunded automatically.</li>
         <li><b>When you pay in USDT, the TRX network fee is not returned if the swap is refunded.</b> It pays for the relayer’s refund. If you send the refund yourself, your Tron wallet also pays its energy in TRX.</li>
+        <li><b>The Terra Classic burn tax is taken once, when the LUNC leaves the contract.</b> This also applies when the LUNC goes back to the seller.</li>
+        <li><b>If a lock holds more than the offer asks, the excess is not returned after a completed swap.</b> Frontier always locks the exact amounts.</li>
+        <li><b>If the relayer is late, you can act yourself.</b> The buyer can claim the LUNC while more than 30 minutes are left on the seller’s lock. The seller can claim the USDT while at least 3 minutes are left on the USDT lock.</li>
+        <li><b>Support gives a first answer within 15 calendar days.</b> Write to t.me/DelfosHub or delfoshub.team@gmail.com.</li>
         <li><b>Delfos Hub never holds your coins</b> and cannot move them. Every amount and fee is shown before you sign.</li>
       </ul>
       <p class="gx-sheet-note"><a href="terms.html" id="gx-terms-full">Read the full Terms of Use</a>, version <b id="gx-terms-v"></b>.</p>

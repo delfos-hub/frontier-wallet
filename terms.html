@@ -135,7 +135,8 @@ released at the next scheduled check, every 5 minutes.</td>
 <tr class="even">
 <td>Seller’s LUNC lock</td>
 <td>Up to 6 hours</td>
-<td>Unclaimed LUNC can be refunded only to the seller. The network
+<td>Unclaimed LUNC can be refunded only to the refund address specified
+in the lock, which Frontier sets to the seller’s address. The network
 takes the burn tax once, when the LUNC leaves the contract, so the
 seller receives about the amount the buyer would have received, not the
 amount locked.</td>
@@ -143,13 +144,15 @@ amount locked.</td>
 <tr class="odd">
 <td>Buyer’s GRAM lock</td>
 <td>About 30 hours</td>
-<td>Unclaimed GRAM can be refunded only to the buyer.</td>
+<td>Unclaimed GRAM can be refunded only to the refund address specified
+in the lock, which Frontier sets to the address that pays.</td>
 </tr>
 <tr class="even">
 <td>Buyer’s USDT lock</td>
 <td>About 31 hours</td>
-<td>Unclaimed USDT and the service fee can be refunded only to the Tron
-address that paid them. The TRX network fee is not refunded (section
+<td>Unclaimed USDT and the service fee can be refunded only to the refund
+address specified in the lock, which Frontier sets to the Tron address
+that pays. The TRX network fee is not refunded (section
 5).</td>
 </tr>
 </tbody>
@@ -192,8 +195,12 @@ amounts. A lock made outside Frontier may hold more than the offer asks.
 When the swap completes, the contracts pay the amounts in the lock: a
 higher price goes to the seller, a higher service fee to the treasury and
 a higher amount of LUNC to the buyer, and the excess is not returned. If
-the lock is refunded, all of it returns to the party that locked it,
-except network fees and taxes.</p>
+the lock is refunded, all of it goes to the refund
+address specified in the lock, except network fees and taxes.</p>
+<p><strong>Refund address.</strong> Every lock names the address that
+receives a refund, and nobody can change it afterwards. Frontier always
+sets it to the address that locks the funds. A lock made outside Frontier
+may name another one.</p>
 <p><strong>Seller’s Tron address.</strong> An offer for USDT is signed
 with the seller’s Terra Classic key and names the Tron address that
 receives the USDT. Delfos Hub does not verify that the seller controls
@@ -204,8 +211,15 @@ the buyer’s Terra Classic key, before any Tron signature. A buy that is
 not registered, for whatever reason, including a full limit or a pause of
 the USDT pair, stops before anything is paid. A registration lasts at
 least 30 minutes; once its USDT lock is found on Tron, the offers service
-records the acceptance and notifies the seller even if the buyer has
-closed Frontier.</p>
+checks it and, if the offer can still take it, records the acceptance and
+notifies the seller, even if the buyer has closed Frontier.</p>
+<p><strong>A registration does not reserve LUNC.</strong> Several buyers
+may register for the same part of an offer, and the first valid lock found
+takes it. A buy that was registered and paid can therefore still be
+refused, for example because the rest of the offer was sold meanwhile. The
+USDT and the service fee of a refused buy stay locked until the USDT lock
+expires, about 31 hours after payment, and are then refunded. The TRX
+network fee is spent and is not returned.</p>
 <h3 id="when-a-reservation-starts">When a reservation starts</h3>
 <p>A reservation is recorded only after the offers service verifies the
 buyer’s GRAM lock on TON or USDT lock on Tron. Selecting an amount or expressing an intention
@@ -374,8 +388,8 @@ refund in its own storage, so they survive a restart, and confirms each
 refund on Tron.</p>
 <p><strong>Payout restrictions.</strong> The relayer cannot redirect
 contract payouts. Claimed LUNC is paid only to the buyer, claimed GRAM
-or USDT only to the seller and the service fee only to the treasury, and refunds only to the party that originally locked
-the funds. These restrictions do not eliminate the dependencies
+or USDT only to the seller and the service fee only to the treasury, and refunds only
+to the refund address specified in the lock. These restrictions do not eliminate the dependencies
 associated with secret handling and transaction timing.</p>
 <p><strong>Timing and availability.</strong> The relayer is intended to
 publish the secret only through a claim of the buyer’s LUNC while the
@@ -387,30 +401,37 @@ claim the GRAM before the GRAM lock expires.</p>
 claims and refunds from the TRX network fee received with each USDT
 lock. A claim on the Tron swap contract may be sent by anyone and pays
 only the seller’s Tron address and the treasury. If the secret is
-public and the relayer has not claimed, the seller can claim the USDT before the USDT lock expires, with a Tron
-wallet that holds enough TRX for the network fee. Frontier provides a page
-for this, "Claim it yourself", which works with TronLink and without the
-relayer. The USDT is paid to the address named in the offer, whichever
+public and the relayer has not claimed, the seller can claim the
+USDT until the USDT lock expires, with a Tron wallet that holds enough TRX
+for the network fee. Frontier provides a page for this, "Claim it
+yourself", which works with TronLink and without the relayer. Its link
+appears in the wallet about ten minutes after the buyer’s claim, and the
+page starts a claim only while at least 3 minutes are left on the USDT
+lock. The limit of the contract itself is the end of the lock. The USDT is paid to the address named in the offer, whichever
 wallet sends the claim. If nobody claims before the USDT lock expires, the
-USDT can be refunded to the buyer even though the buyer has the LUNC; the
+USDT can be refunded to the refund address specified in the lock, normally
+the buyer’s, even though the buyer has the LUNC; the
 seller should therefore act, or contact support, as soon as the USDT is
 late.</p>
 <p><strong>Secret handling.</strong> A buyer who supplies the secret to
 the relayer relies on it not to disclose that secret without claiming
 the LUNC. As a fallback, if the relayer has not claimed within a few
 minutes, the buyer can claim the LUNC from the wallet. This requires the
-PIN and a small amount of LUNC for network gas, and is possible only until 30 minutes before the seller’s lock expires. Close to
-that limit Frontier signs the claim only if the time left is confirmed by
-two networks; if one of them does not answer, the buyer may have to try
-again, and may no longer be able to claim.</p>
+PIN and a small amount of LUNC for network gas, and is possible only
+while more than 30 minutes are left on the seller’s lock. In the last
+minutes before that limit, Frontier signs the claim only if the time left
+is confirmed by two networks and by the clock of the offers service. If
+one of them does not answer in time, the claim is held: the buyer may have
+to try again, and may no longer be able to claim in Frontier.</p>
 <p><strong>Configured endpoint.</strong> Frontier communicates only with
 the relayer endpoint built into the application.</p>
 <h2 id="7-refunds-and-recovery">7. Refunds and recovery</h2>
 <p>If a swap does not complete, funds that remain unclaimed may be
 refunded after the relevant lock expires. On the USDT pair, the relayer
 refunds every expired USDT lock recorded by the offers service, including
-when the seller never answered: the USDT and the service fee return to
-the address that paid them, with no further signature by the buyer. On
+when the seller never answered: the USDT and the service fee go to
+the refund address specified in the lock, with no further signature by the
+buyer. On
 the GRAM pair, the relayer refunds the swaps it is aware of (those a
 seller has answered); when a seller never answers, which is the most
 common case, the buyer requests the refund in Frontier after the GRAM
@@ -421,15 +442,15 @@ lock pays its own network fee; no separate payment is required.</p></li>
 <li><p>Buyer, USDT pair, if the relayer has not refunded: select
 "Get my USDT back" after the USDT lock expires, with a Tron wallet connected. The refund transaction is signed
 in that wallet, which pays its Tron energy in TRX. Any Tron wallet may
-send it: the contract pays the USDT and the service fee only to the
-address that paid them. If a refund attempt fails, Frontier offers it
+send it: the contract pays the USDT and the service fee only to the refund
+address specified in the lock. If a refund attempt fails, Frontier offers it
 again.</p></li>
 <li><p>Seller: select "Refund" after the LUNC lock expires. The
 transaction requires a small amount of LUNC for network gas, and the
 network takes the burn tax from the refunded LUNC.</p></li>
 </ul>
-<p>Anyone may submit a refund transaction, but the contract pays only
-the original depositor. Refunds therefore remain possible if Frontier or
+<p>Anyone may submit a refund transaction, but the contract pays only the
+refund address specified in the lock. Refunds therefore remain possible if Frontier or
 the relayer is unavailable. The relevant contract can be identified
 using the buyer’s lock address on TON, the buyer’s lock identifier on
 Tron or the seller’s lock number recorded in the transaction

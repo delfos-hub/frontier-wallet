@@ -72,6 +72,7 @@ ok('1.1 stays available and the page links to it', fs.existsSync(path.join(ROOT,
   ok('GRAM is recovered by hand after that, USDT comes back on its own', /After that, the buyer recovers GRAM manually in Frontier, while USDT is refunded automatically\./.test(all));
   ok('the TRX network fee is not returned: it pays for the refund', /the TRX network fee is not returned if the swap is refunded\. It pays for the relayer.s refund\./.test(all));
   ok('a refund sent by the buyer costs energy on top', /If you send the refund yourself, your Tron wallet also pays its energy in TRX\./.test(all));
+  ok('one tax, amounts above the terms, acting oneself, support (#98 review)', /burn tax is taken once, when the LUNC leaves the contract/.test(all) && /the excess is not returned after a completed swap/.test(all) && /more than 30 minutes are left/.test(all) && /at least 3 minutes are left/.test(all) && /within 15 calendar days/.test(all));
   const tr = await translator(SRC);
   for (const l of ['ru', 'fr', 'it', 'es', 'tr']) {
     const got = tr(sheet, l).all(), g = got.join(' ');
@@ -96,9 +97,13 @@ ok('the network fee depends on whether the receivers hold USDT, and a rise is sh
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 // the rules agreed in widgets#89 (audit E12, B09, B10, B13, B14)
 ok('the burn tax is taken once, when the LUNC leaves the contract: never "again"', !/burn tax again|charges again/.test(page) && /takes the burn tax once, when the LUNC leaves the contract/.test(page.replace(/\s+/g, ' ')) && /takes it once, when the LUNC leaves the contract/.test(page.replace(/\s+/g, ' ')));
-ok('an amount above the terms: paid as locked, not returned; all of it back in a refund', /the excess is not returned\. If the lock is refunded, all of it returns to the party that locked it/.test(page.replace(/\s+/g, ' ')));
-ok('the buyer’s own claim: until 30 minutes before the lock ends, the time confirmed by two networks', /until 30 minutes before the seller’s lock expires/.test(page.replace(/\s+/g, ' ')) && /confirmed by two networks/.test(page.replace(/\s+/g, ' ')));
-ok('the seller’s own claim of the USDT, and what happens without it', /"Claim it yourself", which works with TronLink and without the relayer/.test(page.replace(/\s+/g, ' ')) && /can be refunded to the buyer even though the buyer has the LUNC/.test(page.replace(/\s+/g, ' ')));
+ok('an amount above the terms: paid as locked, not returned; all of it back in a refund', /the excess is not returned\. If the lock is refunded, all of it goes to the refund address specified in the lock/.test(page.replace(/\s+/g, ' ')));
+const flat = page.replace(/\s+/g, ' ');
+ok('the buyer\u2019s own claim: more than 30 minutes left, the time confirmed by two networks and the offers service (#143)', /only while more than 30 minutes are left on the seller’s lock/.test(flat) && /confirmed by two networks and by the clock of the offers service/.test(flat));
+ok('refunds go to the address the lock names, everywhere (#98 review)', (flat.match(/refund address specified in the lock/g) || []).length >= 9 && !/original depositor|address that paid them|party that (originally )?locked|refunded only to the (seller|buyer)\b/.test(flat));
+ok('a registration reserves nothing: a paid buy can still be refused, and what that costs (#98 review)', /A registration does not reserve LUNC/.test(flat) && /registered and paid can therefore still be refused/.test(flat) && /TRX network fee is spent and is not returned/.test(flat));
+ok('the seller\u2019s own claim: the link after ten minutes, the page until 3 minutes before, the contract until the end', /about ten minutes after the buyer’s claim/.test(flat) && /only while at least 3 minutes are left/.test(flat) && /limit of the contract itself is the end of the lock/.test(flat));
+ok('the seller’s own claim of the USDT, and what happens without it', /"Claim it yourself", which works with TronLink and without the relayer/.test(page.replace(/\s+/g, ' ')) && /normally the buyer’s, even though the buyer has the LUNC/.test(page.replace(/\s+/g, ' ')));
 ok('no pointer to the Telegram bot as the wallet', !/Frontier Wallet bot/.test(page));
 ok('the sheet, its accept button and the link are in index.html', ['id="gx-terms"', 'id="gx-terms-ok"', 'id="gx-terms-link"', 'id="gx-terms-full"'].every(x => html.includes(x)));
 ok('both the offer and the buy wait for the terms', (src.match(/await needTerms\(\)/g) || []).length === 2);
