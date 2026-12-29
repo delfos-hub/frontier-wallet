@@ -395,6 +395,7 @@ async function load(){
     BAL = room && room.balance;
     BAL_FOR = me;
     COMMIT = room && room.lunc;
+    if (room && room.n) ROOM_N = room.n;
     $('#tr-bal').textContent = BAL_DOWN ? 'not available right now' : amt(BAL, 6) + ' LUNC';
     const offers = book.offers || [];
     MY_OFFERS = offers.filter(o => o.maker === me);
@@ -434,6 +435,15 @@ async function load(){
    still be offered moves only when both of its figures were read (commit.js),
    and a screen whose first load failed is loaded again (#146 review). */
 const balanceOf = (me, tries) => getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, tries);
+// both or neither: one with an older other would offer LUNC that are taken. Taken
+// as soon as they are read, the list of offers may fail or come much later
+let ROOM_N = 0;
+function takeRoom(r){
+  if (r.lunc === null || r.n < ROOM_N) return;
+  ROOM_N = r.n; BAL = r.balance; COMMIT = r.lunc;
+  $('#tr-bal').textContent = amt(BAL, 6) + ' LUNC';
+  if (BAL_DOWN) { BAL_DOWN = false; say('#tr-status', ''); }
+}
 async function bookTick(){
   const st = $('#st-tron'), me = addrOf();
   if (!me || LOADING || document.hidden || !st || !st.classList.contains('on')) return;
@@ -441,18 +451,12 @@ async function bookTick(){
   const gen = LOAD_GEN, bookAsk = askBook();
   // a full load since, or another wallet: its reads count, not these
   const still = () => gen === LOAD_GEN && !LOADING && addrOf() === me && BAL_FOR === me;
-  const [book, room] = await Promise.all([api('/tron/offers').catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).catch(() => null)]);
+  const [book] = await Promise.all([api('/tron/offers').catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).then(r => { if (still()) takeRoom(r); }).catch(() => {})]);
   if (!still()) return;
   if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
     HOME_AT = now();
     BOOK = book.offers; MY_OFFERS = book.offers.filter(o => o.maker === me);
     pairNotice('#tr-notice', TP_ERR && TP_ERR + ' Not trading under these rules.', book.paused, 'USDT');
-  }
-  // both or neither: one with an older other would offer LUNC that are taken
-  if (room && room.lunc !== null) {
-    BAL = room.balance; COMMIT = room.lunc;
-    $('#tr-bal').textContent = amt(BAL, 6) + ' LUNC';
-    if (BAL_DOWN) { BAL_DOWN = false; say('#tr-status', ''); }
   }
   const on = o => !(Number(o.expires) <= now());
   BOOK = BOOK.filter(on); MY_OFFERS = MY_OFFERS.filter(on);

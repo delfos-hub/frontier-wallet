@@ -1003,6 +1003,27 @@ group('counter-audit E08: the seller\u2019s side');
     ok('#146 review 2: ' + (what === 'owed' ? 'the count' : 'the balance') + ' not read: the last two stay together', before === 5399900 && await w.tick() === before && w.E.M.view().BAL === 5400000000000n, String(w.max()));
     w.fail = {}; ok('...and both move together', await w.tick() === 4699900 && w.E.M.view().BAL === 5700000000000n, String(w.max()));
   }
+  // #146 review 3: read A has its figures, its list of offers comes late; read B publishes and is done before
+  for (const order of ['A last', 'B last']) for (const bList of [true, false]) {
+    w = market(); await w.on();
+    const lists = [], base = w.E.M.view; let nth = 0;
+    w.gate.book = new Promise(r => { lists.push(r); }); const a = w.E.M.bookTick(); await flush();
+    const freeA = lists[0]; ok('#146 review 3: A counted, its offers awaited', w.max() === 5399900);
+    if (!bList) w.fail.book = true;
+    w.gate.book = order === 'B last' ? new Promise(r => { lists.push(r); }) : null; w.offers = [mine()]; w.owed = L(3000000);
+    const b = w.E.M.bookTick(); await flush(); const mid = w.max(); w.fail = {};
+    if (order === 'A last') { await b; freeA(); await a; } else { freeA(); await a; await flush(); lists[1](); await b; } await flush();
+    ok('...' + order + (bList ? '' : ', the list of B failed') + ': Max stays at what B read', mid === 2399900 && w.max() === 2399900, mid + ' ' + w.max());
+  }
+  // the figures of A come after those of B
+  { w = market(); await w.on(); w.gate.bal = new Promise(r => { free = r; }); const a = w.E.M.bookTick(); await flush(); w.gate = {}; w.owed = L(3000000); w.offers = [mine()]; await w.tick();
+    w.owed = '0'; free(); await a; await flush(); ok('...the older figures themselves late: not taken', w.max() === 2399900, String(w.max())); }
+  // a confirmation left open while this happens: judged by B
+  { let goOn, wait; const signed = [];
+    w = market({ store: new Map([['fw:tron:addr:testnet:' + A, TA]]), signArbitrary: async () => { signed.push(1); return 'signed'; }, consent: async (t, l, p, run) => { wait = new Promise(r => { goOn = r; }); await wait; return run('m', () => {}); } });
+    await w.on(); await w.E.M.checkAddr(); w.E.P.el('tr-sell').value = '2600000'; w.E.P.el('tr-get').value = '104'; w.gate.book = new Promise(r => { free = r; }); const a = w.E.M.bookTick(); await flush(); w.gate = {};
+    const p = w.E.M.post(); await flush(); await flush(); const open = !!goOn; w.owed = L(3000000); w.offers = [mine()]; await w.tick(); free(); await a; await flush(); if (goOn) goOn(); await p.catch(() => {}); await flush();
+    ok('...an open confirmation for 2,600,000: refused, nothing is signed', open && !signed.length && w.max() === 2399900, JSON.stringify([open, signed.length, w.max(), w.E.P.el('tr-msg').textContent])); }
   // never read: nothing to go by
   for (const bad of ['503', 'other', 'text']) {
     w = market(bad === '503' ? {} : { committed: async maker => (bad === 'other' ? { maker: B, committed_lunc: '0' } : { maker, committed_lunc: 'x' }) }); if (bad === '503') w.fail.owed = true;

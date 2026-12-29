@@ -9,7 +9,12 @@
    after it, and the larger one is taken: a buyer answered in between has left the
    balance and is still in the first, an offer published in between is only in the
    second. So less may be offered for a moment, never more. One of them unread: null, and the screen
-   keeps the last two as they were, or shows no Max and publishes nothing. */
+   keeps the last two as they were, or shows no Max and publishes nothing.
+
+   n: the order the reads were asked for. A screen that has taken one never goes
+   back to an older one, which may only have waited for its list of offers
+   (#146 review 3). */
+let ASKED = 0;
 async function count(me, api){
   try {
     const d = await api('/committed?maker=' + encodeURIComponent(me));
@@ -17,7 +22,7 @@ async function count(me, api){
   } catch (e) { return null; }
 }
 export async function readRoom(me, api, readBalance){
-  const first = await count(me, api), b = await readBalance(), last = first === null ? null : await count(me, api);
-  return { me, balance: BigInt((b && b.balance && b.balance.amount) || '0'), lunc: last === null ? null : first > last ? first : last };
+  const n = ++ASKED, first = await count(me, api), b = await readBalance(), last = first === null ? null : await count(me, api);
+  return { n, me, balance: BigInt((b && b.balance && b.balance.amount) || '0'), lunc: last === null ? null : first > last ? first : last };
 }
 export const ROOM_TEXT = 'What this wallet can still offer could not be read, so no offer can be published yet. It is read again every half minute.';

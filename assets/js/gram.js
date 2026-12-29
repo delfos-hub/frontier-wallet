@@ -557,14 +557,15 @@ async function load(){
     const [book, takes, room] = await Promise.all([
       api('/offers').then(b => { takeBook(bookAsk, b); return b; }),
       takesRead,
-      me ? readRoom(me, api, () => balanceOf(me, 2)) : Promise.resolve({ me, balance: 0n, lunc: 0n })
+      // taken as soon as it is there: the list of offers may fail or come much later
+      me ? readRoom(me, api, () => balanceOf(me, 2)).then(r => { if (live()) setRoom(r); return r; }) : Promise.resolve(null)
     ]);
     // another wallet is open now, or a newer read started: what this one
     // learned about its own wallet's buyers is kept for that wallet, and
     // nothing of it is drawn on the screen of the wallet open now
     if (!live()) { if (me) takeTakes(me, ask, takes); return; }
     setPolicy(book.policy);
-    setRoom(room);
+    if (!room) { BAL = 0n; COMMIT = null; }
     const mine = (book.offers || []).filter(o => o.maker === me);
     LOADED_FOR = me;
     drawOffers(mine);
@@ -604,14 +605,13 @@ async function bookTick(){
   if (LOADED_FOR !== me) return load();
   const gen = LOAD_GEN, bookAsk = askBook();
   const still = () => gen === LOAD_GEN && !LOADING && addrOf() === me;
-  const [book, room] = await Promise.all([api('/offers').catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).catch(() => null)]);
+  const [book] = await Promise.all([api('/offers').catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).then(r => { if (still() && r.lunc !== null) setRoom(r); }).catch(() => {})]);
   if (!still()) return;
   if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
     if (book.policy) setPolicy(book.policy);                    // the pause notice with it
     MY_OFFERS = book.offers.filter(o => o.maker === me);
     BOOK = book.offers.filter(o => o.maker !== me);
   }
-  if (room && room.lunc !== null) setRoom(room);
   const on = o => !(Number(o.expires) <= now());
   BOOK = BOOK.filter(on);
   drawOffers(MY_OFFERS.filter(on));
@@ -622,9 +622,11 @@ setInterval(bookTick, 30000);
 // The balance and what it already backs, always from the same reads: one with an
 // older other would offer LUNC that are taken. COMMIT null: not known, so no Max
 // and no Publish.
-let COMMIT = null, LOADED_FOR = '';
+let COMMIT = null, LOADED_FOR = '', ROOM_N = 0;
 const balanceOf = (me, tries) => getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, tries);
 function setRoom(r){
+  if (r.n < ROOM_N) return;
+  ROOM_N = r.n;
   BAL = r.balance; COMMIT = r.lunc === null ? null : { me: r.me, lunc: r.lunc };
   $('#gx-bal').textContent = human(BAL, 6) + ' LUNC';
 }

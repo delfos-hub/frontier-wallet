@@ -26,13 +26,15 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 900 
 page.setDefaultTimeout(15000); page.on('pageerror', e => errors.push(e.message));
 await page.addInitScript(() => { try { localStorage.setItem('fw:tours', JSON.stringify({ off: true, seen: [] })); } catch (e) {} const si = window.setInterval; window.setInterval = (f, ms, ...a) => si(f, ms === 30000 ? 500 : ms, ...a); });
 const W = { offers: [mk('a1')], down: false, takesDown: false, takes: [], one: {}, paused: null, bal: '20000000000000', reads: 0, owed: '0', owedDown: false, asked: 0, posted: 0 };
-await page.route('**/*', route => {
+await page.route('**/*', async route => {
   const url = new URL(route.request().url()), p = url.pathname;
   if (url.origin === base) { const f = path.resolve(root, '.' + p); if (f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) return route.fulfill({ path: f }); }
   const json = o => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(o) });
   if (/htlc-offers-testnet/.test(url.host)) {
     if (route.request().method() === 'POST') { if (/offers$/.test(p)) W.posted++; return json({}); }
     if (p === '/committed') { W.asked++; return W.owedDown ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ maker: url.searchParams.get('maker'), committed_lunc: W.owed }); }
+    // one read of the offers kept back until it is let go (#146 review 3)
+    if ((p === '/tron/offers' || p === '/offers') && W.hold && !W.hold.taken) { const h = W.hold, was = JSON.stringify({ offers: W.offers }); h.taken = true; await h.go; return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
     if (p === '/tron/offers' || p === '/offers') { W.reads++; return W.down ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ offers: W.net && (p === '/offers') !== (W.net === 'GRAM') ? [] : W.offers }); }
     if (/^(\/tron)?\/offers\/./.test(p)) { const o = W.one[p.split('/').pop()] || W.offers.find(o => p.endsWith(o.id)); return o ? json(o) : route.fulfill({ status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }); }
     if (/takes$/.test(p) && url.searchParams.get('maker')) return W.takesDown ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ takes: p === '/takes' && W.net === 'GRAM' || p === '/tron/takes' && W.net === 'USDT' ? W.takes : [], stats: {} });
@@ -99,6 +101,15 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
   // the count goes up elsewhere, the balance too: one unread never mixes with the other
   W.owedDown = true; W.owed = '1000000000000'; W.bal = '5700000000000'; { const k = W.asked, s2 = new Set(); await until(async () => { s2.add(await max()); return W.asked > k + 3; }); ok('...never the new balance with the old count', s2.size === 1 && s2.has(full), [...s2].join()); }
   W.owedDown = false; ok('...then both together', await until(async () => Number(await max()) > 4500000 && Number(await max()) < 4700000), await max());
+  for (const listFails of [false, true]) {
+    // read A has its figures and waits for its offers; read B, begun later, is done before it
+    W.owed = '0'; W.bal = '5400000000000'; W.offers = [mk('b1')]; await until(async () => Number(await max()) > 5300000 || pre === 'tr' && Number(await max()) > 5200000);
+    let let_; W.hold = { go: new Promise(r => { let_ = r; }) }; await until(async () => W.hold.taken); await page.waitForTimeout(300);
+    W.down = listFails; W.owed = '3000000000000'; W.offers = [mk('b1'), own()];
+    const low = await until(async () => (await max()) === full), before = await max(); await page.waitForTimeout(200);
+    const all = new Set(); let_(); for (let i = 0; i < 6; i++) { all.add(await max()); await page.waitForTimeout(60); }
+    ok('#146 review 3: an older read that ends last' + (listFails ? ', the newer list of offers failed' : '') + ': Max stays at the newer figures', low && all.size === 1 && all.has(full), before + ' ' + [...all].join()); W.hold = null; W.down = false;
+  }
   {
     // nothing known from the first read on: no Publish (#146 review 2, case 3)
     W.owedDown = true; W.owed = '0'; W.bal = '5400000000000'; W.takes = []; W.offers = [mk('b1')];
