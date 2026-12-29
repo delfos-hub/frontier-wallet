@@ -85,7 +85,8 @@ const WORKER_MAIN = { tip_address: 'EQCJoQe2ZL8tMvcT4LUNzVYana45p1kFDr8upKfiN5qW
   min_deal: '5000000000', max_deal: '500000000000', max_open_takes_per_taker: 3 };
 const pinMain = new Function('NET', 'tonRaw', lift(src, 'function pinPolicy(p){') + '\nreturn pinPolicy;')(NETS.mainnet, tonRaw);
 ok('open, every deploy value filled', NETS.mainnet.ready === true && !/REPLACE_/.test(JSON.stringify(NETS.mainnet)));
-ok('the swap runs on mainnet', GRAM_NET === NETS.mainnet);
+// all but the USDT pair, while its team-only trial lasts (tests/usdttrial.mjs)
+ok('the swap runs on mainnet', GRAM_NET.name === 'mainnet' && Object.keys(NETS.mainnet).filter(k => k !== 'tron').every(k => GRAM_NET[k] === NETS.mainnet[k]));
 ok('the mainnet Worker\u2019s rules are accepted as published', (() => { try { const r = pinMain(WORKER_MAIN); return r.tax_bps === 150 && r.fee_bps === 30; } catch (e) { return false; } })());
 ok('the mainnet Worker on another fee address is refused', (() => { try { pinMain(Object.assign({}, WORKER_MAIN, { tip_address: WORKER.tip_address })); return false; } catch (e) { return /fee address/.test(e.message); } })());
 ok('no Mini App return on mainnet (the swap runs on the web)', !NETS.mainnet.twaReturnUrl);
