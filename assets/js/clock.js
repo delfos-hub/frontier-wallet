@@ -34,10 +34,13 @@
    much hides it. So the last check of a claim close to its limit wants a second
    chain read with the first, saying the same time to within fifteen seconds (ALONE;
    issue 141). Two chains can still be late alike, and then agree on a time that is
-   past (issue 143). So the same check also wants a time that no block gives: the
-   offers service's own clock, asked at that moment (REF). It never replaces the
-   chains, and no majority decides: the latest of all the times read counts, and
-   without a fresh answer the claim is held.
+   past (issue 143). So every claim also wants a time that no block gives: the
+   offers service's own clock, asked at that moment (REF), however far the limit
+   looks: how far it looks is the very thing to check (#147 review). It never
+   replaces the chains, and no majority decides: the latest of all the times read
+   counts. Without a fresh answer the claim is held, unless the limit looks more
+   than an hour away (REF_FAR): the buyer's own claim is there for when the service
+   does not answer, and must not depend on it with hours left.
    Until a read finds CAP again, or two of them twenty seconds apart agree, nothing
    is claimed close to a limit either (unsure).
 
@@ -109,20 +112,18 @@ export const unsure = limit => (BROKE || (LAST !== null && !still(LAST, drift())
 // read somewhere in between, so all of it counts against a claim. An answer that is
 // slow, or behind a block already read, is not a time to go by.
 let REF = null;
-export const REF_WAIT = 4;
+export const REF_WAIT = 4, REF_FAR = 3600;
 export function setRef(t, took){
   REF = null;
-  if (!Number.isFinite(t) || !(took >= 0 && took <= REF_WAIT + 1)) return;
+  if (!Number.isFinite(t) || !(took >= 0 && took <= REF_WAIT)) return;
   const at = t + took - timer() / 1000;
   if (PAST !== null && at < PAST - 1) return;
   REF = at;
 }
 export const pageTimer = () => timer() / 1000;
 const latest = () => (REF === null ? now() : Math.max(now(), REF + timer() / 1000));
-// close enough to the limit for these checks to count
-export const close = limit => near(limit);
-export const refless = limit => REF === null && near(limit);
-export const refLate = limit => near(limit) && REF !== null && REF + timer() / 1000 >= Number(limit);
+export const refless = limit => REF === null && Number(limit) - now() <= REF_FAR;
+export const refLate = limit => REF !== null && REF + timer() / 1000 >= Number(limit);
 export const REF_TEXT = 'the time left could not be confirmed by the offers service.';
 export const ALONE_TEXT = 'the time left could not be confirmed by a second chain.';
 // what a claim that is held says: why, and how long there is to try again (#142
@@ -133,7 +134,8 @@ export const heldText = (why, limit) => {
 };
 // the same check: true when no second chain confirms the time, this close to the limit
 export const alone = limit => ALONE && near(limit);
-const near = limit => Math.abs(Number(limit) - now()) <= SKEW_MAX + SKEW_MIN;
+// by the latest time known: the service's too, once it answered (#147 review)
+const near = limit => Math.abs(Number(limit) - latest()) <= SKEW_MAX + SKEW_MIN;
 // [the correction, whether the time is settled, whether to read again soon]
 function weigh(s, at, tron){
   if (!Number.isFinite(s)) { SEEN = SHOWN = null; return [0, true]; }

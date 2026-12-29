@@ -12,7 +12,7 @@ const file = f => fs.readFileSync(path.resolve('assets/js', f), 'utf8');
 function device(off){
   let chain = 1000000, slept = 0;
   const D = class extends Date { static now(){ return (chain + off) * 1000; } };
-  const C = new Function('Date', 'performance', file('clock.js').replace(/^export /mg, '') + '\nreturn { now, deviceNow, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed, setRef, REF_WAIT, REF_TEXT, pageTimer, close, refless, refLate };')(D, { now: () => (chain - slept) * 1000 });
+  const C = new Function('Date', 'performance', file('clock.js').replace(/^export /mg, '') + '\nreturn { now, deviceNow, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed, setRef, REF_WAIT, REF_TEXT, pageTimer, refless, refLate };')(D, { now: () => (chain - slept) * 1000 });
   return { C, D, timer: { now: () => (chain - slept) * 1000 }, at: s => { chain = 1000000 + s; }, wait: s => { chain += s; }, sleep: s => { chain += s; slept += s; }, set: to => { off = to; }, chain: () => chain, read: (block = chain) => C.setSkew(C.deviceNow() - block, C.deviceNow()) };
 }
 
@@ -263,7 +263,7 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
       // the second chain: Tron, or TON where there is no Tron to ask, for a claim in a GRAM deal
       // the offers service's clock (issue 143): `ref`, how far behind it is, null when it does not
       // answer; `took`, how long it takes; `kept`, an answer to another question
-      fetch: async u => { if (/^worker\/time\?n=/.test(u)) { asks.push(end - d.chain()); if (lag.ref === null) throw new Error('down'); const at = d.chain() - (lag.ref || 0); d.wait(lag.took || 0); return { json: async () => ({ n: lag.kept ? 'ab'.repeat(12) : u.split('n=')[1], time_ms: at * 1000 }) }; }
+      fetch: async u => { if (/^worker\/time\?n=/.test(u)) { asks.push(end - d.chain()); if (lag.ref === null) throw new Error('down'); const at = d.chain() - (lag.ref || 0); d.wait(lag.took || 0); return { ok: !lag.status, json: async () => ({ n: lag.kept ? 'ab'.repeat(12) : u.split('n=')[1], time_ms: at * 1000 }) }; }
         if (lag.tron === null) throw new Error('down'); if (/getAddressInformation/.test(u)) { return { status: 200, json: async () => ({ result: { sync_utime: d.chain() - lag.tron } }) }; } return { json: async () => ({ block_header: { raw_data: { timestamp: (d.chain() - lag.tron) * 1000 } } }) }; },
       AbortController, setTimeout, clearTimeout,
       CLAIM_MARGIN: margin, CLAIM_FEE_MAX: 1000, human: String, amt: String, short: String, addrOf: () => 'me', canSign: () => true,
@@ -342,12 +342,34 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
       const good = { terra: 2, tron: 1 };
       r = await attempt(coin, 0, margin, need + 50, tron, good, good);
       ok(name + ', issue 143: all on time, ' + (need + 28) + ' s left: the claim goes, the service asked before the fee and before the signature', r.sent.length === 1 && r.asks.length === 2, JSON.stringify(r));
-      for (const [what, bad] of [['does not answer', { ref: null }], ['answers another question', { kept: true }], ['is behind the blocks', { ref: 30 }], ['takes 6 s', { took: 6 }]]) {
+      for (const [what, bad] of [['does not answer', { ref: null }], ['answers another question', { kept: true }], ['is behind the blocks', { ref: 30 }], ['takes 6 s', { took: 6 }], ['takes 4.5 s', { took: 4.5 }], ['answers with an error that carries the word and a time', { status: 500 }]]) {
         r = await attempt(coin, 0, margin, need + 70, tron, good, Object.assign({}, good, bad));
         ok(name + ', ...the service ' + what + ': held, and it says why', !r.sent.length && /could not be confirmed by the offers service\. Nothing was signed\. Try again now: about/.test(r.said), JSON.stringify(r));
       }
-      r = await attempt(coin, 0, margin, need + 180, tron, good, Object.assign({ ref: null }, good));
-      ok(name + ', ...far from the limit it is not asked: the claim goes', r.sent.length === 1 && r.asks.length === 0, JSON.stringify(r));
+      // #147 review: how far the limit looks does not decide whether the service is asked. A
+      // device 20 s slow and both chains 140 s late: 136 s and 135 s to go, as the page sees it
+      const stale = { terra: 140, tron: 140 };
+      for (const open of [18, 17]) {
+        const w = name + ', #147 review: a device 20 s slow, both chains 140 s late, ' + (need + open - 22) + ' s left at the signature';
+        r = await attempt(coin, -20, margin, need + open, tron, stale, stale);
+        ok(w + ': the service is asked, nothing is sent', !r.sent.length && r.asks.length === 1 && /too close/.test(r.said), JSON.stringify(r));
+        r = await attempt(coin, -20, margin, need + open, tron, stale, Object.assign({ ref: null }, stale));
+        ok(w + ', the service does not answer: held', !r.sent.length && /offers service/.test(r.said), JSON.stringify(r));
+      }
+      const early = [];
+      for (const off of [-119, -60, -20, 0]) for (const age of [0, 60, 120, 139]) for (let open = -10; open <= 21; open++) {
+        if (age + off > 120) continue;
+        const l = { terra: age, tron: age };
+        r = await attempt(coin, off, margin, need + open, tron, l, l);
+        if (r.sent.length) early.push([off, age, open].join('/'));
+      }
+      ok(name + ', ...every second around the limit, devices slow and chains late: never sent under it', !early.length, early.slice(0, 4).join(' | '));
+      r = await attempt(coin, 0, margin, need + 3500, tron, good, Object.assign({ ref: null }, good));
+      ok(name + ', ...no answer, under an hour to the limit: held', !r.sent.length && /offers service/.test(r.said), JSON.stringify(r));
+      r = await attempt(coin, 0, margin, need + 3700, tron, good, Object.assign({ ref: null }, good));
+      ok(name + ', ...no answer, more than an hour to the limit: asked twice, and the claim goes', r.sent.length === 1 && r.asks.length === 2, JSON.stringify(r));
+      r = await attempt(coin, 0, margin, need + 3700, tron, good, good);
+      ok(name + ', ...answered, more than an hour to the limit: the claim goes', r.sent.length === 1 && r.asks.length === 2, JSON.stringify(r));
       r = await attempt(coin, 0, margin, need + 25, tron, good, Object.assign({ took: 3 }, good));
       ok(name + ', ...the time of its answer counts: 3 s left when asked, 3 s to answer: nothing is sent', !r.sent.length && /too close/.test(r.said), JSON.stringify(r));
       r = await attempt(coin, 0, margin, need + 50, tron, good, good, 0, 0, null, null, false, null, { terra: 2, tron: 1, ref: null });

@@ -14,7 +14,7 @@
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
-import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed, setRef, REF_WAIT, REF_TEXT, pageTimer, close, refless, refLate } from './clock.js';
+import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed, setRef, REF_WAIT, REF_TEXT, pageTimer, refless, refLate } from './clock.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -1389,16 +1389,14 @@ let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300;
 const CLOCK_TOL = 120;
 // this device against the latest Tron block, a clock that does not depend on
 // Terra: it tells a device that is off from a Terra node that is late (clock.js)
-// The offers service's own clock, for the last check of a claim close to its limit
-// (clock.js, REF). The answer carries back the word sent with the question, so that
+// The offers service's own clock, for the last check of a claim (clock.js, REF). The answer carries back the word sent with the question, so that
 // one kept somewhere on the way, for another question, is not taken for it.
-async function readRef(limit){
+async function readRef(){
   setRef(null);
-  if (!close(limit)) return;
   const word = Array.from(crypto.getRandomValues(new Uint8Array(12)), x => x.toString(16).padStart(2, '0')).join('');
   const c = new AbortController(), t = setTimeout(() => c.abort(), REF_WAIT * 1000), from = pageTimer(), at = Date.now();
   try {
-    const d = await (await fetch(NET.worker + '/time?n=' + word, { cache: 'no-store', signal: c.signal })).json();
+    const r = await fetch(NET.worker + '/time?n=' + word, { cache: 'no-store', signal: c.signal }), d = r.ok ? await r.json() : null;
     // the device's clock beside the timer: the longer one, as the timer stands still in a sleep
     if (d && d.n === word) setRef(Number(d.time_ms) / 1000, Math.max(pageTimer() - from, (Date.now() - at) / 1000));
   } catch (e) {} finally { clearTimeout(t); }
@@ -2401,7 +2399,7 @@ async function selfClaim(id){
         const lastCheck = async () => {
           const end = Number(l.timeout) - CLAIM_MARGIN / 2, clk = await clockProblem(true, id);
           if (clk) throw new Error(clockHeld(clk, end));
-          await readRef(end);
+          await readRef();
           if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
           const over = 'too close to the end of the seller\u2019s lock to claim safely now. Nothing was signed.';
           if (Number(l.timeout) - now() < CLAIM_MARGIN / 2) throw new Error(over);

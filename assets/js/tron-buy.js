@@ -1461,7 +1461,7 @@ async function selfClaim(me, id, btn){
         const lastCheck = async () => {
           const clk = await clockProblem(true);
           if (clk) throw new Error(clockHeld(clk, l ? Number(l.timeout) - CLAIM_MARGIN / 2 : 0));
-          if (l) await readRef(Number(l.timeout) - CLAIM_MARGIN / 2);
+          if (l) await readRef();
           if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
           const late = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
           if (late.length) throw new Error(late.join('; ') + '. Nothing was signed.');
