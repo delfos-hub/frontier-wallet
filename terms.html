@@ -214,8 +214,8 @@ least 30 minutes; once its USDT lock is found on Tron, the offers service
 checks it and, if the offer can still take it, records the acceptance and
 notifies the seller, even if the buyer has closed Frontier.</p>
 <p><strong>A registration does not reserve LUNC.</strong> Several buyers
-may register for the same part of an offer, and the first valid lock found
-takes it. A buy that was registered and paid can therefore still be
+may register for the same part of an offer. Only a successful reservation
+by the offers service secures that amount. A buy that was registered and paid can therefore still be
 refused, for example because the rest of the offer was sold meanwhile. The
 USDT and the service fee of a refused buy stay locked until the USDT lock
 expires, about 31 hours after payment, and are then refunded. The TRX
@@ -418,14 +418,16 @@ the relayer relies on it not to disclose that secret without claiming
 the LUNC. As a fallback, if the relayer has not claimed within a few
 minutes, the buyer can claim the LUNC from the wallet. This requires the
 PIN and a small amount of LUNC for network gas, and is possible only
-while more than 30 minutes are left on the seller’s lock. Frontier reads
-the time from the clock of the offers service before it signs such a
-claim, and in the last minutes before that limit from two networks as
-well. The claim is held if the two networks do not both confirm the time
-in those last minutes. It is also held if the offers service gives no
-reliable answer, except when more than an hour is left before the limit
-and two networks confirm the time. The buyer may then have to try again,
-and may no longer be able to claim in Frontier.</p>
+while more than 30 minutes are left on the seller’s lock: this is the
+safety limit. Frontier attempts to contact the offers service, for its
+clock, before every claim made by the buyer by hand. In the last minutes
+before the safety limit two networks have to confirm the time as well.
+Without a usable reply of the offers service, Frontier goes on only if
+more than one hour is left before the safety limit, which is over
+90 minutes before the seller’s lock expires, two networks read at that
+moment agree on the time, and no earlier reliable reading of the same
+attempt contradicts it. Otherwise the claim is held: the buyer may have
+to try again, and may no longer be able to claim in Frontier.</p>
 <p><strong>Configured endpoint.</strong> Frontier communicates only with
 the relayer endpoint built into the application.</p>
 <h2 id="7-refunds-and-recovery">7. Refunds and recovery</h2>
