@@ -1436,22 +1436,41 @@ async function blockSkew(){
 // in clock.js; #140 review 6). When it should be and nothing proves it yet, the
 // chains are asked, every ten seconds at most, and the screens drawn again.
 // tonLock: the GRAM lock itself, whose chain also tells the time, for when Terra
-// does not answer.
+// does not answer. One lock is read at a time, in turn: one that cannot be read
+// never keeps another from telling the time (#140 review 7), and any of them
+// tells it for all.
 let PAST_ASKED = null;
+const PENDING = new Map();             // tonLock -> { limit, seen, asked }: over by the clock, not proven yet
 function lockOver(limit, tonLock){
-  if (passed(limit)) return true;
+  if (passed(limit)) { if (tonLock) PENDING.delete(tonLock); return true; }
+  if (now() < Number(limit)) return false;
   const t = performance.now();
-  if (now() >= Number(limit) && (PAST_ASKED === null || t - PAST_ASKED > 9000)) {
+  if (tonLock) PENDING.set(tonLock, Object.assign({ asked: -1 }, PENDING.get(tonLock), { limit, seen: t }));
+  if (PAST_ASKED === null || t - PAST_ASKED > 9000) {
     PAST_ASKED = t;
-    provenOver(limit, tonLock).then(yes => { if (yes) document.dispatchEvent(new CustomEvent('frontier:clock')); });
+    askTime([limit]).catch(() => {});
   }
   return false;
+}
+async function askTime(limits){
+  try { await chainSkew(true); } catch (e) {}
+  // the whole list is drawn by now. A lock no screen asked for in a minute is gone
+  // from them: refunded, or another wallet's
+  const t = performance.now();
+  for (const [id, x] of PENDING) if (t - x.seen > 60000) PENDING.delete(id);
+  limits = limits.concat([...PENDING.values()].map(x => x.limit));
+  const next = [...PENDING].filter(([, x]) => !passed(x.limit)).sort((a, b) => a[1].asked - b[1].asked)[0];
+  if (next) { next[1].asked = t; await tonTime(next[0]); }
+  if (limits.some(passed)) document.dispatchEvent(new CustomEvent('frontier:clock'));
+}
+async function tonTime(id){
+  try { sawBlock((await readLock(NET.tonApi, id, NET.tonCodeHash)).chainTime || NaN); } catch (e) {}
 }
 // the same, asked now: before anything is signed or sent
 async function provenOver(limit, tonLock){
   if (passed(limit)) return true;
   try { await chainSkew(true); } catch (e) {}
-  if (!passed(limit) && tonLock) try { sawBlock((await readLock(NET.tonApi, tonLock, NET.tonCodeHash)).chainTime || NaN); } catch (e) {}
+  if (!passed(limit) && tonLock) await tonTime(tonLock);
   return passed(limit);
 }
 const NOT_OVER = 'The lock has not ended yet by the chain\u2019s time, so nothing was sent. Try again in a minute.';

@@ -349,11 +349,11 @@ group('#140 review 6: a refund is offered and sent only once a block proves the 
   const g = file('gram.js'), tb = file('tron-buy.js');
   const cut = (src, h) => { const i = src.indexOf(h); if (i < 0) throw new Error('not found: ' + h); return src.slice(i, src.indexOf('\n}', i) + 2); };
   const row = (src, h) => { const i = src.indexOf(h); if (i < 0) throw new Error('not found: ' + h); return src.slice(i, src.indexOf('\n', i)); };
-  const gram = ['async function tronSkew(', 'function chainSkew(', 'async function readSkew(', 'async function blockSkew(', 'function lockOver(', 'async function provenOver(', 'function refundBtn(', 'function buyLine(', 'async function onRefund('].map(h => cut(g, h)).join('\n');
+  const gram = ['async function tronSkew(', 'function chainSkew(', 'async function readSkew(', 'async function blockSkew(', 'function lockOver(', 'async function askTime(', 'async function tonTime(', 'async function provenOver(', 'function refundBtn(', 'function buyLine(', 'async function onRefund('].map(h => cut(g, h)).join('\n');
   const usdt = row(tb, 'const refundOver =') + '\n' + cut(tb, 'async function lockEnded(') + '\n' + cut(tb, 'async function refund(');
   // a purchase nobody answered. age: how old the block each chain serves is, null when it does not answer
   const deal = (off, tron, limit) => {
-    const d = device(off), sent = [], said = [], drawn = []; const age = { terra: 0, tron: 0, ton: null };
+    const d = device(off), sent = [], said = [], drawn = [], asked = []; const age = { terra: 0, tron: 0, ton: null };
     const rec = { x: { stage: 'unanswered', timeout: limit(d), created: 0, terms: { timeout: limit(d), refund_to: 'T' } } };
     const w = { address: 'T', name: 'TronLink' };
     const env = {
@@ -361,17 +361,17 @@ group('#140 review 6: a refund is offered and sent only once a block proves the 
       NET: { lcd: 'lcd', tonApi: 'ton', tron: tron ? { api: 'tron' } : undefined },
       getJSON: async () => { if (age.terra === null) throw new Error('down'); return { block: { header: { time: new Date((d.chain() - age.terra) * 1000).toISOString() } } }; },
       fetch: async u => { if (u === 'ton/sendBoc') { sent.push(d.chain()); return { json: async () => ({ ok: true }) }; } if (age.tron === null) throw new Error('down'); return { json: async () => ({ block_header: { raw_data: { timestamp: (d.chain() - age.tron) * 1000 } } }) }; },
-      readLock: async () => { if (age.ton === null) throw new Error('down'); return { chainTime: d.chain() - age.ton }; },
+      readLock: async (_, id) => { asked.push(id); if (age.each) return age.each(id); if (age.ton === null) throw new Error('down'); return { chainTime: d.chain() - age.ton }; },
       TIME_TEXT: 'CHECKING', POLICY: null, KEEP_OPEN: '', esc: String, left: s => s + ' s', refundMessage: String, short: String, buys: () => rec, buysOf: () => rec, addrOf: () => 'me',
       saveBuyOf: (me, id, x) => Object.assign(rec.x, x), drawBuys(){}, watchBuys(){}, say: (_, m) => { if (m) said.push(m); },
       TW: { current: () => w }, ASKED: new Map(), asking: () => false, alive: () => true, holdRefund: async () => ({ lost: () => false, release(){} }), endOf: async () => 'open', closing: () => null, OVER: [], LOCKED: '', ELSEWHERE: '', CONFIRMS: '', CLOSED: '', BACK_OR: () => 'closed',
       TX: { SIG: {}, encodeTerms: async () => '' }, htlcOf: () => 'h', REFUND_LIMIT: 1, refundAgain: () => ({}),
       call: async (_, o, keep) => { o.ready(0); sent.push(d.chain()); keep('tx', {}); },
     };
-    const M = new Function(...Object.keys(env), 'let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300, CHAIN_READ = null, PAST_ASKED = null, LOCKS = 0;\n' + row(g, 'const NOT_OVER =') + '\n' + gram + '\n' + usdt
-      + '\nreturn { chainSkew, refundBtn, buyLine, onRefund, refundOver, refund, lockEnded };')(...Object.values(env));
+    const M = new Function(...Object.keys(env), 'let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300, CHAIN_READ = null, PAST_ASKED = null, LOCKS = 0;\n' + row(g, 'const NOT_OVER =') + '\n' + row(g, 'const PENDING =') + '\n' + gram + '\n' + usdt
+      + '\nreturn { lockOver, chainSkew, refundBtn, buyLine, onRefund, refundOver, refund, lockEnded };')(...Object.values(env));
     const btn = { dataset: { id: 'x' }, disabled: false };
-    return { d, age, rec, sent, said, drawn, M,
+    return { d, age, rec, asked, sent, said, drawn, M,
       shown: coin => (coin === 'GRAM' ? /<button/.test(M.refundBtn('x', rec.x)) : M.refundOver(rec.x)),
       // pressed whatever the screen shows: a list drawn before, a second window
       press: coin => (coin === 'GRAM' ? M.onRefund({ target: { closest: () => btn } }) : M.refund('me', 'x', btn, 'T')) };
@@ -431,6 +431,36 @@ group('#140 review 6: a refund is offered and sent only once a block proves the 
     const E = deal(0, false, d => d.chain() + 5); E.age.terra = null; E.age.ton = 3;
     await E.press('GRAM');
     ok('...and only the end', !E.sent.length && /not ended yet/.test(E.said.join()), E.said.join());
+  }
+  // #140 review 7: Terra down, several purchases past their end, one whose TON lock cannot be read
+  const tick = () => new Promise(r => setTimeout(r, 2));
+  for (const [how, fail] of [['its read fails', () => { throw new Error('down'); }], ['its read gives no time', () => ({ state: 'none' })]]) for (const newest of [true, false]) for (const extra of [false, true]) {
+    const D = deal(0, false, d => d.chain() + 1e6), { d, M, age } = D, dead = extra ? ['A', 'C'] : ['A'];
+    age.terra = null; age.each = id => (dead.includes(id) ? fail() : { chainTime: d.chain() - 3 });
+    const over = { A: d.chain() - 10, C: d.chain() - 50, B: d.chain() - 100 }, list = (newest ? [...dead, 'B'] : ['B', ...dead]).map(id => [id, { stage: 'unanswered', timeout: over[id] }]);
+    let at = null, most = 0;
+    for (let i = 0; i < 7; i++) {
+      const before = D.asked.length;
+      // the home card and a sale ask as well, without a TON lock of their own
+      if (extra) M.lockOver(over.A);
+      const html = list.map(([id, b]) => M.refundBtn(id, b));
+      await tick(); most = Math.max(most, D.asked.length - before);
+      if (at === null && /<button/.test(html[list.findIndex(([id]) => id === 'B')])) at = i;
+      d.wait(10);
+    }
+    ok(how + ', ' + (newest ? 'drawn first' : 'drawn last') + (extra ? ', another like it' : '') + ': the readable one gives the time, its button is there by the ' + (dead.length + 2) + 'th look, one read at a time',
+      at !== null && at <= dead.length + 1 && most <= 1 && D.asked.includes('B'), at + ' ' + most + ' ' + D.asked);
+  }
+  {
+    const D = deal(0, false, d => d.chain() - 10), { d, M, age } = D; age.terra = null; age.each = () => { throw new Error('down'); };
+    const list = ['A', 'B', 'C'].map(id => [id, { stage: 'unanswered', timeout: d.chain() - 10 }]); let shown = false;
+    for (let i = 0; i < 60; i++) { for (const [id, b] of list) shown = /<button/.test(M.refundBtn(id, b)) || shown; await tick(); d.wait(5); }
+    const n = id => D.asked.filter(x => x === id).length;
+    ok('no lock readable: no button, each one asked in turn, a read every ten seconds at most', !shown && D.asked.length <= 31 && Math.max(n('A'), n('B'), n('C')) - Math.min(n('A'), n('B'), n('C')) <= 1, D.asked.length + ' ' + D.asked);
+    // two of them gone from the screens: no longer read
+    const left = list.slice(0, 1); for (let i = 0; i < 14; i++) { M.refundBtn(...left[0]); await tick(); d.wait(10); }
+    D.asked.length = 0; for (let i = 0; i < 3; i++) { M.refundBtn(...left[0]); await tick(); d.wait(10); }
+    ok('a purchase no longer on a screen is not read', D.asked.length === 3 && D.asked.every(x => x === 'A'), D.asked.join());
   }
   {
     const d = device(0);
