@@ -14,7 +14,7 @@
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
-import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed, setRef, REF_WAIT, REF_TEXT, pageTimer, refless, refLate } from './clock.js';
+import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed, newRef, setRef, REF_WAIT, REF_TEXT, pageTimer, refless, refLate } from './clock.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -1409,7 +1409,7 @@ function heldBy(limit, over){
   if (alone(limit)) return heldText(ALONE_TEXT, limit);      // (issue 141)
   return refless(limit) ? heldText(REF_TEXT, limit) : '';      // (issue 143)
 }
-export { readRef, heldBy };
+export { newRef, readRef, heldBy };
 async function tronSkew(){
   if (!NET.tron) return null;
   try {
@@ -2407,6 +2407,7 @@ async function selfClaim(id){
           const held = heldBy(end, over);
           if (held) throw new Error(held);
         };
+        newRef();
         await lastCheck();
         let r;
         try { r = await sendSwap(me, [step], m, NET, '', fee, undefined, lastCheck); }

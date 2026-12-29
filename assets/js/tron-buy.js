@@ -29,7 +29,7 @@ import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
-  clockProblem, clockHeld, readRef, heldBy, chainSkew, lockOver, provenOver, NOT_OVER } from './gram.js';
+  clockProblem, clockHeld, newRef, readRef, heldBy, chainSkew, lockOver, provenOver, NOT_OVER } from './gram.js';
 import { now, doubt, passed } from './clock.js';
 import { pinTronPolicy, lockState, solidLockState, dealRange, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
@@ -1467,6 +1467,7 @@ async function selfClaim(me, id, btn){
           if (late.length) throw new Error(late.join('; ') + '. Nothing was signed.');
           timeKnown();
         };
+        newRef();
         await lastCheck();
         let s2;
         try { s2 = await sendSwap(me, [step], m, NET, '', fee, undefined, lastCheck); }

@@ -38,9 +38,11 @@
    offers service's own clock, asked at that moment (REF), however far the limit
    looks: how far it looks is the very thing to check (#147 review). It never
    replaces the chains, and no majority decides: the latest of all the times read
-   counts. Without a fresh answer the claim is held, unless the limit looks more
-   than an hour away (REF_FAR): the buyer's own claim is there for when the service
-   does not answer, and must not depend on it with hours left.
+   counts, those the service gave earlier in the same attempt included (#147 review
+   2). Without a fresh answer the claim is held, except when by that latest time the
+   limit is more than an hour away (REF_FAR) and two chains, read now, agree: the
+   buyer's own claim is there for when the service does not answer, and must not
+   depend on it with hours left.
    Until a read finds CAP again, or two of them twenty seconds apart agree, nothing
    is claimed close to a limit either (unsure).
 
@@ -107,23 +109,32 @@ export const UNSURE_TEXT = 'this device slept, or its clock was changed, and the
 // for the last check of a claim: true when the time is not known well enough for
 // this limit, since the device slept or its clock was set, even a moment ago
 export const unsure = limit => (BROKE || (LAST !== null && !still(LAST, drift()))) && near(limit);
-// REF: the latest it can be now by the offers service's clock, less the page's
-// timer. `t` is its time, in seconds, and `took` how long the answer took: it was
+// REF: the latest it can be now by the offers service's clock. `t` is its time, in seconds, and `took` how long the answer took: it was
 // read somewhere in between, so all of it counts against a claim. An answer that is
-// slow, or behind a block already read, is not a time to go by.
-let REF = null;
+// slow, or behind a block already read, is not a time to go by, nor is one behind
+// what the service itself said before (REF_LOW: that answer's time, nothing added).
+// REF is kept from the first check of an attempt to its last (newRef starts one);
+// Both move on by the page's timer or the device's clock, whichever counted more
+// since: the timer stands still in a sleep.
+// FRESH: the question asked last was answered.
+let REF = null, REF_LOW = null, FRESH = false;
+const mark = t => ({ timer: t - timer() / 1000, clock: t - Date.now() / 1000 });
+const since = m => Math.max(m.timer + timer() / 1000, m.clock + Date.now() / 1000);
+export function newRef(){ REF = REF_LOW = null; FRESH = false; }
 export const REF_WAIT = 4, REF_FAR = 3600;
 export function setRef(t, took){
-  REF = null;
+  FRESH = false;
   if (!Number.isFinite(t) || !(took >= 0 && took <= REF_WAIT)) return;
-  const at = t + took - timer() / 1000;
-  if (PAST !== null && at < PAST - 1) return;
-  REF = at;
+  const at = t + took;
+  if ((PAST !== null && at < PAST + timer() / 1000 - 1) || (REF_LOW && at < since(REF_LOW) - 1)) return;
+  REF = mark(REF ? Math.max(since(REF), at) : at); REF_LOW = mark(REF_LOW ? Math.max(since(REF_LOW), t) : t);
+  FRESH = true;
 }
 export const pageTimer = () => timer() / 1000;
-const latest = () => (REF === null ? now() : Math.max(now(), REF + timer() / 1000));
-export const refless = limit => REF === null && Number(limit) - now() <= REF_FAR;
-export const refLate = limit => REF !== null && REF + timer() / 1000 >= Number(limit);
+// the latest it can be by all that is known: the page's own time, the service's, the blocks'
+const latest = () => Math.max(now(), REF ? since(REF) : 0, PAST === null ? 0 : PAST + timer() / 1000);
+export const refless = limit => !FRESH && (ALONE || Number(limit) - latest() <= REF_FAR);
+export const refLate = limit => latest() >= Number(limit);
 export const REF_TEXT = 'the time left could not be confirmed by the offers service.';
 export const ALONE_TEXT = 'the time left could not be confirmed by a second chain.';
 // what a claim that is held says: why, and how long there is to try again (#142
