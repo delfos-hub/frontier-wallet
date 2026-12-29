@@ -94,6 +94,12 @@ ok('a frozen recipient still receives; a frozen contract or a USDT pause blocks 
 ok('a failed fee transfer never blocks the seller', /the seller is still paid and the fee stays in the contract/.test(page));
 ok('the network fee depends on whether the receivers hold USDT, and a rise is shown first', /already hold USDT, and shown before signing; if it rises before the\s+buyer signs, the new amount is shown again first/.test(page));
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+// the rules agreed in widgets#89 (audit E12, B09, B10, B13, B14)
+ok('the burn tax is taken once, when the LUNC leaves the contract: never "again"', !/burn tax again|charges again/.test(page) && /takes the burn tax once, when the LUNC leaves the contract/.test(page.replace(/\s+/g, ' ')) && /takes it once, when the LUNC leaves the contract/.test(page.replace(/\s+/g, ' ')));
+ok('an amount above the terms: paid as locked, not returned; all of it back in a refund', /the excess is not returned\. If the lock is refunded, all of it returns to the party that locked it/.test(page.replace(/\s+/g, ' ')));
+ok('the buyer’s own claim: until 30 minutes before the lock ends, the time confirmed by two networks', /until 30 minutes before the seller’s lock expires/.test(page.replace(/\s+/g, ' ')) && /confirmed by two networks/.test(page.replace(/\s+/g, ' ')));
+ok('the seller’s own claim of the USDT, and what happens without it', /"Claim it yourself", which works with TronLink and without the relayer/.test(page.replace(/\s+/g, ' ')) && /can be refunded to the buyer even though the buyer has the LUNC/.test(page.replace(/\s+/g, ' ')));
+ok('no pointer to the Telegram bot as the wallet', !/Frontier Wallet bot/.test(page));
 ok('the sheet, its accept button and the link are in index.html', ['id="gx-terms"', 'id="gx-terms-ok"', 'id="gx-terms-link"', 'id="gx-terms-full"'].every(x => html.includes(x)));
 ok('both the offer and the buy wait for the terms', (src.match(/await needTerms\(\)/g) || []).length === 2);
 
