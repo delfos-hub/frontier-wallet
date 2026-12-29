@@ -91,7 +91,7 @@ group('texts (E1, E2, 5, 9)');
      /cannot accept offers on either pair for 7 days\s+after that lock expired/.test(terms) && /may ask a team member to lift the\s+hold/.test(terms) &&
      /refused or not given, including\s+because the offer had ended/.test(terms));
   ok('Terms: on a phone the wallet stays on screen', /On a phone, including inside Telegram, the\s+wallet must stay on screen/.test(terms));
-  ok('Terms: the refund pays the burn tax again', /charges the burn tax again/.test(terms));
+  ok('Terms: a refund of the LUNC pays the burn tax, once', /takes the burn tax once, when the LUNC leaves the contract/.test(terms.replace(/\s+/g, ' ')) && /takes the burn tax from the refunded LUNC/.test(terms.replace(/\s+/g, ' ')));
   ok('Terms: late responses are checked, not ignored', !/does not process that/.test(terms));
 }
 group('from the first mainnet buy');
