@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="noindex">
+<title>Frontier - claim your USDT yourself</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<style>
+:root{--bg:#0b0d17;--card:#141828;--text:#e8eaf5;--muted:#9aa0bd;--line:#262c45;--accent:#7c8cff;--on:#0b0d17}
+@media (prefers-color-scheme: light){:root{--bg:#f6f7fb;--card:#fff;--text:#161a2c;--muted:#5d6380;--line:#d5d9ea;--accent:#4b5bdc;--on:#fff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:32px 16px 48px}
+main{max-width:620px;margin:0 auto}
+h1{font-size:24px;line-height:1.25;margin:0 0 8px}
+p{margin:0 0 14px}
+#net,dt,label{color:var(--muted);font-size:14px}
+form{display:flex;gap:10px;align-items:end;margin:24px 0 16px}
+label{flex:1}
+input{display:block;width:100%;margin-top:6px;padding:11px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text);font:inherit}
+button{padding:12px 18px;border:0;border-radius:8px;background:var(--accent);color:var(--on);font:inherit;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#status{min-height:26px}
+a{color:var(--accent)}
+.card{margin:16px 0;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+dl{margin:0 0 14px}
+dd{margin:0 0 10px;overflow-wrap:anywhere}
+.card p{margin:0}
+</style>
+</head>
+<body>
+<main id="usdt-claim">
+<h1>Claim your USDT yourself</h1>
+<p id="net"></p>
+<p>For sellers. When a buyer claims your LUNC, the relayer normally sends you the USDT. If it has not, you can do it here, without the relayer.</p>
+<p>The USDT can only go to the Tron address you gave with your offer. You pay the network fee in TRX, from any Tron wallet. This page never asks for a recovery phrase or a private key.</p>
+<form id="form">
+<label for="lock">Number of your Terra lock<input id="lock" inputmode="numeric" autocomplete="off" placeholder="74"></label>
+<button id="find">Look it up</button>
+</form>
+<p id="status" role="status"></p>
+<div id="found"></div>
+</main>
+<script type="module" src="assets/js/usdt-claim.js"></script>
+</body>
+</html>

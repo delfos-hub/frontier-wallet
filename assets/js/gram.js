@@ -2913,7 +2913,8 @@ $('#gx-pin').addEventListener('input', async function(){
   } catch (e) {
     mnemonic = null;
     p.settled = true; p.busy = false;
-    report_('gram', e);
+    // the sheet says it itself; the technical line is for an error nobody sees
+    if (PEND !== p) report_('gram', e);
     buzz('error');
     if (PEND === p) {
       progDraw(names, at, true);
