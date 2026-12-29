@@ -43,6 +43,13 @@
    limit is more than an hour away (REF_FAR) and two chains, read now, agree: the
    buyer's own claim is there for when the service does not answer, and must not
    depend on it with hours left.
+
+   What is still assumed (#147 review 3; issue 143): some reading of the attempt is
+   right. If the page's timer stands still in a short sleep, the device's clock goes
+   back by as much in it, both chains serve late blocks and the service's second
+   answer is late by as much too, nothing read shows the time that passed: in the
+   review's simulation the claim was signed one second past the limit, by a sleep of
+   two seconds. The limit is half of CLAIM_MARGIN, so the lock itself has not ended.
    Until a read finds CAP again, or two of them twenty seconds apart agree, nothing
    is claimed close to a limit either (unsure).
 

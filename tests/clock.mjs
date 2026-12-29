@@ -206,11 +206,24 @@ group('E05-12: the last minute is counted in seconds');
   ok('0: expired; an hour and a bit as before', left(0) === 'expired' && left(3700) === '1 h 1 min');
 }
 
+group('#148 review: GRAM, a button drawn before the limit and pressed at it');
+{
+  const g = file('gram.js'), lift = h => { const i = g.indexOf(h); return g.slice(i, g.indexOf('\n}', i) + 2); };
+  for (const [margin, left, opens] of [[3600, 1801, true], [3600, 1800, false], [3600, 1700, false], [300, 151, true], [300, 150, false]]) {
+    let sheets = 0, drawn = 0, why = '';
+    const env = { now: () => 1000, CLAIM_MARGIN: margin, CLAIM_FEE_MAX: 1, human: String, NET: { htlc: 'h' }, addrOf: () => 'me', drawBuys: () => { drawn++; }, lateClaimText: (b, t) => 'LATE ' + t, say: () => {}, buzz: () => {}, drawTakes: () => {}, load: () => {},
+      buys: () => ({ x: { terraLockId: 7, terraTimeout: 1000 + left, secret: 's', lunc: '1' } }), consent: async () => { sheets++; throw new Error('cancelled'); } };
+    const M = new Function(...Object.keys(env), lift('function selfClaimOpen(') + lift('async function selfClaim(id)') + '\nreturn selfClaim;')(...Object.values(env));
+    try { await M('x'); } catch (e) { why = e.message; }
+    ok('margin ' + margin + ', ' + left + ' s left: ' + (opens ? 'the sheet opens' : 'no sheet, no PIN: the list is drawn again and it says why'), opens ? sheets === 1 : !sheets && drawn === 1 && why === 'LATE ' + (1000 + left), sheets + ' ' + drawn + ' ' + why);
+  }
+}
+
 group('#138 review: GRAM, the button, its words and the last check go by one clock');
 {
   const g = file('gram.js');
   const lift = h => { const i = g.indexOf(h); return g.slice(i, g.indexOf('\n}', i) + 2); };
-  const last = /if \((Number\(l\.timeout\) - now\(\) < CLAIM_MARGIN \/ 2)\) throw/.exec(g);
+  const last = /if \((Number\(l\.timeout\) - now\(\) <= CLAIM_MARGIN \/ 2)\) throw/.exec(g);
   ok('the last check before signing is where this test reads it', !!last);
   const bad = []; let n = 0;
   for (const [name, margin] of [['testnet', 300], ['mainnet', 3600]]) for (const off of [-60, -119, 0, 60, 119]) {
@@ -222,7 +235,7 @@ group('#138 review: GRAM, the button, its words and the last check go by one clo
       const M = new Function(...Object.keys(env), lift('function selfClaimOpen(') + lift('function selfClaimBtn(') + '\nreturn { open: selfClaimOpen, btn: selfClaimBtn, last: l => !(' + last[1] + ') };')(...Object.values(env));
       n++;
       const got = [M.open(end), !!M.btn('x', b), M.last({ timeout: end })];
-      if (got.some(x => x !== (over >= 0))) bad.push([name, off, margin / 2 + over, got.join('/')].join(' '));
+      if (got.some(x => x !== (over > 0))) bad.push([name, off, margin / 2 + over, got.join('/')].join(' '));
     }
   }
   // a watch-only wallet has no button, but its guidance waits for the same time (#140 review)
@@ -237,7 +250,7 @@ group('#138 review: GRAM, the button, its words and the last check go by one clo
     if (first && !(/CHECKING/.test(a) && asked > before && !/watch-only|GRAM/.test(a))) wrong.push('first ' + off + '/' + over + ' ' + a);
     d.C.setSkew(off, d.C.deviceNow(), off);
     const c = M(b);
-    if (/CHECKING|<button/.test(c) || /watch-only/.test(c) !== (over >= 0) || !/GRAM comes back/.test(c)) wrong.push(off + '/' + over + ' ' + c);
+    if (/CHECKING|<button/.test(c) || /watch-only/.test(c) !== (over > 0) || !/GRAM comes back/.test(c)) wrong.push(off + '/' + over + ' ' + c);
   }
   ok(m + ' watch-only cases, mainnet, around 1800 s: the time is asked for and said to be checked, then the guidance is there, without a button', !wrong.length && asked > 0, wrong.slice(0, 3).join(' | '));
   ok(n + ' cases, both networks, a device slow and fast: words, button and last check agree, the limit itself included', !bad.length, bad.slice(0, 5).join(' | '));
@@ -271,6 +284,8 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
       buys: () => ({ x: { terraLockId: 1, secret: 's', lunc: '1', terraTimeout: end } }), buysOf: () => ({ x: { terraLockId: 1, secret: 's', lunc: '1', terraTimeout: end, stage: 'claiming', since: d.C.deviceNow() - 9999 } }),
       TX,
       say: (w, t) => { said = t; },
+      // the check at the press is tested on its own below; here the last one before the signature is
+      selfClaimOpen: () => true, lateClaimText: () => 'LATE',
       sendSwap: async (...a) => { if (inFee < 0) d.wait(-inFee); else d.sleep(inFee); if (feeSync !== null) d.set(feeSync); if (feeLag) lag = feeLag; const check = a[7]; if (check) await check(); sent.push(end - d.chain()); return { hash: 'H'.repeat(20), wait: async () => ({}) }; },
       consent: async (t, r, doc, act) => { d.wait(Math.max(2, pause - asleep)); d.sleep(asleep); if (sync !== null) d.set(sync); lag = last; try { await act('m', () => {}); } catch (e) { said = e.message; throw e; } },
     };

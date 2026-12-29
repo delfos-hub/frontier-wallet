@@ -2313,10 +2313,11 @@ function problemHtml(id, b){
 // the claim margin (30 min on mainnet, 2 min 30 s on testnet), on the
 // chain's clock once known (audit E8): now() already goes by it (clock.js), as
 // the last check before signing does. The messages use the same cut (DEC13).
+// At exactly the limit it is over, as on USDT and as at the signature (#147 review 3).
 const TIME_TEXT = 'Checking how much time is left\u2026';
 const inDoubt = timeout => doubt(Number(timeout) - CLAIM_MARGIN / 2);
 function selfClaimOpen(timeout){
-  return Number(timeout) - now() >= CLAIM_MARGIN / 2;
+  return Number(timeout) - now() > CLAIM_MARGIN / 2;
 }
 // What the buyer reads when the relayer cannot take the claim (audit C011,
 // team decision DEC13 of 21 Dec 2026): "claim yourself" only while the
@@ -2374,6 +2375,8 @@ const CLAIM_FEE_MAX = Math.ceil((NET.claim_gas_max || 400000) * 28.325);
 async function selfClaim(id){
   const b = buys()[id], me = addrOf();
   if (!b || !b.terraLockId) return;
+  // pressed on a list drawn before the limit: no PIN for a claim that can only be refused, as on USDT
+  if (b.terraTimeout && !selfClaimOpen(b.terraTimeout)) { drawBuys(); throw new Error(lateClaimText(b, b.terraTimeout)); }
   const step = { contract: NET.htlc, msg: { claim: { id: b.terraLockId, secret: b.secret } }, funds: [] };
   try {
     // No simulation before the consent: the claim carries the secret, and a
@@ -2402,7 +2405,7 @@ async function selfClaim(id){
           await readRef();
           if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
           const over = 'too close to the end of the seller\u2019s lock to claim safely now. Nothing was signed.';
-          if (Number(l.timeout) - now() < CLAIM_MARGIN / 2) throw new Error(over);
+          if (Number(l.timeout) - now() <= CLAIM_MARGIN / 2) throw new Error(over);
           // the device slept, or its clock was set, with this sheet open (#140 review 3)
           const held = heldBy(end, over);
           if (held) throw new Error(held);
