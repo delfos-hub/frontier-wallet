@@ -30,7 +30,7 @@ import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
   clockProblem, chainSkew, lockOver, provenOver, NOT_OVER } from './gram.js';
-import { now, doubt, unsure, UNSURE_TEXT, passed } from './clock.js';
+import { now, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, passed } from './clock.js';
 import { pinTronPolicy, lockState, solidLockState, dealRange, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
 import * as TW from './tron-wallet.js';
@@ -1457,7 +1457,8 @@ async function selfClaim(me, id, btn){
         const problems = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
         if (problems.length) throw new Error(problems.join('; ') + '. Nothing was signed.');
         // the device slept, or its clock was set, with this sheet open (#140 review 3)
-        const timeKnown = () => { if (unsure(Number(l.timeout) - CLAIM_MARGIN / 2)) throw new Error(UNSURE_TEXT); };
+        // or one chain alone gave the time (issue 141)
+        const timeKnown = () => { const end = Number(l.timeout) - CLAIM_MARGIN / 2; if (unsure(end)) throw new Error(UNSURE_TEXT); if (alone(end)) throw new Error(ALONE_TEXT); };
         timeKnown();
         let s2;
         // the same once more after the fee is worked out, right before signing (E05-05)

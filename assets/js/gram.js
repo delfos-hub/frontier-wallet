@@ -14,7 +14,7 @@
    one request, and the confirmation shows exactly the text being signed. */
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
-import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, sawBlock, passed } from './clock.js';
+import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, sawBlock, passed } from './clock.js';
 import { GRAM_NET, TERMS } from './gram-net.js';
 import { digitsOnly, dots, focusPin, PIN_LEN } from './onboarding.js';
 import { $, ask, buzz, go, libs, report as report_ } from './shell.js';
@@ -1401,23 +1401,41 @@ async function tronSkew(){
     } finally { clearTimeout(t); }
   } catch (e) { return null; }
 }
+// the same against TON, for a claim in a GRAM deal where there is no Tron to ask
+// (issue 141). toncenter takes one request a second without a key
+async function tonSkew(lock){
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(NET.tonApi + '/getAddressInformation?address=' + encodeURIComponent(lock), { signal: AbortSignal.timeout(6000) });
+      if (r.status !== 429) {
+        const s = Number((await r.json()).result.sync_utime);
+        if (!(s > 0)) return null;
+        sawBlock(s);
+        return deviceNow() - s;
+      }
+    } catch (e) { return null; }
+    await new Promise(z => setTimeout(z, 1200));
+  }
+  return null;
+}
 let CHAIN_READ = null;
-function chainSkew(fresh){
+// tonLock: a GRAM lock, to read TON with it when Tron gives no time
+function chainSkew(fresh, tonLock){
   if (!fresh && CHAIN_SKEW !== null && deviceNow() >= CHAIN_SKEW_AT && deviceNow() - CHAIN_SKEW_AT < CHAIN_SKEW_FOR) return Promise.resolve(CHAIN_SKEW);
   // one read at a time for the screens; a check before signing makes its own
   if (!fresh && CHAIN_READ) return CHAIN_READ;
-  const p = readSkew();
+  const p = readSkew(tonLock);
   if (!fresh) { CHAIN_READ = p; const free = () => { if (CHAIN_READ === p) CHAIN_READ = null; }; p.then(free, free); }
   return p;
 }
-async function readSkew(){
+async function readSkew(tonLock){
   const was = now() - deviceNow(), unsure = doubt(now());
   // the screens are drawn again when the time they go by has changed
   const told = () => { if (unsure !== doubt(now()) || was !== now() - deviceNow()) document.dispatchEvent(new CustomEvent('frontier:clock')); };
-  try { return await blockSkew(); } catch (e) { if (CHAIN_SKEW === null) noSkew(); throw e; } finally { told(); }
+  try { return await blockSkew(tonLock); } catch (e) { if (CHAIN_SKEW === null) noSkew(); throw e; } finally { told(); }
 }
-async function blockSkew(){
-  const tron = tronSkew();               // asked together: it adds no wait of its own
+async function blockSkew(tonLock){
+  const tron = tronSkew().then(s => (s === null && tonLock ? tonSkew(tonLock) : s));               // asked together: it adds no wait of its own
   let d;
   try { d = await getJSON(NET.lcd + '/cosmos/base/tendermint/v1beta1/blocks/latest', 8000, 2); }
   catch (e) { await tron; throw e; }     // Tron's block still proves what has passed
@@ -1474,9 +1492,9 @@ async function provenOver(limit, tonLock){
   return passed(limit);
 }
 const NOT_OVER = 'The lock has not ended yet by the chain\u2019s time, so nothing was sent. Try again in a minute.';
-async function clockProblem(fresh){
+async function clockProblem(fresh, tonLock){
   let s;
-  try { s = await chainSkew(fresh); } catch (e) { return 'the chain\u2019s time could not be read, try again in a minute'; }
+  try { s = await chainSkew(fresh, tonLock); } catch (e) { return 'the chain\u2019s time could not be read, try again in a minute'; }
   return Math.abs(s) > CLOCK_TOL ? 'this device\u2019s clock is ' + Math.max(1, Math.round(Math.abs(s) / 60)) + ' min off the chain\u2019s time; set it to automatic and try again' : '';
 }
 /* The least a new Terra lock may have left. The Worker takes the report while
@@ -2351,13 +2369,14 @@ async function selfClaim(id){
         const l = await terraLockRead(b.terraLockId);
         if (!l || l.status !== 'open') throw new Error('the seller\u2019s lock is no longer open. Nothing was signed.');
         // a device clock far behind would publish the secret in a claim that fails (audit E8)
-        const clk = await clockProblem(true);
+        const clk = await clockProblem(true, id);
         if (clk) throw new Error(clk + '. Nothing was signed.');
         // once now, and once more after the fee is worked out, right before signing
         const lastCheck = () => {
           if (Number(l.timeout) - now() < CLAIM_MARGIN / 2) throw new Error('too close to the end of the seller\u2019s lock to claim safely now. Nothing was signed.');
           // the device slept, or its clock was set, with this sheet open (#140 review 3)
           if (unsure(Number(l.timeout) - CLAIM_MARGIN / 2)) throw new Error(UNSURE_TEXT);
+          if (alone(Number(l.timeout) - CLAIM_MARGIN / 2)) throw new Error(ALONE_TEXT);      // (issue 141)
         };
         lastCheck();
         let r;
