@@ -54,7 +54,7 @@ function load(env){
     consent: env.consent || (async (title, lines, payload, run) => { consented.push(payload); (env.lines || []).push(lines); return run('m', () => {}); }),
     say: env.say ? (sel, text) => { P.el(sel.replace('#', '')).textContent = text; } : () => {}, human: (r) => String(Number(r) / 1e6), left: s => s + 's', esc: x => String(x), feeFor: env.feeFor || (async () => null), feeLine: () => ['Fee', '-'],
     lockIdOf: env.lockIdOf || (() => null), clockProblem: async () => '', needTerms: env.needTerms || (async () => true), backNote: () => 'minus the burn tax',
-    relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, pausedMsg: pauseWords().pausedMsg, pairNotice: pauseWords((id, t) => { P.el(id.replace('#', '')).textContent = t || ''; }).pairNotice, LABS: true,
+    relayerUrl: () => '', terraPolicy: env.terraPolicy || (async () => ({ paused: false, tax_bps: '0', intent_ttl_sec: 600 })), taxBpsFor: async () => 0, pausedMsg: pauseWords().pausedMsg, pairNotice: pauseWords((id, t) => { P.el(id.replace('#', '')).textContent = t || ''; }).pairNotice, LABS: true, repaint: (box, html) => { box.innerHTML = html; },
     checkTronTake: env.checkTronTake || (async () => ({ problems: [] })), isTron: async a => /^T[A-Za-z0-9]{33}$/.test(a),
     pinTronPolicy: env.pinTronPolicy || (() => ({ answer_window_sec: 900, min_deal: null, max_deal: null })), lockState: env.lockState || (async () => 'open'), solidLockState: env.solidLockState || env.lockState || (async () => 'open'), terraTimeoutFor: () => 0, answerFloorFor: () => 0,
     usdtFor: env.usdtFor || ((l, p) => BigInt(l) * BigInt(p) / 1000000000000n), luncBoundsFor,
@@ -63,7 +63,7 @@ function load(env){
   };
   const body = src.replace(/^import [\s\S]*?;\s*$/mg, '')
     .replace(/\bconst addrOf = /, 'const addrOf = ')
-    + `\nreturn { seen: (id, st) => { SEEN_ON_TRON[id] = st; }, summary, loadMarket, setMode: m => { MODE = m; follow(); }, answerTake, tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes,
+    + `\nreturn { seen: (id, st) => { SEEN_ON_TRON[id] = st; }, summary, loadMarket, setMode: m => { MODE = m; follow(); }, answerTake, tronStateForAnswer, load, drawTakes, followDeals, checkAddr, post, readForm, loadPolicy, remember, mineAll, STATUS, onTakes, refund, homeMarket, watchTakes, bookTick, available, view: () => ({ BAL, MY_LIVE, book: BOOK.map(o => o.id).join(), mine: MY_OFFERS.map(o => o.id).join() }),
          setTakes: t => { TAKES = t; }, setBal: b => { BAL = b; } };`;
   const names = Object.keys(deps).map(k => k === 'report_' ? 'report_' : k);
   const M = new Function(...names, body)(...Object.values(deps));
@@ -927,6 +927,28 @@ group('counter-audit E08: the seller\u2019s side');
   ok('released meanwhile: no link', !/claim-usdt/.test(await card(700)));
   head = solid = 'claimed'; await E.M.followDeals(); await flush();
   ok('E08-04: final: the USDT is yours', view.title === 'The USDT is yours' && cards.some(c => c.key === 'tron:done:Z1'), view.title);
+}
+{
+  // the offers of an open screen are read again by themselves
+  const T0 = Math.floor(Date.now() / 1000), of = (id, over) => Object.assign({ id, maker: B, price: '100000000', min_lunc: '1000000', max_lunc: '1000000000', total_lunc: '1000000000', remaining_lunc: '1000000000', expires: T0 + 5000, live: true, maker_tron: TA }, over);
+  let offers = [of('o1'), of('m1', { maker: A })], bal = '5000000000', down = false, balDown = false, gate = null, skip = 0, reads = 0;
+  const E = load({ now: () => T0 + skip, api: async p => { if (p === '/tron/offers') { reads++; const v = offers; if (gate) await gate; if (down) throw new Error('503'); return { offers: v }; } return p.startsWith('/tron/takes') ? { takes: [], stats: {} } : {}; },
+    getJSON: async () => { if (balDown) throw new Error('down'); return { balance: { amount: bal } }; } });
+  const on = E.P.el('st-tron').classList, v = () => { const x = E.M.view(); return [x.book, x.mine, x.BAL, x.MY_LIVE].join('|'); };
+  await E.M.loadPolicy(); on.add('on'); await E.M.load(); await flush();
+  ok('the list as it was read on entering', v() === 'o1,m1|m1|5000000000|1000000000', v());
+  offers = [of('o2'), of('m1', { maker: A, remaining_lunc: '400000000' })]; bal = '4400000000'; await E.M.bookTick();
+  ok('half a minute later: the new one is there, the sold one is not, mine has what is left', v() === 'o2,m1|m1|4400000000|400000000' && /data-id="o2">Buy</.test(E.P.el('tr-book').innerHTML) && !/o1/.test(E.P.el('tr-book').innerHTML), v());
+  offers = [of('o2')]; balDown = true; const was = E.M.available(); await E.M.bookTick();
+  ok('mine sold and the balance not read: no LUNC is freed on the old balance', E.M.available() === was && E.M.view().mine === '', String(E.M.available()) + ' ' + was); balDown = false;
+  down = true; skip = 4000; await E.M.bookTick(); ok('a failed read keeps the list', E.M.view().book === 'o2');
+  skip = 5000; await E.M.bookTick(); ok('...without an offer past its end', E.M.view().book === ''); down = false; skip = 0;
+  let free; gate = new Promise(r => { free = r; }); offers = [of('late')]; const slow = E.M.bookTick(); await flush(); gate = null; offers = [of('new')]; await E.M.load(); await flush(); free(); await slow;
+  ok('an answer that comes after a newer load is dropped', E.M.view().book === 'new', E.M.view().book);
+  gate = new Promise(r => { free = r; }); offers = [of('late')]; const other = E.M.bookTick(); await flush(); E.S.ADDR = B; free(); await other; gate = null;
+  ok('...and one for another wallet', E.M.view().book === 'new'); E.S.ADDR = A;
+  const n = reads; on.remove('on'); await E.M.bookTick(); on.add('on'); E.P.document.hidden = true; await E.M.bookTick(); E.P.document.hidden = false;
+  ok('not read with the screen closed or the page out of view', reads === n);
 }
 {
   // #144 review, point 2: the seller's own way to the USDT stays in reach

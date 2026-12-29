@@ -28,7 +28,7 @@ import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
 import { now } from './clock.js';
 import { api, consent, say, left, esc, feeFor, feeLine, lockIdOf, clockProblem, chainSkew, lockOver, needTerms, backNote,
-  relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS } from './gram.js';
+  relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, repaint, LABS } from './gram.js';
 import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor, luncBoundsFor, dealRange } from './tron-htlc.js';
 
 const NET = GRAM_NET;
@@ -67,6 +67,7 @@ function start(){
   // closed answer windows leave it, #100 review 3); a read every 2 minutes
   setInterval(() => { if (onHome() && !document.hidden) homeMarket(); }, 30000);
   setInterval(watchTakes, 15000);
+  setInterval(bookTick, 30000);
   setTimeout(watchTakes, 4000);
 }
 function paintPair(el){
@@ -359,8 +360,8 @@ function clearOfferRead(loading = false){
   $('#tr-max-btn').disabled = true;
   if (loading) return;
   BOOK = []; MY_OFFERS = []; MY_LIVE = 0n;
-  $('#tr-offers').innerHTML = '';
-  $('#tr-book').innerHTML = '';
+  repaint($('#tr-offers'), '');
+  repaint($('#tr-book'), '');
   $('#tr-book-n').textContent = '';
 }
 async function load(){
@@ -424,12 +425,43 @@ async function load(){
   }
 }
 
+/* The offers are read again every half minute while the screen is open and in
+   view (as in gram.js): a new one shows up, a sold one goes, and My offers says
+   what is left. With them the balance, as what can still be offered is worked
+   out from both. A failed read leaves the last ones, without those past their
+   end; Pay and Publish read the offer and the rules again in any case. */
+async function bookTick(){
+  const st = $('#st-tron'), me = addrOf();
+  if (!me || LOADING || document.hidden || !st || !st.classList.contains('on')) return;
+  const gen = LOAD_GEN, bookAsk = askBook();
+  const [book, bal] = await Promise.all([api('/tron/offers').catch(() => null),
+    getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 1).catch(() => null)]);
+  // a full load since, or another wallet: its reads count, not these
+  if (gen !== LOAD_GEN || LOADING || addrOf() !== me || BAL_FOR !== me) return;
+  if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
+    HOME_AT = now();
+    BOOK = book.offers; MY_OFFERS = book.offers.filter(o => o.maker === me);
+    // both or neither: the offers alone would free LUNC the old balance still counts
+    if (bal) {
+      BAL = BigInt((bal.balance && bal.balance.amount) || '0'); BAL_DOWN = false;
+      $('#tr-bal').textContent = amt(BAL, 6) + ' LUNC';
+      MY_LIVE = MY_OFFERS.reduce((s, o) => s + BigInt(o.remaining_lunc), 0n);
+    }
+    pairNotice('#tr-notice', TP_ERR && TP_ERR + ' Not trading under these rules.', book.paused, 'USDT');
+  }
+  const on = o => !(Number(o.expires) <= now());
+  BOOK = BOOK.filter(on); MY_OFFERS = MY_OFFERS.filter(on);
+  drawOffers();
+  drawBook();
+  summary();
+}
+
 // what is left of an offer, for its bar
 const leftPct = o => { const t = Number(o.total_lunc), r = Number(o.remaining_lunc); return t > 0 && r > 0 ? Math.max(2, Math.min(100, Math.round(r / t * 100))) : 0; };
 function drawOffers(){
   const box = $('#tr-offers');
-  if (!MY_OFFERS.length) { box.innerHTML = '<div class="gx-none">No live offers.</div>'; return; }
-  box.innerHTML = MY_OFFERS.map(o =>
+  if (!MY_OFFERS.length) { repaint(box, '<div class="gx-none">No live offers.</div>'); return; }
+  repaint(box, MY_OFFERS.map(o =>
     '<div class="gx-item tr-offer" data-offer="' + esc(o.id) + '">' +
       '<div class="gx-l"><b class="sx-price" data-no-i18n>' + luncPerUsdt(o.price) + '</b><em>LUNC per 1 USDT</em>' +
         '<i class="sx-bar"><i style="width:' + leftPct(o) + '%"></i></i>' +
@@ -437,7 +469,7 @@ function drawOffers(){
         amt(o.min_lunc, 6) + ' to ' + amt(o.max_lunc, 6) + ' per take · ends in ' + left(o.expires - now()) +
         ' · paid to ' + esc(short(o.maker_tron)) + '</span></div>' +
       '<button class="dust tr-cancel" type="button" data-id="' + esc(o.id) + '">cancel</button>' +
-    '</div>').join('');
+    '</div>').join(''));
 }
 // the size of an offer in USDT, to the cent: the form has every digit
 const usdtAbout = raw => usdtTxt(String(Math.round(Number(raw) / 1e4) * 1e4));
@@ -447,8 +479,8 @@ function drawBook(){
   // not listed, except to its own seller (#138 review)
   const list = BOOK.filter(o => o.maker === addrOf() || dealRange(o, TP)).sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1));
   $('#tr-book-n').textContent = list.length ? list.length + ' live' : '';
-  if (!list.length) { box.innerHTML = '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'; return; }
-  box.innerHTML = list.map((o, k) => {
+  if (!list.length) { repaint(box, '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'); return; }
+  repaint(box, list.map((o, k) => {
     const s = o.maker_stats || {}, ans = Number(s.answered) || 0, all = ans + (Number(s.unanswered) || 0);
     const mine = o.maker === addrOf(), r = dealRange(o, TP), { lo, hi } = r || { lo: 0n, hi: 0n };
     return '<div class="gx-item sx-offer' + (mine ? ' tr-own' : '') + '">' +
@@ -459,7 +491,7 @@ function drawBook(){
       (mine ? '<span class="gx-tag tr-yours">your offer</span>' :
         '<button class="btn solid gx-answer tr-buy-btn" type="button" data-id="' + esc(o.id) + '">Buy</button>') +
     '</div>';
-  }).join('');
+  }).join(''));
 }
 
 /* ---------------- active deals ----------------

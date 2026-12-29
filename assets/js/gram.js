@@ -590,19 +590,56 @@ async function load(){
 }
 $('#gx-refresh').addEventListener('click', load);
 
+/* The offers are read again every half minute while the screen is open and in
+   view. They were read once, on entering it: an offer published since was not
+   there, and a sold one stayed with its Buy button. Only the offers and the
+   balance they are counted against; a failed read leaves the last ones, without
+   those past their end. */
+async function bookTick(){
+  const st = $('#st-gram'), me = addrOf();
+  if (!me || !LABS || LOADING || document.hidden || !st || !st.classList.contains('on')) return;
+  const gen = LOAD_GEN, bookAsk = askBook();
+  const still = () => gen === LOAD_GEN && !LOADING && addrOf() === me;
+  const [book, bal] = await Promise.all([api('/offers').catch(() => null),
+    getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 1).catch(() => null)]);
+  if (!still()) return;
+  if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
+    // both or neither: the offers alone would free LUNC the old balance still counts
+    if (bal) { BAL = BigInt((bal.balance && bal.balance.amount) || '0'); $('#gx-bal').textContent = human(BAL, 6) + ' LUNC'; }
+    MY_OFFERS = book.offers.filter(o => o.maker === me);
+    if (bal) MY_LIVE = MY_OFFERS.reduce((a, o) => a + BigInt(o.remaining_lunc), 0n);
+    BOOK = book.offers.filter(o => o.maker !== me);
+  }
+  const on = o => !(Number(o.expires) <= now());
+  BOOK = BOOK.filter(on);
+  drawOffers(MY_OFFERS.filter(on));
+  drawBook();
+  preview();
+}
+setInterval(bookTick, 30000);
+// a list painted again only when it says something else, with the button that
+// had the focus keeping it
+function repaint(box, html){
+  if (box._said === html && box.innerHTML) return;
+  const f = document.activeElement, id = f && f.dataset && f.dataset.id && box.contains(f) ? f.dataset.id : null;
+  box.innerHTML = html; box._said = html;
+  const again = id && [...box.querySelectorAll('button[data-id]')].find(b => b.dataset.id === id);
+  if (again) again.focus({ preventScroll: true });
+}
+
 let MY_OFFERS = [];
 function drawOffers(list){
   MY_OFFERS = list;
   const box = $('#gx-offers');
-  if (!list.length) { box.innerHTML = '<div class="gx-none">No live offers.</div>'; return; }
-  box.innerHTML = list.map(o =>
+  if (!list.length) { repaint(box, '<div class="gx-none">No live offers.</div>'); return; }
+  repaint(box, list.map(o =>
     '<div class="gx-item">' +
       '<div class="gx-l"><b class="sx-price" data-no-i18n>' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + '</b><em>LUNC per 1 GRAM</em>' +
         '<i class="sx-bar"><i style="width:' + (Number(o.total_lunc) > 0 ? Math.max(0, Math.min(100, Math.round(Number(o.remaining_lunc) / Number(o.total_lunc) * 100))) : 0) + '%"></i></i>' +
         '<span>' + human(o.remaining_lunc, 6) + ' of ' + human(o.total_lunc, 6) + ' LUNC left \u00b7 ' +
         human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' per take \u00b7 ends in ' + left(o.expires - now()) + '</span></div>' +
       '<button class="dust gx-cancel" type="button" data-id="' + esc(o.id) + '">cancel</button>' +
-    '</div>').join('');
+    '</div>').join(''));
 }
 
 /* ---------------- active deals ----------------
@@ -1996,8 +2033,8 @@ function drawBook(){
   const box = $('#gx-book');
   const list = BOOK.slice().sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1));
   $('#gx-book-n').textContent = list.length ? list.length + ' live' : '';
-  if (!list.length) { box.innerHTML = '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'; return; }
-  box.innerHTML = list.map(function (o, k) {
+  if (!list.length) { repaint(box, '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'); return; }
+  repaint(box, list.map(function (o, k) {
     // numbers only: the Worker's data never reaches the page as markup (audit round 3, B2)
     const st = o.maker_stats || {};
     const ans = Math.max(0, Math.floor(Number(st.answered) || 0)), miss = Math.max(0, Math.floor(Number(st.unanswered) || 0));
@@ -2009,7 +2046,7 @@ function drawBook(){
         '<span>' + rec + '</span></div></div>' +
       '<button class="btn solid gx-answer gx-buy-btn" type="button" data-id="' + esc(o.id) + '">Buy</button>' +
     '</div>';
-  }).join('');
+  }).join(''));
   paintIcons(box);
 }
 $('#gx-book').addEventListener('click', function(e){
@@ -2938,5 +2975,5 @@ async function terraPolicy(){
   if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
   return POLICY;
 }
-export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, clockHeld, chainSkew, lockOver, provenOver, NOT_OVER, needTerms, backNote,
+export { repaint, api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, clockHeld, chainSkew, lockOver, provenOver, NOT_OVER, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS };
