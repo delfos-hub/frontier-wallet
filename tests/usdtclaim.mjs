@@ -19,7 +19,7 @@ async function world(o = {}) {
     return { terms, id: await H.lockIdOf(terms), data: 'cab565a6' + await TX.encodeTerms(terms), state: 1 }; };
   const locks = [await make(o.terms)]; for (const x of o.more || []) locks.push(await make(x));
   if (o.state !== undefined) locks[0].state = o.state;
-  const w = { locks, secret, hash, sent: [], signed: [], asked: [], terra: Object.assign({ hash, secret, status: 'claimed', timeout: NOW + 1000 }, o.terra), time: NOW, trx: 100000000, energy: 60000 };
+  const w = { locks, secret, hash, sent: [], signed: [], asked: [], terra: Object.assign({ hash, secret, status: 'claimed', timeout: NOW + 1000 }, o.terra), time: NOW, trx: 100000000, energy: 60000, final: true, lag: 0, infos: 0 };
   const other = { txID: 'other', ret: [{ contractRet: 'SUCCESS' }], raw_data: { contract: [{ type: 'TransferContract', parameter: { value: {} } }] } };
   const row = (l, ret = 'SUCCESS') => ({ txID: 'lock-' + l.id.slice(0, 6), ret: [{ contractRet: ret }], raw_data: { contract: [{ type: 'TriggerSmartContract', parameter: { value: { data: l.data } } }] } });
   const answers = {
@@ -31,8 +31,12 @@ async function world(o = {}) {
       w.tried = b; return w.refuse ? { result: { result: true, message: '4e6f' }, energy_used: 900, constant_result: [''], transaction: { ret: [{ ret: 'FAILED' }] } } : { result: { result: true }, energy_used: w.energy, constant_result: [''], transaction: { ret: [{}] } };
     },
     '/wallet/triggersmartcontract': b => { w.built = b; return { result: { result: true }, transaction: { txID: 'x', raw_data: {}, raw_data_hex: '40' + '80808080' + '08' + '1202abcd' } }; },
-    '/wallet/broadcasttransaction': b => { w.sent.push(b); locks[0].state = 2; return { result: true, txid: b.txID }; },
-    '/wallet/gettransactioninfobyid': b => ({ id: b.value, receipt: { result: w.result || 'SUCCESS' }, result: w.result ? 'FAILED' : undefined })
+    '/wallet/broadcasttransaction': b => { if (w.refused) return { code: 'SIGERROR', message: '' }; w.sent.push(b); if (w.result) w.info = { id: b.txID, receipt: { result: w.result }, result: 'FAILED' };
+      else if (!w.stuck) { locks[0].state = 2; w.info = { id: b.txID, receipt: { result: 'SUCCESS' } }; } if (w.lost) throw new Error('Failed to fetch'); return { result: true, txid: b.txID }; },
+    // the final blocks: `final` false while the latest state is not in them, `lag` seconds behind
+    '/walletsolidity/triggerconstantcontract': b => { const l = locks.find(x => x.id === b.parameter); return { result: { result: true }, constant_result: [String(l ? (w.final ? l.state : 1) : 0).padStart(64, '0')] }; },
+    '/walletsolidity/getnowblock': () => ({ block_header: { raw_data: { timestamp: (w.time - w.lag) * 1000 } } }),
+    '/walletsolidity/gettransactioninfobyid': b => { w.infos++; return w.final && w.info && w.info.id === b.value ? w.info : {}; }
   };
   w.fetch = async (u, i) => {
     w.asked.push(u); const J = x => ({ ok: true, status: 200, json: async () => x });
@@ -45,6 +49,8 @@ async function world(o = {}) {
   w.link = { address: BUYER, sign: async tx => { w.signed.push(tx); return o.sign ? o.sign(tx) : Object.assign({}, tx, { signature: ['aa'] }); } };
   return w;
 }
+// no real waiting: each pause moves the chains' time on, and `at` may change them
+const quick = (w, at = () => {}) => ({ sleep: async s => { w.pauses = (w.pauses || 0) + 1; w.time += s / 1000; at(w); await new Promise(r => setImmediate(r)); } });
 const said = async p => { try { await p; return ''; } catch (e) { return e.message; } };
 
 group('what is read');
@@ -81,8 +87,9 @@ for (const [name, o, re, set] of [
 }
 group('the claim');
 {
-  const w = await world(), lines = [], id = await C.claim(net, 74, w.locks[0], w.link, t => lines.push(t), w.fetch);
+  const w = await world(), lines = [], done = await C.claim(net, 74, w.locks[0], w.link, t => lines.push(t), w.fetch), id = done.tx;
   const want = await TX.encodeTerms(w.locks[0].terms) + w.secret;
+  ok('its end is certain: paid, by this transaction', done.next === 'paid' && done.ours === true && C.sentFor(net, w.locks[0].id) === null, JSON.stringify(done));
   ok('it goes out once, from the connected wallet, to the pinned contract', w.sent.length === 1 && w.sent[0].txID === id && w.built.owner_address === '41' + await H.tronHex(BUYER) && w.built.contract_address === '41' + await H.tronHex(T.htlc));
   ok('claim(terms, secret): the ten terms, then the secret, no TRX with it', w.built.function_selector === C.CLAIM && w.built.parameter === want && w.tried.parameter === want && w.built.parameter.length === 704 && w.built.call_value === 0);
   ok('the fee limit is half above the measured cost', w.built.fee_limit === 9000000 && /Estimated energy: 6 TRX, limited to 9 TRX\. Bandwidth can take up to 1 TRX more\./.test(lines.join()), lines.join('|'));
@@ -92,7 +99,8 @@ group('the claim');
   const c = await world({ sign: tx => Object.assign({}, tx, { txID: 'changed', signature: ['aa'] }) });
   ok('another transaction than the one made here is not sent', /did not sign the claim made here/.test(await said(C.claim(net, 74, c.locks[0], c.link, () => {}, c.fetch))) && !c.sent.length);
   const f = await world(); f.result = 'OUT_OF_ENERGY';
-  ok('a claim that fails on Tron is said to have failed', /failed on Tron \(OUT_OF_ENERGY\)/.test(await said(C.claim(net, 74, f.locks[0], f.link, () => {}, f.fetch))));
+  const bad = await C.claim(net, 74, f.locks[0], f.link, () => {}, f.fetch);
+  ok('a claim that fails on Tron is said to have failed, and may be sent again', bad.next === 'retry' && /failed on Tron \(OUT_OF_ENERGY\)/.test(bad.why) && !C.sentFor(net, f.locks[0].id), JSON.stringify(bad));
 }
 group('#144 review: read again right before the wallet, and before the broadcast');
 {
@@ -119,6 +127,49 @@ group('#144 review: read again right before the wallet, and before the broadcast
   r = await go({}, w => { const get = w.fetch; let off = false; w.fetch = async (u, i) => { if (off) throw new Error('down'); return get(u, i); }; confirming(w, () => { off = true; }); });
   ok('Tron cannot be read after the confirmation: nothing is broadcast', /could not be read after you confirmed\. Nothing was sent/.test(r.m) && !r.sent, r.m);
 }
+group('#144 review 2: a claim that was sent is followed until its end is known');
+{
+  const store = new Map(); globalThis.localStorage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+  const send = async (w, at) => { try { return await C.claim(net, 74, w.locks[0], w.link, () => {}, w.fetch, () => {}, quick(w, at)); } catch (e) { return e; } };
+  const key = w => 'fw:usdt-claim:testnet:' + w.locks[0].id;
+  let w = await world(), kept = null; const net0 = w.fetch;
+  w.fetch = async (u, i) => { if (u.endsWith('/broadcasttransaction')) kept = JSON.parse(store.get(key(w)) || 'null'); return net0(u, i); };
+  await send(w);
+  ok('kept per network and lock before it is sent, with its end; dropped once it is settled', kept && kept.tx === w.sent[0].txID && kept.until === NOW + 600 && !store.size, JSON.stringify(kept));
+  // the answer to the broadcast is lost
+  w = await world(); w.lost = true; let r = await send(w);
+  ok('the broadcast\u2019s answer is lost, the claim went through: paid', r.next === 'paid' && r.ours, String(r.message || r.next));
+  w = await world(); w.lost = w.stuck = true; w.lag = 60; r = await send(w);
+  ok('lost, and no trace of it after 40 looks: uncertain, with its transaction', r.pending === true && r.tx === w.sent[0].txID && /No other one is needed/.test(r.message) && w.pauses === 40, r.message);
+  const again = await send(w);
+  ok('a second claim while the first is valid: TronLink is not opened', again.pending && again.tx === r.tx && w.signed.length === 1 && w.sent.length === 1, again.message);
+  ok('...the same after a reload: it is read from this browser', JSON.parse(store.get(key(w))).tx === r.tx);
+  const look = async (w, o = {}) => { Object.assign(w, o); return C.outcome(net, w.locks[0], C.sentFor(net, w.locks[0].id) || { tx: r.tx, until: NOW + 600 }, w.fetch); };
+  ok('still open up to its end, and until the final blocks are a minute past it', (await look(w, { time: NOW + 600 })).next === 'wait' && (await look(w, { time: NOW + 720 })).next === 'wait');
+  const over = await look(w, { time: NOW + 721 });
+  ok('...then it can be sent again', over.next === 'retry' && /has expired/.test(over.why), JSON.stringify(over));
+  await C.settle(net, w.locks[0], C.sentFor(net, w.locks[0].id), { fetchImpl: w.fetch, sleep: quick(w).sleep });
+  ok('...and nothing of it is kept', !store.size);
+  // only an id in the receipt
+  w = await world(); w.stuck = true; w.lag = 60; const f0 = w.fetch;
+  w.fetch = async (u, i) => (u.endsWith('/gettransactioninfobyid') ? { ok: true, json: async () => ({ id: JSON.parse(i.body).value }) } : f0(u, i));
+  r = await send(w); ok('a receipt with only an id proves nothing: not paid', r.pending === true, r.message || r.next); store.clear();
+  // released in the latest block, which is then replaced
+  w = await world(); w.final = false; r = await send(w, w => { if (w.pauses === 5) w.locks[0].state = 1; });
+  ok('released in a block that is replaced: never said to be paid', r.pending === true, r.message || r.next); store.clear();
+  w = await world(); w.final = false; r = await send(w, w => { if (w.pauses === 15) w.final = true; });
+  ok('paid only once a final block has it', r.next === 'paid' && w.pauses === 15, String(w.pauses));
+  w = await world(); w.final = false; w.result = 'OUT_OF_ENERGY'; r = await send(w, w => { if (w.pauses === 7) w.final = true; });
+  ok('a failure counts from the final blocks too', r.next === 'retry' && w.pauses === 7, String(w.pauses));
+  w = await world(); w.stuck = true; r = await send(w, w => { if (w.pauses === 3) w.locks[0].state = 2; });
+  ok('the relayer\u2019s claim came first: paid, not by this transaction', r.next === 'paid' && r.ours === false);
+  w = await world(); w.refused = true; r = await send(w);
+  ok('the node refuses it: nothing is kept, a new one may be signed', /refused the transaction/.test(r.message) && !r.pending && !store.size, r.message);
+  // two tabs: the other one sends while this wallet prompt is open
+  w = await world(); const sign = w.link.sign; w.link.sign = async tx => { const s = await sign(tx); store.set(key(w), JSON.stringify({ tx: 'cd'.repeat(32), until: NOW + 600 })); return s; };
+  r = await send(w); ok('another tab sent one meanwhile: this one is not broadcast', r.pending === true && r.tx === 'cd'.repeat(32) && !w.sent.length, r.message); store.clear();
+  delete globalThis.localStorage;
+}
 group('#144 review: the figures');
 {
   const lines = [], w = await world(); w.energy = 77694;
@@ -142,7 +193,8 @@ group('#144 review: the page holds one Terra lock at a time');
     globalThis.document = { querySelector: s => els[s] || (els[s] = node(s)), createElement: node }; globalThis.location = { search: '?net=testnet' };
     const get = w.fetch;
     const fetchImpl = async (u, i) => { if (u.includes('/smart/')) { const id = JSON.parse(atob(decodeURIComponent(u.split('/smart/')[1]))).lock.id; P.asked.push(id); if (P.hold[id]) await P.hold[id]; } return get(u, i); };
-    C.page({ fetchImpl, connect: async () => { if (P.connecting) P.connecting(); return w.link; } });
+    C.page({ fetchImpl, connect: async () => { if (P.connecting) P.connecting(); return w.link; }, sleep: async s => { w.time += s / 1000; await pause(5); } });
+    P.link = () => els['#status'].all('a').map(a => a.href)[0] || '';
     P.type = v => { els['#lock'].value = v; els['#lock'].on.input(); };
     P.send = () => els['#form'].on.submit({ preventDefault(){} });
     P.look = async () => { P.send(); await until(() => P.buttons().length); };
@@ -171,6 +223,15 @@ group('#144 review: the page holds one Terra lock at a time');
   P = await open(); P.type(' #9 '); await P.look(); let locked; P.connecting = () => { locked = P.els['#lock'].disabled; };
   await P.buttons()[0].onclick(); await tick();
   ok('the claim: the field is held meanwhile, and what was paid is said to the last decimal', locked === true && !P.els['#lock'].disabled && P.w.sent.length === 1 && /397\.999999 USDT was paid to .*Terra lock #9/.test(P.said()), P.said());
+  // the page and a claim whose end is not known
+  P = await open(); P.w.stuck = P.w.lost = true; P.w.lag = 1e6; P.type('9'); await P.look(); P.buttons()[0].onclick();
+  await until(() => !P.els['#lock'].disabled && /A claim was sent/.test(P.said()));
+  ok('the answer is lost: "a claim was sent", its link, and no button', /A claim was sent/.test(P.said()) && P.link() === T.explorer + P.w.sent[0].txID && !P.buttons().length, P.said());
+  P.type('9'); P.send(); await until(() => P.found()); await tick();
+  ok('looked up again: still no button', !P.buttons().length && /A claim was sent from this browser/.test(P.found()) && P.w.signed.length === 1, P.found());
+  P.w.lag = 0; P.w.time = NOW + 700; await until(() => P.buttons().length); await until(() => /claim again/.test(P.said()));
+  ok('expired without a trace: the button is back, and why', P.buttons().length === 1 && /has expired\. The USDT was not paid\. You can claim again/.test(P.said()), P.said());
+  P.type('10');
   delete globalThis.document; delete globalThis.location;
 }
 report();

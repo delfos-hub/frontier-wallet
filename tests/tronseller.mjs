@@ -965,6 +965,23 @@ group('counter-audit E08: the seller\u2019s side');
   ok('...without a date of 1970 or one gone by', !/gives it until/.test(w.E.P.el('tr-takes').innerHTML) && /tell the Delfos team/.test(w.E.P.el('tr-takes').innerHTML));
   store = w.E.store; w = world({ store }); w.worker = false;
   ok('the cut-off holds without the offers service, from what was kept here', !(await w.cycle(8900)));
+  // #144 review 2: the answer went through, and the service is away before its next list
+  { const row = Object.assign({}, t, { status: 'pending', terra_lock_id: null });
+    const cycles = async (claimed, secs) => {
+      const w = world({ own: false }), st = { terra: 'open' };
+      w.E = load({ now: () => w.at, lockState: async () => 'open', api: async p => { if (!w.worker) throw new Error('503'); return p.startsWith('/tron/takes') ? { takes: [row], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}; },
+        getJSON: async u => { if (/\/txs\?query=/.test(u)) throw new Error('no index'); return { data: { status: st.terra, timeout: T0 + 5000, refund_to: A } }; } });
+      w.E.P.el('st-tron').classList.add('on');
+      await w.cycle(0);
+      w.E.M.remember('Z2', { id: 9, tx: 'AB', lunc: t.lunc, usdt: t.usdt, tron_end: END, reported: true }); w.worker = false;
+      await w.cycle(15); st.terra = 'claimed'; let link = false;
+      for (let s = claimed; s <= claimed + secs; s += 15) link = await w.cycle(s);
+      return { link, html: w.E.P.el('tr-takes').innerHTML, w };
+    };
+    let r = await cycles(30, 540); ok('a stale row of the service: the claim on Terra goes first, no "Report"', !/>Report</.test(r.html) && /The buyer claimed the LUNC/.test(r.html) && !r.link, r.html.slice(0, 300));
+    r = await cycles(30, 630); ok('...and the link comes after ten minutes, without a reload', r.link && !/>Report</.test(r.html));
+    ok('...once: the deal has one row', (r.html.match(/data-lock="Z2"/g) || []).length === 1);
+    ok('...with the same cut-off', await r.w.cycle(8820) && !(await r.w.cycle(8821))); }
   const { ROOM } = await import(pathToFileURL(path.resolve('assets/js/usdt-claim.js')).href);
   ok('one cut-off for the link and the page', ROOM === 180 && /SELF_CLAIM_ROOM = 180;/.test(src));
 }

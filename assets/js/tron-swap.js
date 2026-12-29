@@ -530,7 +530,9 @@ function drawTakes(){
   // once expired, refunded (#95 review)
   const pending = TAKES.filter(t => !fin[t.lock_id] && !mineFor(t.lock_id).id &&
     (mineFor(t.lock_id).tx || (t.status === 'pending' && windowLeftOf(t) > 0))).concat(localTakes());
-  const answering = TAKES.filter(t => !fin[t.lock_id] && t.status !== 'locked' && mineFor(t.lock_id).id);
+  // (a claim seen on Terra goes before a row of the service from before the
+  // answer: the buyer has the LUNC, there is nothing left to report. #144 review 2)
+  const answering = TAKES.filter(t => !fin[t.lock_id] && t.status !== 'locked' && mineFor(t.lock_id).id && (STATUS[t.lock_id] || {}).terra !== 'claimed');
   const deals = ownDeals().filter(o => !answering.some(t => t.lock_id === o.lock_id));
   const rows = [];
   const pair = '<span class="xc-ico gx-deal-ico">' + iconHTML({ sym: 'USDT' }) + iconHTML({ sym: 'LUNC' }) + '</span>';
