@@ -80,11 +80,25 @@ function paintPair(el){
 function onHome(){ const st = card && card.closest('.step'); return !!(st && st.classList.contains('on')); }
 
 /* ---------------- the rules ---------------- */
-let TP = null, TP_ERR = '';
+// Every answer that carries them (the offers, the policy) is checked whole against
+// this wallet's own settings, the burn tax within the network's bounds, and taken in
+// the order it was asked for (askBook): one asked for before the rules in use never
+// puts back what they replaced (#146 review 6). Rules that do not pass: TP null.
+let TP = null, TP_ERR = '', TP_PAUSED = '', RULES_AT = 0;
+function takeRules(ask, w, paused){
+  if (ask < RULES_AT) return;
+  RULES_AT = ask;
+  try {
+    const p = pinTronPolicy(TRON, { htlc: NET.htlc, policy: NET.policy }, w), tax = w.tax_bps;
+    if (!Number.isInteger(tax) || tax < NET.policy.min_tax_bps || tax > NET.policy.max_tax_bps) throw new Error('the offers service has another burn tax than this wallet trusts');
+    TP = Object.assign(p, { at: now() }); TP_ERR = ''; TP_PAUSED = paused ? String(paused) : ''; TAX_BPS = tax;
+  } catch (e) { TP = null; TP_ERR = String(e.message || e); TP_PAUSED = paused ? String(paused) : ''; }
+}
 async function tronPolicy(){
   if (TP && now() - TP.at < 600) return TP;
-  const w = await api('/tron/policy');
-  TP = Object.assign(pinTronPolicy(TRON, { htlc: NET.htlc, policy: NET.policy }, w), { at: now() });
+  const ask = askBook(), w = await api('/tron/policy');
+  takeRules(ask, w, w && w.paused);
+  if (!TP) throw new Error(TP_ERR);
   return TP;
 }
 async function loadPolicy(){
@@ -381,13 +395,14 @@ async function load(){
     const bookAsk = askBook();
     const takesRead = me ? api('/tron/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} });
     const [book, takes, room] = await Promise.all([
-      api('/tron/offers').then(b => { takeBook(bookAsk, b); return b; }),
+      // the rules at once: the takes or the balance may come much later
+      api('/tron/offers').then(b => { takeBook(bookAsk, b); if (b.policy) takeRules(bookAsk, b.policy, b.paused); return b; }),
       takesRead,
       me ? readRoom(me, api, () => balanceOf(me, 2)).catch(e => { report_('tron', e); return null; }) : Promise.resolve({ me, balance: 0n, lunc: 0n })
     ]);
     if (!fresh()) return;
     await loadPolicy();
-    try { TAX_BPS = Number((await terraPolicy()).tax_bps); } catch (e) {}
+    if (TAX_BPS === null) { try { TAX_BPS = Number((await terraPolicy()).tax_bps); } catch (e) {} }
     // another wallet opened during the policy reads: these results are the
     // previous wallet's and are dropped; the load below reads the new one (#104 review)
     if (!fresh()) return;
@@ -451,7 +466,9 @@ async function bookTick(){
   const gen = LOAD_GEN, bookAsk = askBook();
   // a full load since, or another wallet: its reads count, not these
   const still = () => gen === LOAD_GEN && !LOADING && addrOf() === me && BAL_FOR === me;
-  const [book] = await Promise.all([api('/tron/offers').catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).then(r => { if (still()) takeRoom(r); }).catch(() => {})]);
+  // the rules at once, not after the balance: they are nobody's own
+  const rules = b => { if (b && Array.isArray(b.offers) && b.policy) { takeRules(bookAsk, b.policy, b.paused); if (still()) summary(); } return b; };
+  const [book] = await Promise.all([api('/tron/offers').then(rules).catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).then(r => { if (still()) takeRoom(r); }).catch(() => {})]);
   if (TAX_BPS === null) { try { TAX_BPS = Number((await terraPolicy()).tax_bps); } catch (e) {} }
   if (!still()) return;
   if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
@@ -936,10 +953,13 @@ async function post(){
       step(0);
       // the rules as they are now, as on the GRAM screen (#146 review 5): a pause, or
       // a higher burn tax, that came while the sheet was open
+      const ask = askBook();
       let p;
       try { p = await api('/tron/policy'); } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
-      if (p.paused) throw new Error(pausedMsg(p.paused, 'USDT').replace(' Nothing was paid.', ''));
-      if (Number(p.tax_bps) > TAX_BPS) TAX_BPS = Number(p.tax_bps);
+      // a newer read that ended first stays, and is what the offer is checked against
+      takeRules(ask, p, p && p.paused);
+      if (TP_PAUSED) throw new Error(pausedMsg(TP_PAUSED, 'USDT').replace(' Nothing was paid.', ''));
+      if (!TP) throw new Error('Not published: ' + TP_ERR + '.');
       if (moved()) throw new Error(MOVED);
       // no await between this check and the signature request
       const bp = balanceProblem(who, f.total);

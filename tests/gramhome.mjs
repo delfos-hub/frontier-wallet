@@ -177,7 +177,7 @@ group('wiring');
 ok('the line is in index.html with its Open button to the Sell tab', /id="xc-gram-mine"[\s\S]{0,400}id="xc-gram-mine-go" data-tab="sell"/.test(html));
 ok('the book is classified for the wallet open now: mine apart, the others to buy', /MINE_GRAM = \{ addr: me, list: all\.filter\(o => o\.maker === me\) \};/.test(src)
   && /offers = all\.filter\(o => o\.maker !== me\)/.test(src) && /paintMarket\(m\);\s*homeMine\(/.test(src));
-ok('the Sell screen\u2019s book goes to Home, in the same order as Home\u2019s reads', /const bookAsk = askBook\(\);/.test(src) && /api\('\/offers'\)\.then\(b => \{ takeBook\(bookAsk, b\); return b; \}\)/.test(src));
+ok('the Sell screen\u2019s book goes to Home, in the same order as Home\u2019s reads', /const bookAsk = askBook\(\);/.test(src) && /api\('\/offers'\)\.then\(b => \{ takeBook\(bookAsk, b\); setPolicy\(b\.policy, bookAsk\); return b; \}\)/.test(src));
 ok('every homeDeal paints the line, hidden while a deal is shown', /box\.hidden = !d;\s*homeMine\(!d\);/.test(src));
 
 report();

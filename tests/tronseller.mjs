@@ -49,13 +49,15 @@ function load(env){
     getJSON: env.getJSON || (async () => ({})), iconHTML: () => '', paintIcons: () => {},
     now: env.now || (() => Math.floor(Date.now() / 1000)), chainSkew: async () => 0, lockOver: t => (env.now ? env.now() : Math.floor(Date.now() / 1000)) >= Number(t), dealRange,
     swapRates: env.swapRates || (async () => null), rateOk: env.rateOk || (() => true),
-    GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000', htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j', htlc_before: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1' }, policy: { answer_window_sec: 900, min_tax_bps: 0 } },
+    GRAM_NET: { name: 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', tron: { fee_bps: 30, min_fee: '1000000', htlc: 'TKeWhoPXSVtkcbYNGVevhk2zuQ72qj7j1j', htlc_before: 'TXynruvCEcaBPK8YSdXhLPs1kZbAtYAJh1' }, policy: { answer_window_sec: 900, min_tax_bps: 0, max_tax_bps: 300 } },
     $: s => P.el(s.replace('#', '')), buzz: () => {}, go: () => {}, report_: () => {},
     S, sendSwap: env.sendSwap || (async () => ({})), signArbitrary: env.signArbitrary || (async () => 'signed'), toRaw: (v, d) => String(Math.round(Number(v) * 10 ** d)),
     notify: env.notify || (() => {}), dismiss: env.dismiss || (() => {}),
     currentLang: () => 'en', formatRaw: REAL_FORMAT, rawFromNumber: (n, d) => String(Math.round(n * 10 ** d)),
     // GET /committed: nothing committed unless the test says otherwise
     api: (f => async (p, ...a) => {
+      // the rules carry the burn tax, 0 here, unless the test gives them whole ({ raw })
+      if (p === '/tron/policy') { const r = await f(p, ...a); return r && 'raw' in r ? r.raw : Object.assign({ tax_bps: 0 }, r); }
       if (!p.startsWith('/committed?maker=')) return f(p, ...a);
       const maker = decodeURIComponent(p.split('=')[1]);
       return env.committed ? env.committed(maker) : { maker, committed_lunc: '0' };
@@ -966,7 +968,7 @@ group('counter-audit E08: the seller\u2019s side');
     const w = { offers: [], one: {}, takes: [], owed: '0', bal: L(5400000), fail: {}, gate: {}, asked: [], say: true };
     const hit = async (k, v) => { w.asked.push(k); const g = w.gate[k]; const val = v(); if (g) await g; if (w.fail[k]) throw Object.assign(new Error('503'), { status: 503 }); return val; };
     w.E = load(Object.assign({ say: true, committed: async maker => hit('owed', () => ({ maker, committed_lunc: maker === A ? w.owed : '0' })), api: async p => {
-      if (p === '/tron/policy') return w.rules ? w.rules() : {};
+      if (p === '/tron/policy') return w.rules ? w.rules() : o.rules ? o.rules() : {};
       if (p === '/tron/offers') return hit('book', () => ({ offers: w.offers }));
       if (p.startsWith('/tron/takes')) return hit('takes', () => ({ takes: w.takes, stats: {} }));
       if (p.startsWith('/tron/offers/')) { const id = p.split('/')[3]; return hit('one', () => { if (!w.one[id]) throw Object.assign(new Error('no such offer'), { status: 404 }); return w.one[id]; }); }
@@ -1025,16 +1027,18 @@ group('counter-audit E08: the seller\u2019s side');
     const p = w.E.M.post(); await flush(); await flush(); const open = !!goOn; w.owed = L(3000000); w.offers = [mine()]; await w.tick(); free(); await a; await flush(); if (goOn) goOn(); await p.catch(() => {}); await flush();
     ok('...an open confirmation for 2,600,000: refused, nothing is signed', open && !signed.length && w.max() === 2399900, JSON.stringify([open, signed.length, w.max(), w.E.P.el('tr-msg').textContent])); }
   // #146 review 4: count and balance there, the burn tax not
-  { let down = true; w = market({ terraPolicy: async () => { if (down) throw new Error('503'); return { paused: false, tax_bps: '50' }; } }); await w.on();
+  { let down = true; w = market({ terraPolicy: async () => { if (down) throw new Error('503'); return { paused: false, tax_bps: '50' }; } }); w.rules = () => ({ raw: {} }); await w.on();
     w.E.P.el('tr-sell').value = '5390000'; w.E.P.el('tr-get').value = '240'; w.E.M.summary();
     ok('#146 review 4: the burn tax not read: no Max, no Publish', w.max() === null && w.E.P.el('tr-max-btn').disabled && w.E.P.el('tr-post').disabled, String(w.max()));
     await w.E.M.post(); ok('...pressed all the same: nothing to sign', !w.E.consented.length);
     down = false; await w.tick(); w.E.M.summary(); ok('...the next read has it: the limit is after the tax', Math.abs(w.max() - 5372900.5) < 1 && /You can offer up to/.test(w.E.P.el('tr-msg').textContent), w.max() + ' ' + w.E.P.el('tr-msg').textContent); }
   // #146 review 5: the rules change, or cannot be read, while the sheet is open
   for (const [what, then, why, signs] of [['a pause', () => ({ paused: 'closed for a test' }), /closed for a test/, 0], ['a higher tax', () => ({ tax_bps: 100 }), /you can offer up to 5,345,901 LUNC now/, 0],
-    ['no answer', () => { throw new Error('503'); }, /could not be read, so this offer was not published/, 0], ['the same rules', () => ({ tax_bps: 50 }), /^$/, 1]]) {
+    ['no answer', () => { throw new Error('503'); }, /could not be read, so this offer was not published/, 0],
+    ['an empty answer', () => ({ raw: {} }), /^Not published: .*burn tax/, 0], ['nothing', () => ({ raw: null }), /^Not published: /, 0], ['a tax in words', () => ({ tax_bps: '50' }), /^Not published: .*burn tax/, 0],
+    ['a tax out of bounds', () => ({ tax_bps: 301 }), /^Not published: .*burn tax/, 0], ['another fee', () => ({ tax_bps: 50, fee_bps: 9 }), /^Not published: .*another Delfos fee/, 0], ['the same rules', () => ({ tax_bps: 50 }), /^$/, 1]]) {
     let goOn, open = false, said = ''; const signed = [];
-    w = market({ store: new Map([['fw:tron:addr:testnet:' + A, TA]]), terraPolicy: async () => ({ paused: false, tax_bps: '50' }), signArbitrary: async () => { signed.push(1); throw new Error('signer'); },
+    w = market({ rules: () => ({ tax_bps: 50 }), pinTronPolicy: (a, b, r) => { if (r.fee_bps !== undefined && r.fee_bps !== 30) throw new Error('the offers service asks another Delfos fee than this wallet trusts'); return { answer_window_sec: 900, min_deal: null, max_deal: null }; }, store: new Map([['fw:tron:addr:testnet:' + A, TA]]), terraPolicy: async () => ({ paused: false, tax_bps: '50' }), signArbitrary: async () => { signed.push(1); throw new Error('signer'); },
       consent: async (t, l, p, run) => { open = true; await new Promise(r => { goOn = r; }); try { return await run('m', () => {}); } catch (e) { said = e.message; throw e; } } });
     await w.on(); await w.E.M.checkAddr(); w.E.P.el('tr-sell').value = '5370000'; w.E.P.el('tr-get').value = '240';
     const p = w.E.M.post(); await flush(); await flush(); w.rules = then; if (goOn) goOn(); await p.catch(() => {}); await flush();

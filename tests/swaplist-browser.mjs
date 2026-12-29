@@ -24,11 +24,13 @@ const mk = (id, over) => Object.assign({ id, maker: MK, maker_tron: TA, price: '
 // the rules as the offers service publishes them for the testnet pin
 if (!globalThis.window) Object.assign(globalThis, { window: globalThis, location: { search: '?gramnet=testnet', hostname: 'localhost' }, localStorage: { getItem: () => null, setItem() {} } });
 const PIN = (await import('../assets/js/gram-net.js')).NETS.testnet, RULES = Object.assign({}, PIN.policy, { tax_bps: 50, ton_code_hash: PIN.tonCodeHash });
+const TRULES = Object.assign({ chain: 'tron', network: 'testnet', tron_htlc: PIN.tron.htlc, usdt: PIN.tron.usdt, fee_to: PIN.tron.fee_to, relayer: PIN.tron.relayer, fee_bps: PIN.tron.fee_bps, min_fee: PIN.tron.min_fee, terra_htlc: PIN.htlc,
+  min_deal: null, max_deal: null, min_tron_left_sec: 3300, intent_ttl_sec: 1800, tax_bps: 50 }, Object.fromEntries(['t_terra_sec', 'terra_gap_sec', 'min_terra_left_sec', 'report_slack_sec', 'answer_window_sec'].map(k => [k, PIN.policy[k]])));
 const browser = await chromium.launch({ executablePath: process.env.FW_CHROME });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }), page = await context.newPage(), errors = [];
 page.setDefaultTimeout(15000); page.on('pageerror', e => errors.push(e.message));
 await page.addInitScript(() => { try { localStorage.setItem('fw:tours', JSON.stringify({ off: true, seen: [] })); } catch (e) {} const si = window.setInterval; window.setInterval = (f, ms, ...a) => si(ms === 30000 ? () => { if (!window.__still) f(...a); } : f, ms === 30000 ? 500 : ms, ...a); });
-const W = { offers: [mk('a1')], down: false, takesDown: false, takes: [], one: {}, paused: null, bal: '20000000000000', reads: 0, owed: '0', owedDown: false, asked: 0, posted: 0, rules: RULES };
+const W = { offers: [mk('a1')], down: false, takesDown: false, takes: [], one: {}, paused: null, bal: '20000000000000', reads: 0, owed: '0', owedDown: false, asked: 0, posted: 0, rules: RULES, trules: TRULES, holdBal: null, holdTP: null };
 await page.route('**/*', async route => {
   const url = new URL(route.request().url()), p = url.pathname;
   if (url.origin === base) { const f = path.resolve(root, '.' + p); if (f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) return route.fulfill({ path: f }); }
@@ -36,13 +38,15 @@ await page.route('**/*', async route => {
   if (/htlc-offers-testnet/.test(url.host)) {
     if (route.request().method() === 'POST') { if (/offers$/.test(p)) W.posted++; return json({}); }
     if (p === '/committed') { W.asked++; return W.owedDown ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ maker: url.searchParams.get('maker'), committed_lunc: W.owed }); }
+    if (p === '/tron/policy') { const was = JSON.stringify(Object.assign({ paused: null }, W.trules)); if (W.holdTP && !W.holdTP.taken) { W.holdTP.taken = true; await W.holdTP.go; } return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
     // one read of the offers kept back until it is let go (#146 review 3)
-    if ((p === '/tron/offers' || p === '/offers') && W.hold && !W.hold.taken) { const h = W.hold, was = JSON.stringify({ policy: W.rules, offers: W.offers }); h.taken = true; await h.go; return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
-    if (p === '/tron/offers' || p === '/offers') { W.reads++; return W.down ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ policy: W.rules, offers: W.net && (p === '/offers') !== (W.net === 'GRAM') ? [] : W.offers }); }
+    if ((p === '/tron/offers' || p === '/offers') && W.hold && !W.hold.taken) { const h = W.hold, was = JSON.stringify({ policy: p === '/offers' ? W.rules : W.trules, offers: W.offers }); h.taken = true; await h.go; return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
+    if (p === '/tron/offers' || p === '/offers') { W.reads++; return W.down ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ policy: p === '/offers' ? W.rules : W.trules, paused: (p === '/offers' ? W.rules : W.trules).paused || null, offers: W.net && (p === '/offers') !== (W.net === 'GRAM') ? [] : W.offers }); }
     if (/^(\/tron)?\/offers\/./.test(p)) { const o = W.one[p.split('/').pop()] || W.offers.find(o => p.endsWith(o.id)); return o ? json(o) : route.fulfill({ status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }); }
     if (/takes$/.test(p) && url.searchParams.get('maker')) return W.takesDown ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ takes: p === '/takes' && W.net === 'GRAM' || p === '/tron/takes' && W.net === 'USDT' ? W.takes : [], stats: {} });
     if (/takes$/.test(p)) return json({ buys: [] });
   }
+  if (/by_denom/.test(p) && W.holdBal) { W.holdBal.taken = true; await W.holdBal.go; }
   if (/balances/.test(p)) return json({ balance: { denom: 'uluna', amount: W.bal }, balances: [] });
   return route.abort();
 });
@@ -82,7 +86,7 @@ for (const [net, pre] of [['USDT', 'tr'], ['GRAM', 'gx']]) {
 }
 for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
   group('what a seller can still offer, ' + net + ' (#146 review)');
-  Object.assign(W, { net, offers: [], takes: [], one: {}, down: false, takesDown: false });
+  Object.assign(W, { net, offers: [], takes: [], one: {}, down: false, takesDown: false, posted: 0 });
   const show = async () => { await page.evaluate(async () => (await import('./assets/js/shell.js')).go('home')); W.down = true; await press(pre === 'tr' ? '#xc-tron-live [data-ttab="sell"]' : '#xc-gram [data-tab="sell"]'); await page.waitForSelector('#st-' + st + '.on'); };
   await show();
   const said = () => page.locator('#' + pre + '-status').innerText();
@@ -127,7 +131,7 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
     ok('read: 6,000,000 of 5,400,000 are refused with the limit', await until(async () => /You can offer up to/.test(await msg())) && await off(), await msg());
     if (pre === 'gx') {
       await form('1000000', '40'); ok('1,000,000: it can be published', await until(async () => !(await off())), await msg());
-      await press('#gx-post'); await page.waitForSelector('#gx-terms:not([hidden])'); await press('#gx-terms-ok'); await page.waitForSelector('#gx-sheet:not([hidden])');
+      await press('#gx-post'); await page.waitForSelector('#gx-terms:not([hidden]), #gx-sheet:not([hidden])'); if (await page.locator('#gx-terms').isVisible()) await press('#gx-terms-ok'); await page.waitForSelector('#gx-sheet:not([hidden])');
       W.bal = '900000000000'; { const k = W.asked; await until(async () => W.asked > k + 4); }
       await page.fill('#gx-pin', '24681357'); await page.waitForSelector('#gx-sheet[data-mode="fail"]');
       ok('the balance falls while the sheet is open: nothing is signed or sent', /balance changed: you can offer up to/.test(await page.locator('#gx-done-text').innerText()) && W.posted === 0, await page.locator('#gx-done-text').innerText() + ' ' + W.posted);
@@ -166,6 +170,28 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
     ok('...and the newer rules stay', what === 'a pause' ? await page.locator('#gx-notice').isVisible() : /5345901/.test(await max()), await max());
     W.rules = RULES;
   }
+  // #146 review 6
+  const gate = () => { let open; const g = { go: new Promise(r => { open = r; }) }; g.open = open; return g; };
+  const ready = async () => { W.rules = RULES; W.trules = TRULES; W.owed = '0'; W.bal = '5400000000000'; await page.evaluate(() => { window.__still = false; }); await press('#' + pre + '-refresh'); await until(async () => await page.locator('#' + pre + '-notice').isHidden());
+    await until(async () => { await page.evaluate(([q, a]) => { const e = document.querySelector(q + '-addr'); if (e && e.value !== a) { e.value = a; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }
+      for (const [s, x] of [['-sell', '5370000'], ['-get', '240']]) { const i = document.querySelector(q + s); i.value = x; i.dispatchEvent(new Event('input')); } }, ['#' + pre, TA]); await page.waitForTimeout(150); return !(await page.locator('#' + pre + '-post').isDisabled()); });
+    await page.evaluate(() => { window.__still = true; }); await page.waitForTimeout(700);
+    await press('#' + pre + '-post'); await page.waitForSelector('#gx-terms:not([hidden]), #gx-sheet:not([hidden])'); if (await page.locator('#gx-terms').isVisible()) { await press('#gx-terms-ok'); await page.waitForSelector('#gx-sheet:not([hidden])'); } };
+  const end = async () => { await page.waitForSelector('#gx-sheet[data-mode="fail"], #gx-sheet[data-mode="done"]'); const s = await page.locator('#gx-done-text').innerText(); await press('#gx-done-btns button'); W.rules = RULES; W.trules = TRULES; W.hold = W.holdTP = W.holdBal = null; await page.evaluate(() => { window.__still = false; }); return s; };
+  for (const [what, newer, re] of [['a higher tax', { tax_bps: 100 }, /you can offer up to 5,345,901 LUNC now/], ['a pause', { paused: 'closed for a test' }, /closed for a test/]]) {
+    // the confirmation asks (A) and waits; a read of the half minute (B) has newer rules, and its balance never comes; A is answered then
+    await ready(); const A = gate(), bal = gate(), posted = W.posted; if (pre === 'gx') W.hold = A; else W.holdTP = A;
+    await page.fill('#gx-pin', '24681357'); const held = await until(async () => !!A.taken);
+    if (pre === 'gx') W.rules = Object.assign({}, RULES, newer); else W.trules = Object.assign({}, TRULES, newer);
+    W.holdBal = bal; const r = W.reads; await page.evaluate(() => { window.__still = false; }); await until(async () => W.reads > r && bal.taken); await page.waitForTimeout(250);
+    A.open(); const s = await end(); bal.open();
+    ok('#146 review 6: ' + what + ' came with a newer read whose balance is still awaited, the older answer last: nothing is signed or sent', held && re.test(s) && W.posted === posted, held + ' ' + s + ' ' + W.posted);
+  }
+  if (pre === 'tr') for (const [what, w, re] of [['an empty answer', { chain: undefined }, /Not published: .*did not send/], ['another fee', { fee_bps: 9 }, /Not published: .*another Delfos fee/], ['a burn tax out of bounds', { tax_bps: 101 }, /Not published: .*burn tax/], ['no burn tax', { tax_bps: undefined }, /Not published: .*burn tax/]]) {
+    await ready(); const posted = W.posted; W.trules = what === 'an empty answer' ? {} : Object.assign({}, TRULES, w);
+    await page.fill('#gx-pin', '24681357'); const s = await end(); ok('#146 review 6: the last answer is ' + what + ': nothing is signed or sent', re.test(s) && W.posted === posted, s + ' ' + W.posted);
+  }
+  { await ready(); const posted = W.posted; await page.fill('#gx-pin', '24681357'); await until(async () => W.posted > posted); const s = await end(); ok('...and with the same rules it is published', W.posted === posted + 1, s); }
   if (pre === 'gx') {
     await page.evaluate(() => { const t = document.querySelector('#gx-ton'); t.value = 'UQDv5WLiT79cdIQjT9KE1BWeyomLMz7H8iRnW5_ef7LkgePj'; document.querySelector('#gx-ton-line').hidden = false; document.querySelector('#gx-ton-edit').hidden = true; document.querySelector('#gx-ton-change').click(); });
     const r = W.reads; await until(async () => W.reads > r + 2);

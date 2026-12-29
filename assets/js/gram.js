@@ -565,7 +565,8 @@ async function load(){
   try {
     const takesRead = me ? api('/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} });
     const [book, takes, room] = await Promise.all([
-      api('/offers').then(b => { takeBook(bookAsk, b); return b; }),
+      // the rules at once: the takes or the balance may come much later (#146 review 6)
+      api('/offers').then(b => { takeBook(bookAsk, b); setPolicy(b.policy, bookAsk); return b; }),
       takesRead,
       // taken as soon as it is there: the list of offers may fail or come much later
       me ? readRoom(me, api, () => balanceOf(me, 2)).then(r => { if (live()) setRoom(r); return r; }) : Promise.resolve(null)
@@ -574,7 +575,6 @@ async function load(){
     // learned about its own wallet's buyers is kept for that wallet, and
     // nothing of it is drawn on the screen of the wallet open now
     if (!live()) { if (me) takeTakes(me, ask, takes); return; }
-    setPolicy(book.policy, bookAsk);
     if (!room) { BAL = 0n; COMMIT = null; }
     const mine = (book.offers || []).filter(o => o.maker === me);
     LOADED_FOR = me;
@@ -615,10 +615,11 @@ async function bookTick(){
   if (LOADED_FOR !== me) return load();
   const gen = LOAD_GEN, bookAsk = askBook();
   const still = () => gen === LOAD_GEN && !LOADING && addrOf() === me;
-  const [book] = await Promise.all([api('/offers').catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).then(r => { if (still() && r.lunc !== null) setRoom(r); }).catch(() => {})]);
+  // the rules at once, not after the balance (#146 review 6): they are nobody's own
+  const rules = b => { if (b && Array.isArray(b.offers) && b.policy) { setPolicy(b.policy, bookAsk); if (still()) summary(); } return b; };
+  const [book] = await Promise.all([api('/offers').then(rules).catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).then(r => { if (still() && r.lunc !== null) setRoom(r); }).catch(() => {})]);
   if (!still()) return;
   if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
-    if (book.policy) setPolicy(book.policy, bookAsk);                    // the pause notice with it
     MY_OFFERS = book.offers.filter(o => o.maker === me);
     BOOK = book.offers.filter(o => o.maker !== me);
   }
@@ -2354,7 +2355,8 @@ function buyLine(b){
     ? 'Your GRAM is on its way into the lock on TON. The seller is told as soon as it lands. Keep Frontier open until the LUNC arrives' + KEEP_OPEN + ': it finishes the swap once the seller has locked.'
     : 'Your GRAM is on its way into the lock on TON. Usually under a minute. Keep this page open' + announceBy(b) + ', so the seller is told, then until the LUNC arrives.';
   if (b.stage === 'announced') return 'The seller has been told. Waiting for them to lock your LUNC (up to ' + left(Math.max(0, (POLICY ? POLICY.answer_window_sec : 900))) + '). Keep Frontier open meanwhile' + KEEP_OPEN + ': it hands the secret to the relayer once it has checked the seller\u2019s lock.';
-  if (b.stage === 'claiming') return 'The seller locked your LUNC and this wallet checked it \u2713. The relayer is claiming it for you now.';
+  // kept back, too close to the end: nobody claims for the buyer, and problemOf says what to do (#148 review)
+  if (b.stage === 'claiming') return 'The seller locked your LUNC and this wallet checked it \u2713.' + (b.claimWhy === 'late' && !b.handed ? '' : ' The relayer is claiming it for you now.');
   if (b.stage === 'unanswered') return 'The seller did not answer. ' + (!late && now() >= b.timeout ? TIME_TEXT : 'Your GRAM can come back ' + (late ? 'now.' : 'in ' + left(b.timeout - now()) + '.'));
   if (b.stage === 'refunding') return 'Refund sent. The GRAM comes back to your TON wallet in a minute.';
   return b.stage;
