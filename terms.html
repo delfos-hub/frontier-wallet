@@ -418,11 +418,13 @@ the relayer relies on it not to disclose that secret without claiming
 the LUNC. As a fallback, if the relayer has not claimed within a few
 minutes, the buyer can claim the LUNC from the wallet. This requires the
 PIN and a small amount of LUNC for network gas, and is possible only
-while more than 30 minutes are left on the seller’s lock. In the last
-minutes before that limit, Frontier signs the claim only if the time left
-is confirmed by two networks and by the clock of the offers service. If
-one of them does not answer in time, the claim is held: the buyer may have
-to try again, and may no longer be able to claim in Frontier.</p>
+while more than 30 minutes are left on the seller’s lock. Frontier reads
+the time from the clock of the offers service before it signs such a
+claim, and in the last minutes before that limit from two networks as
+well. The claim is held if the two networks do not both confirm the time
+in those last minutes, or if the offers service does not answer when an
+hour or less is left before the limit: the buyer may have to try again,
+and may no longer be able to claim in Frontier.</p>
 <p><strong>Configured endpoint.</strong> Frontier communicates only with
 the relayer endpoint built into the application.</p>
 <h2 id="7-refunds-and-recovery">7. Refunds and recovery</h2>
