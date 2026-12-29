@@ -29,8 +29,8 @@ import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
-  clockProblem, clockHeld, chainSkew, lockOver, provenOver, NOT_OVER } from './gram.js';
-import { now, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, passed } from './clock.js';
+  clockProblem, clockHeld, readRef, heldBy, chainSkew, lockOver, provenOver, NOT_OVER } from './gram.js';
+import { now, doubt, passed } from './clock.js';
 import { pinTronPolicy, lockState, solidLockState, dealRange, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
 import * as TW from './tron-wallet.js';
@@ -1456,10 +1456,12 @@ async function selfClaim(me, id, btn){
         // clock set in between with nothing to show for it (#142 review).
         // The device slept, or its clock was set, with this sheet open (#140 review 3)
         // or one chain alone gave the time (issue 141)
-        const timeKnown = () => { const end = Number(l.timeout) - CLAIM_MARGIN / 2; if (unsure(end)) throw new Error(heldText(UNSURE_TEXT, end)); if (alone(end)) throw new Error(heldText(ALONE_TEXT, end)); };
+        // or two that are late alike, for the offers service's own clock (issue 143)
+        const timeKnown = () => { const why = heldBy(Number(l.timeout) - CLAIM_MARGIN / 2, 'too close to the end of the seller\u2019s lock to claim safely. Nothing was signed.'); if (why) throw new Error(why); };
         const lastCheck = async () => {
           const clk = await clockProblem(true);
           if (clk) throw new Error(clockHeld(clk, l ? Number(l.timeout) - CLAIM_MARGIN / 2 : 0));
+          if (l) await readRef(Number(l.timeout) - CLAIM_MARGIN / 2);
           if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
           const late = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
           if (late.length) throw new Error(late.join('; ') + '. Nothing was signed.');

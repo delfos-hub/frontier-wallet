@@ -33,7 +33,11 @@
    the device slow. Only a block read then tells, and one chain that is late by as
    much hides it. So the last check of a claim close to its limit wants a second
    chain read with the first, saying the same time to within fifteen seconds (ALONE;
-   issue 141). What is left is every chain read being late alike at that moment.
+   issue 141). Two chains can still be late alike, and then agree on a time that is
+   past (issue 143). So the same check also wants a time that no block gives: the
+   offers service's own clock, asked at that moment (REF). It never replaces the
+   chains, and no majority decides: the latest of all the times read counts, and
+   without a fresh answer the claim is held.
    Until a read finds CAP again, or two of them twenty seconds apart agree, nothing
    is claimed close to a limit either (unsure).
 
@@ -100,11 +104,31 @@ export const UNSURE_TEXT = 'this device slept, or its clock was changed, and the
 // for the last check of a claim: true when the time is not known well enough for
 // this limit, since the device slept or its clock was set, even a moment ago
 export const unsure = limit => (BROKE || (LAST !== null && !still(LAST, drift()))) && near(limit);
+// REF: the latest it can be now by the offers service's clock, less the page's
+// timer. `t` is its time, in seconds, and `took` how long the answer took: it was
+// read somewhere in between, so all of it counts against a claim. An answer that is
+// slow, or behind a block already read, is not a time to go by.
+let REF = null;
+export const REF_WAIT = 4;
+export function setRef(t, took){
+  REF = null;
+  if (!Number.isFinite(t) || !(took >= 0 && took <= REF_WAIT + 1)) return;
+  const at = t + took - timer() / 1000;
+  if (PAST !== null && at < PAST - 1) return;
+  REF = at;
+}
+export const pageTimer = () => timer() / 1000;
+const latest = () => (REF === null ? now() : Math.max(now(), REF + timer() / 1000));
+// close enough to the limit for these checks to count
+export const close = limit => near(limit);
+export const refless = limit => REF === null && near(limit);
+export const refLate = limit => near(limit) && REF !== null && REF + timer() / 1000 >= Number(limit);
+export const REF_TEXT = 'the time left could not be confirmed by the offers service.';
 export const ALONE_TEXT = 'the time left could not be confirmed by a second chain.';
 // what a claim that is held says: why, and how long there is to try again (#142
 // review), as well as it can be told
 export const heldText = (why, limit) => {
-  const s = Math.floor(Number(limit) - now()), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  const s = Math.floor(Number(limit) - latest()), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
   return why + ' Nothing was signed. ' + (s > 0 ? 'Try again now: about ' + (h ? h + ' h ' + m + ' min' : (m ? m + ' min ' : '') + (s % 60) + ' s') + ' left to claim.' : 'Try again now.');
 };
 // the same check: true when no second chain confirms the time, this close to the limit

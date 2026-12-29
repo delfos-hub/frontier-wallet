@@ -12,7 +12,7 @@ const file = f => fs.readFileSync(path.resolve('assets/js', f), 'utf8');
 function device(off){
   let chain = 1000000, slept = 0;
   const D = class extends Date { static now(){ return (chain + off) * 1000; } };
-  const C = new Function('Date', 'performance', file('clock.js').replace(/^export /mg, '') + '\nreturn { now, deviceNow, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed };')(D, { now: () => (chain - slept) * 1000 });
+  const C = new Function('Date', 'performance', file('clock.js').replace(/^export /mg, '') + '\nreturn { now, deviceNow, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed, setRef, REF_WAIT, REF_TEXT, pageTimer, close, refless, refLate };')(D, { now: () => (chain - slept) * 1000 });
   return { C, D, timer: { now: () => (chain - slept) * 1000 }, at: s => { chain = 1000000 + s; }, wait: s => { chain += s; }, sleep: s => { chain += s; slept += s; }, set: to => { off = to; }, chain: () => chain, read: (block = chain) => C.setSkew(C.deviceNow() - block, C.deviceNow()) };
 }
 
@@ -247,21 +247,24 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
 {
   const g = file('gram.js'), tb = file('tron-buy.js'), TX = await import('../assets/js/tron-tx.js');
   const cut = (src, h) => { const i = src.indexOf(h); if (i < 0) throw new Error('not found: ' + h); return src.slice(i, src.indexOf('\n}', i) + 2); };
-  const readers = ['async function tronSkew(', 'async function tonSkew(', 'function chainSkew(', 'async function readSkew(', 'async function blockSkew(', 'async function clockProblem('].map(h => cut(g, h)).join('\n') + '\n' + ['const TIME_UNREAD =', 'const clockHeld ='].map(h => g.slice(g.indexOf(h), g.indexOf('\n', g.indexOf(h)))).join('\n');
+  const readers = ['async function readRef(', 'function heldBy(', 'async function tronSkew(', 'async function tonSkew(', 'function chainSkew(', 'async function readSkew(', 'async function blockSkew(', 'async function clockProblem('].map(h => cut(g, h)).join('\n') + '\n' + ['const TIME_UNREAD =', 'const clockHeld ='].map(h => g.slice(g.indexOf(h), g.indexOf('\n', g.indexOf(h)))).join('\n');
   // the device `off` seconds from the chains; `lag`: how old the block each one serves is, null when it does not answer
   // `asleep`: seconds of the time the sheet is open that the device sleeps, its timer stopped
   const attempt = async (coin, off, margin, left, tron, opened, last, asleep = 0, inFee = 0, retry = null, sync = null, twice = false, feeSync = null, feeLag = null) => {
     let pause = 22;
-    const d = device(off), end = d.chain() + left, sent = []; let lag = opened, said = '';
+    const d = device(off), end = d.chain() + left, sent = [], asks = []; let lag = opened, said = '';
     const lock = { status: 'open', timeout: end, amount: '1', recipient: 'me' };
     const iso = age => new Date((d.chain() - age) * 1000).toISOString();
     const D = class extends Date { static now(){ return d.C.deviceNow() * 1000; } };
     const env = {
       ...d.C, Date: D, CLOCK_TOL: 120, document: { dispatchEvent(){} }, CustomEvent: class {},
-      NET: { lcd: 'lcd', htlc: 'h', chain: 'c', tonApi: 'ton', tron: tron ? { api: 'tron' } : undefined },
+      crypto: globalThis.crypto, NET: { worker: 'worker', lcd: 'lcd', htlc: 'h', chain: 'c', tonApi: 'ton', tron: tron ? { api: 'tron' } : undefined },
       getJSON: async () => { if (lag.terra === null) throw new Error('down'); return { block: { header: { time: iso(lag.terra) } } }; },
       // the second chain: Tron, or TON where there is no Tron to ask, for a claim in a GRAM deal
-      fetch: async u => { if (lag.tron === null) throw new Error('down'); if (/getAddressInformation/.test(u)) { return { status: 200, json: async () => ({ result: { sync_utime: d.chain() - lag.tron } }) }; } return { json: async () => ({ block_header: { raw_data: { timestamp: (d.chain() - lag.tron) * 1000 } } }) }; },
+      // the offers service's clock (issue 143): `ref`, how far behind it is, null when it does not
+      // answer; `took`, how long it takes; `kept`, an answer to another question
+      fetch: async u => { if (/^worker\/time\?n=/.test(u)) { asks.push(end - d.chain()); if (lag.ref === null) throw new Error('down'); const at = d.chain() - (lag.ref || 0); d.wait(lag.took || 0); return { json: async () => ({ n: lag.kept ? 'ab'.repeat(12) : u.split('n=')[1], time_ms: at * 1000 }) }; }
+        if (lag.tron === null) throw new Error('down'); if (/getAddressInformation/.test(u)) { return { status: 200, json: async () => ({ result: { sync_utime: d.chain() - lag.tron } }) }; } return { json: async () => ({ block_header: { raw_data: { timestamp: (d.chain() - lag.tron) * 1000 } } }) }; },
       AbortController, setTimeout, clearTimeout,
       CLAIM_MARGIN: margin, CLAIM_FEE_MAX: 1000, human: String, amt: String, short: String, addrOf: () => 'me', canSign: () => true,
       terraLockRead: async () => lock, saveBuy(){}, watchBuys(){}, drawBuys(){}, claimLeft: () => 1, lateClaimText: () => '',
@@ -278,7 +281,7 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
     if (twice) { d.wait(22); await M.chainSkew(); }
     const go = async () => { said = ''; try { if (coin === 'GRAM') await M.selfClaim('x'); else await M.selfClaim('me', 'x', {}); } catch (e) {} };
     await go();
-    if (!retry) return { sent, said };
+    if (!retry) return { sent, said, asks };
     // #140 review 4: tried again as the message says, on the same page. The button goes by claimLeft's rule
     first = { sent: sent.length, said };
     d.wait(30); lag = retry; await M.chainSkew();
@@ -286,7 +289,7 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
     asleep = 0; pause = 2; last = retry; await go();
     return { sent, said, first, button, real };
   };
-  const HELD = /too close|not certain yet|second chain/, ONE = /could not be confirmed by a second chain/;
+  const HELD = /too close|not certain yet|second chain|offers service/, ONE = /could not be confirmed by a second chain/;
   ok('selfClaimProblems still refuses under half the margin', TX.selfClaimProblems({ l: { status: 'open', timeout: 1149, recipient: 'me', amount: '1' }, b: { lunc: '1' }, me: 'me', now: 1000, claimMargin: 300, canSign: true }).some(x => /close|left|end|time/.test(x)));
   const now = { terra: 0, tron: 0 }, late = { terra: 20, tron: null }, both = { terra: 20, tron: 19 };
   // USDT is only there with Tron
@@ -325,6 +328,34 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
       r = await attempt(coin, from, margin, need + 82, tron, now, now, 0, 20, null, null, true, to);
       ok(name + ', ...' + (need + 18) + ' s left after it: the claim goes', r.sent.length === 1, JSON.stringify(r));
     }
+    // issue 143: both chains late from the first read on, and agreeing. No sleep, no change of the clock
+    for (const [off, terra, other, left] of [[0, 20, 35, -12], [-10, 6, 4, -3], [0, 60, 60, -1], [0, 14, 14, -12], [-100, 30, 20, -5]]) {
+      const l = { terra, tron: other }, w = name + ', issue 143: a device ' + off + ' s off, blocks ' + terra + ' and ' + other + ' s old, ' + (need + left) + ' s left';
+      r = await attempt(coin, off, margin, need + left + 22, tron, l, l);
+      ok(w + ': nothing is sent', !r.sent.length && /too close/.test(r.said), JSON.stringify(r));
+      r = await attempt(coin, off, margin, need + left + 22, tron, l, Object.assign({ ref: null }, l));
+      ok(w + ', the service does not answer: held', !r.sent.length && HELD.test(r.said), JSON.stringify(r));
+      r = await attempt(coin, off, margin, need + left + 22, tron, l, Object.assign({ kept: true }, l));
+      ok(w + ', an answer kept from before: held', !r.sent.length && HELD.test(r.said), JSON.stringify(r));
+    }
+    {
+      const good = { terra: 2, tron: 1 };
+      r = await attempt(coin, 0, margin, need + 50, tron, good, good);
+      ok(name + ', issue 143: all on time, ' + (need + 28) + ' s left: the claim goes, the service asked before the fee and before the signature', r.sent.length === 1 && r.asks.length === 2, JSON.stringify(r));
+      for (const [what, bad] of [['does not answer', { ref: null }], ['answers another question', { kept: true }], ['is behind the blocks', { ref: 30 }], ['takes 6 s', { took: 6 }]]) {
+        r = await attempt(coin, 0, margin, need + 70, tron, good, Object.assign({}, good, bad));
+        ok(name + ', ...the service ' + what + ': held, and it says why', !r.sent.length && /could not be confirmed by the offers service\. Nothing was signed\. Try again now: about/.test(r.said), JSON.stringify(r));
+      }
+      r = await attempt(coin, 0, margin, need + 180, tron, good, Object.assign({ ref: null }, good));
+      ok(name + ', ...far from the limit it is not asked: the claim goes', r.sent.length === 1 && r.asks.length === 0, JSON.stringify(r));
+      r = await attempt(coin, 0, margin, need + 25, tron, good, Object.assign({ took: 3 }, good));
+      ok(name + ', ...the time of its answer counts: 3 s left when asked, 3 s to answer: nothing is sent', !r.sent.length && /too close/.test(r.said), JSON.stringify(r));
+      r = await attempt(coin, 0, margin, need + 50, tron, good, good, 0, 0, null, null, false, null, { terra: 2, tron: 1, ref: null });
+      ok(name + ', ...lost while the fee is worked out: held', !r.sent.length && /offers service/.test(r.said) && r.asks.length === 2, JSON.stringify(r));
+      // the sleep of #142 with both chains late by as much: 20 s asleep, the clock set back by 20 s
+      r = await attempt(coin, 20, margin, need + 10, tron, now, { terra: 20, tron: 35 }, 20, 0, null, 0, true);
+      ok(name + ', ...the sleep hidden by the clock and by both chains: nothing is sent', !r.sent.length && HELD.test(r.said), JSON.stringify(r));
+    }
     // blocks a few seconds apart are no contradiction, more is one
     for (const [t, u] of [[0, 12], [12, 0], [6, 2]]) {
       r = await attempt(coin, 0, margin, need + 40, tron, now, { terra: t, tron: u });
@@ -338,7 +369,7 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
     // from does not confirm it: Terra 12 s behind, the second chain on time
     for (const off of [-121, -125, -131]) {
       r = await attempt(coin, off, margin, need + 19, tron, { terra: 12, tron: 0 }, { terra: 12, tron: 0 });
-      ok(name + ', a device ' + -off + ' s slow, Terra 12 s behind, ' + (need - 3) + ' s left: nothing is sent', !r.sent.length && ONE.test(r.said), JSON.stringify(r));
+      ok(name + ', a device ' + -off + ' s slow, Terra 12 s behind, ' + (need - 3) + ' s left: nothing is sent', !r.sent.length && HELD.test(r.said), JSON.stringify(r));
     }
     for (const off of [-120, -119, 100]) {
       r = await attempt(coin, off, margin, need + 40, tron, { terra: 12, tron: 0 }, { terra: 12, tron: 0 });
