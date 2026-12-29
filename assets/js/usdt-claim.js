@@ -115,8 +115,28 @@ export function sentFor(net, id){
   try { const r = JSON.parse(localStorage.getItem(k) || 'null'); if (r && hex64(String(r.tx)) && r.until > 0) return r; } catch (e) {}
   return MEM.get(k) || null;
 }
-function keepSent(net, id, r){ const k = sentKey(net, id); MEM.set(k, r); try { localStorage.setItem(k, JSON.stringify(r)); } catch (e) {} }
-function dropSent(net, id){ const k = sentKey(net, id); MEM.delete(k); try { localStorage.removeItem(k); } catch (e) {} }
+// The record is shared by the tabs of this browser. It is written by one of
+// them at a time (Web Locks, where there are any), a new claim only where none
+// is kept, and a claim is dropped only by its own transaction id: a late
+// answer about an older one leaves the newer one there (#144 review 3).
+const alone = (net, id, fn) => {
+  const locks = typeof navigator !== 'undefined' && navigator.locks;
+  return locks && locks.request ? locks.request('frontier:usdt-claim:' + net.name + ':' + id, async () => fn()) : Promise.resolve().then(fn);
+};
+// null once it is kept, else the claim that was there first
+const keepSent = (net, id, r) => alone(net, id, () => {
+  const was = sentFor(net, id), k = sentKey(net, id);
+  if (was) return was;
+  // in memory only where the browser keeps nothing: that one is this tab's alone
+  try { localStorage.setItem(k, JSON.stringify(r)); } catch (e) { MEM.set(k, r); }
+  return null;
+});
+const dropSent = (net, id, tx) => alone(net, id, () => {
+  const was = sentFor(net, id), k = sentKey(net, id);
+  if (!was || was.tx !== tx) return;
+  MEM.delete(k);
+  try { localStorage.removeItem(k); } catch (e) {}
+});
 
 // an end counts once a solidified block says the same; 'closing' until then
 async function stateOf(T, id, fetchImpl){
@@ -131,31 +151,35 @@ async function stateOf(T, id, fetchImpl){
 // longer be executed; 'wait' until one of these is certain.
 export async function outcome(net, x, r, fetchImpl = fetch){
   const T = net.tron, solidUrl = T.api + '/walletsolidity/';
+  const receiptOf = async () => { try { const i = await ask(solidUrl + 'gettransactioninfobyid', { value: r.tx }, fetchImpl); return (i && i.id && (i.receipt || {}).result) || ''; } catch (e) { return ''; } };
   const st = await stateOf(T, x.id, fetchImpl);
   if (st === 'claimed') {
-    let ours = false;
-    try { ours = ((await ask(solidUrl + 'gettransactioninfobyid', { value: r.tx }, fetchImpl)).receipt || {}).result === 'SUCCESS'; } catch (e) {}
-    return { next: 'paid', ours };
+    // by which transaction: only as far as the receipt says so, null when it does not
+    const res = await receiptOf(); return { next: 'paid', ours: res ? res === 'SUCCESS' : null };
   }
   if (st === 'refunded') return { next: 'refunded' };
   if (st !== 'open') return { next: 'wait' };
   // the final block's time first: whatever could still take the claim is behind it
   const end = Math.floor(Number((((await ask(solidUrl + 'getnowblock', {}, fetchImpl)).block_header || {}).raw_data || {}).timestamp) / 1000);
-  const i = await ask(solidUrl + 'gettransactioninfobyid', { value: r.tx }, fetchImpl), res = (i && i.id && (i.receipt || {}).result) || '';
-  const open = async () => await solidLockState(T, x.id, fetchImpl) === 'open';
-  if (res && res !== 'SUCCESS' && await open()) return { next: 'retry', why: 'The claim failed on Tron (' + res + ').' };
-  if (end > r.until + GRACE && await open()) return { next: 'retry', why: 'The claim was not executed on Tron, and it has expired.' };
-  return { next: 'wait' };
+  // past its end the final state decides, with or without a receipt (#144 review 3)
+  const res = await receiptOf(), failed = !!res && res !== 'SUCCESS';
+  if (!(failed || end > r.until + GRACE) || await solidLockState(T, x.id, fetchImpl) !== 'open') return { next: 'wait' };
+  return { next: 'retry', why: failed ? 'The claim failed on Tron (' + res + ').' : 'The claim was not executed on Tron, and it has expired.' };
 }
-// asked again until the outcome is certain, the tries are over or nobody looks
-export async function settle(net, x, r, { fetchImpl = fetch, tries = 40, sleep = ms => new Promise(z => setTimeout(z, ms)), going = () => true } = {}){
+// Asked again until the outcome is certain, the tries are over or nobody looks.
+// Another tab may have settled this claim and sent a newer one meanwhile: that
+// one is followed from then on. The outcome says which transaction it is about
+export async function settle(net, x, r, { fetchImpl = fetch, tries = 40, sleep = ms => new Promise(z => setTimeout(z, ms)), going = () => true, onNewer = () => {} } = {}){
   for (let i = 0; i < tries && going(); i++) {
     let o = null;
     try { o = await outcome(net, x, r, fetchImpl); } catch (e) {}
-    if (o && o.next !== 'wait') { dropSent(net, x.id); return o; }
+    if (o && o.next !== 'wait') await dropSent(net, x.id, r.tx);
+    const newer = sentFor(net, x.id);
+    if (newer && newer.tx !== r.tx) { r = newer; if (going()) onNewer(r); continue; }
+    if (o && o.next !== 'wait') return Object.assign({ tx: r.tx }, o);
     await sleep(4000);
   }
-  return { next: 'wait' };
+  return { next: 'wait', tx: r.tx };
 }
 export const PENDING = 'A claim was sent for this lock. Waiting for Tron to confirm what became of it. No other one is needed meanwhile.';
 const pending = r => Object.assign(new Error(PENDING), { tx: r.tx, pending: true });
@@ -193,18 +217,17 @@ export async function claim(net, lockNo, x, w, say = () => {}, fetchImpl = fetch
   if (state !== 'open') throw new Error(problem({ state, terms: x.terms }, time) + ' Nothing was sent.');
   // the next block, three seconds on, has to come before the transaction's end
   if (time + 3 >= until) throw new Error('It was confirmed too late, and the transaction has expired. Nothing was sent. Look the lock up again.');
-  none();
-  const r = { tx: tx.txID, until };
-  keepSent(net, x.id, r);
+  const r = { tx: tx.txID, until }, first = await keepSent(net, x.id, r);
+  if (first) throw pending(first);
   try { await broadcast(T, signed, fetchImpl); }
   catch (e) {
     // the node will not take it: nothing is on its way. A lost answer says nothing
-    if (e && e.refused) { dropSent(net, x.id); throw e; }
+    if (e && e.refused) { await dropSent(net, x.id, r.tx); throw e; }
   }
   say(PENDING, r.tx);
-  const o = await settle(net, x, r, Object.assign({ fetchImpl }, wait));
-  if (o.next === 'wait') throw pending(r);
-  return Object.assign({ tx: r.tx }, o);
+  const o = await settle(net, x, r, Object.assign({ fetchImpl, onNewer: n => say(PENDING, n.tx) }, wait));
+  if (o.next === 'wait') throw pending(o);
+  return o;
 }
 // USDT and TRX both have six decimals: the exact amount, never rounded
 export const units = v => { const s = String(BigInt(v)).padStart(7, '0'); return (s.slice(0, -6) + '.' + s.slice(-6)).replace(/\.?0+$/, ''); };
@@ -235,21 +258,24 @@ export function page({ fetchImpl = fetch, connect = TW.connectTronLink, sleep } 
     try { await show(lockNumber($('#lock').value), () => mine === turn); }
     catch (e) { if (mine === turn) say(String((e && e.message) || e)); }
   };
-  // the end of a claim sent from here, in words
-  const ended = (no, x, o, tx) => {
-    if (o.next === 'paid') say(units(x.terms.amount) + ' USDT was paid to ' + x.terms.recipient + ' (Terra lock #' + no + ')' + (o.ours ? '.' : ', by another transaction than yours.'), o.ours ? tx : '');
+  // The end of a claim sent from here: the cards are read again, by one reader,
+  // and a new claim is offered only where they offer it, with the same three
+  // minutes and no newer claim on its way (#144 review 3)
+  const ended = async (no, x, o) => {
+    const mine = ++turn, still = () => mine === turn;
+    let cards = null;
+    try { cards = await show(no, still); } catch (e) {}
+    if (!still()) return;
+    const now = cards && cards.get(x.id);
+    if (o.next === 'paid') say(units(x.terms.amount) + ' USDT was paid to ' + x.terms.recipient + ' (Terra lock #' + no + ')' + (o.ours === false ? ', by another transaction than yours.' : '.'), o.ours ? o.tx : '');
     else if (o.next === 'refunded') say('This Tron lock was refunded to the buyer.');
-    else say(o.why + ' The USDT was not paid. You can claim again.', tx);
+    else if (now !== PENDING) say(o.why + ' The USDT was not paid. ' + (now === '' ? 'You can claim again.' : now || 'Look the lock up again.'), o.tx);
   };
   // a claim of this lock is on its way: followed for as long as its card is shown
   const follow = async (no, x, r, current) => {
     say(PENDING, r.tx);
-    const o = await settle(net, x, r, { fetchImpl, sleep, tries: Infinity, going: current });
-    if (!current() || o.next === 'wait') return;
-    // read again, by one reader: another card's wait starts over with it
-    const mine = ++turn, still = () => mine === turn;
-    try { await show(no, still); } catch (e) {}
-    if (still()) ended(no, x, o, r.tx);
+    const o = await settle(net, x, r, { fetchImpl, sleep, tries: Infinity, going: current, onNewer: n => say(PENDING, n.tx) });
+    if (current() && o.next !== 'wait') await ended(no, x, o);
   };
   const pay = async (no, x, b) => {
     if (claiming) return;
@@ -260,8 +286,8 @@ export function page({ fetchImpl = fetch, connect = TW.connectTronLink, sleep } 
       say('Connecting to TronLink\u2026');
       const w = await connect(name, t => t && say(t));
       const o = await claim(net, no, x, w, say, fetchImpl, same, { sleep });
-      if (o.next !== 'retry') b.remove();
-      ended(no, x, o, o.tx);
+      b.remove();
+      await ended(no, x, o);
     } catch (e) {
       say(String((e && e.message) || e), e && e.tx);
       // sent, and not settled yet: the card follows it, without its button
@@ -277,6 +303,7 @@ export function page({ fetchImpl = fetch, connect = TW.connectTronLink, sleep } 
     if (!current()) return;
     if (!all.length) throw new Error('No Tron lock was found for this Terra lock. Write to the Delfos team with its number.');
     $('#found').replaceChildren();
+    const cards = new Map();      // lock id -> '' where it can be claimed, else why not
     say(all.length > 1 ? 'More than one Tron lock uses this secret. Claim the one that pays your address.' : '');
     for (const x of all) {
       const card = el('section', '', 'card'), dl = el('dl');
@@ -284,6 +311,7 @@ export function page({ fetchImpl = fetch, connect = TW.connectTronLink, sleep } 
         ['Contract', T.htlc], ['Lock id', x.id], ['Secret, public on Terra', secret]]) dl.append(el('dt', k), el('dd', v));
       card.append(dl);
       const p = problem(x, time), r = sentFor(net, x.id);
+      cards.set(x.id, r ? PENDING : p);
       if (r) { card.append(el('p', 'A claim was sent from this browser.')); follow(no, x, r, current).catch(() => {}); }
       else if (p) card.append(el('p', p));
       else {
@@ -293,6 +321,7 @@ export function page({ fetchImpl = fetch, connect = TW.connectTronLink, sleep } 
       }
       $('#found').append(card);
     }
+    return cards;
   };
   $('#form').addEventListener('submit', e => { e.preventDefault(); find(); });
   $('#lock').addEventListener('input', () => { if (!claiming) clear(); });

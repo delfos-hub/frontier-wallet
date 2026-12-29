@@ -162,9 +162,41 @@ group('#144 review 2: a claim that was sent is followed until its end is known')
   w = await world(); w.final = false; w.result = 'OUT_OF_ENERGY'; r = await send(w, w => { if (w.pauses === 7) w.final = true; });
   ok('a failure counts from the final blocks too', r.next === 'retry' && w.pauses === 7, String(w.pauses));
   w = await world(); w.stuck = true; r = await send(w, w => { if (w.pauses === 3) w.locks[0].state = 2; });
-  ok('the relayer\u2019s claim came first: paid, not by this transaction', r.next === 'paid' && r.ours === false);
+  ok('the relayer\u2019s claim came first, no receipt of this one: paid, without saying by which', r.next === 'paid' && r.ours === null, String(r.ours));
+  w = await world(); w.stuck = true; r = await send(w, w => { if (w.pauses === 3) { w.locks[0].state = 2; w.info = { id: w.sent[0].txID, receipt: { result: 'REVERT' }, result: 'FAILED' }; } });
+  ok('...this one failed in a block: paid by another transaction', r.next === 'paid' && r.ours === false, String(r.ours));
   w = await world(); w.refused = true; r = await send(w);
   ok('the node refuses it: nothing is kept, a new one may be signed', /refused the transaction/.test(r.message) && !r.pending && !store.size, r.message);
+  // #144 review 3: the receipts are not served
+  const deaf = w => { const get = w.fetch; w.fetch = async (u, i) => (u.endsWith('/walletsolidity/gettransactioninfobyid') ? { ok: false, status: 503 } : get(u, i)); };
+  const at = (w, s) => { w.time = NOW + 600 + s; return C.outcome(net, w.locks[0], { tx: 'ab'.repeat(32), until: NOW + 600 }, w.fetch).then(o => o.next + '|' + o.ours, e => 'unread'); };
+  w = await world(); deaf(w);
+  ok('receipts 503, the final blocks 120 s past the end, still open: a new claim is possible', await at(w, 120) === 'retry|undefined' && await at(w, 61) === 'retry|undefined');
+  ok('...not before the minute is over', await at(w, 60) === 'wait|undefined' && await at(w, -100) === 'wait|undefined');
+  w.locks[0].state = 2; ok('...paid is still said, by no transaction in particular', await at(w, 120) === 'paid|null');
+  for (const path of ['getnowblock', 'triggerconstantcontract']) {
+    w = await world(); deaf(w); const get = w.fetch; w.fetch = async (u, i) => (u.endsWith('/walletsolidity/' + path) ? { ok: false, status: 503 } : get(u, i));
+    ok('...and nothing is decided when the final ' + (path === 'getnowblock' ? 'time' : 'state') + ' cannot be read either', await at(w, 120) === 'unread');
+  }
+  // #144 review 3: two tabs, one record. Tab 1's last answer about A is late
+  const C2 = await import(pathToFileURL(path.join(SRC, 'usdt-claim.js')).href + '?tab=2');
+  for (const how of ['expired', 'failed']) {
+    w = await world(); w.stuck = true; const x = w.locks[0], A = { tx: 'aa'.repeat(32), until: NOW + 600 };
+    store.set(key(w), JSON.stringify(A));
+    if (how === 'expired') w.time = NOW + 700; else w.info = { id: A.tx, receipt: { result: 'OUT_OF_ENERGY' }, result: 'FAILED' };
+    let free, reached; const gate = new Promise(z => { free = z; }), there = new Promise(z => { reached = z; }); let held = false;
+    const slow = async (u, i) => { const v = await w.fetch(u, i); if (!held && u.endsWith('/walletsolidity/triggerconstantcontract')) { held = true; reached(); await gate; } return v; };
+    let looks = 0; const one = C.settle(net, x, A, { fetchImpl: slow, tries: 3, sleep: async () => { looks++; } });
+    await there;
+    const two = await C2.settle(net, x, A, { fetchImpl: w.fetch, sleep: quick(w).sleep });
+    const sentB = C2.claim(net, 74, x, w.link, () => {}, w.fetch, () => {}, { tries: 0 }).catch(e => e), eB = await sentB, B = JSON.parse(store.get(key(w)));
+    free(); const o = await one;
+    ok(how + ', the last answer about A late in tab 1: B, sent from tab 2, stays kept', two.next === 'retry' && eB.pending && B.tx === w.sent[0].txID && JSON.parse(store.get(key(w)) || '{}').tx === B.tx, store.get(key(w)));
+    ok('...tab 1 follows B, and offers nothing', o.next === 'wait' && o.tx === B.tx && looks > 0, JSON.stringify(o));
+    const e = await C.claim(net, 74, x, w.link, () => {}, w.fetch, () => {}, { tries: 0 }).catch(z => z);
+    ok('...a claim from tab 1 is refused with B\u2019s transaction, the wallet is not opened', e.pending && e.tx === B.tx && w.signed.length === 1 && w.sent.length === 1);
+    store.clear();
+  }
   // two tabs: the other one sends while this wallet prompt is open
   w = await world(); const sign = w.link.sign; w.link.sign = async tx => { const s = await sign(tx); store.set(key(w), JSON.stringify({ tx: 'cd'.repeat(32), until: NOW + 600 })); return s; };
   r = await send(w); ok('another tab sent one meanwhile: this one is not broadcast', r.pending === true && r.tx === 'cd'.repeat(32) && !w.sent.length, r.message); store.clear();
@@ -231,6 +263,13 @@ group('#144 review: the page holds one Terra lock at a time');
   ok('looked up again: still no button', !P.buttons().length && /A claim was sent from this browser/.test(P.found()) && P.w.signed.length === 1, P.found());
   P.w.lag = 0; P.w.time = NOW + 700; await until(() => P.buttons().length); await until(() => /claim again/.test(P.said()));
   ok('expired without a trace: the button is back, and why', P.buttons().length === 1 && /has expired\. The USDT was not paid\. You can claim again/.test(P.said()), P.said());
+  // a failure final with 116 s left: the three minutes hold for the new offer too
+  for (const [left, back] of [[116, false], [300, true]]) {
+    P = await open(); P.w.result = 'OUT_OF_ENERGY'; P.w.final = false; P.type('9'); await P.look(); const end = Number(P.w.locks[0].terms.timeout);
+    P.buttons()[0].onclick(); await until(() => P.w.sent.length); P.w.time = end - left; P.w.final = true;
+    await until(() => /was not paid/.test(P.said()));
+    ok('failed with ' + left + ' s left: ' + (back ? 'offered again' : 'not offered again, and why'), /OUT_OF_ENERGY/.test(P.said()) && P.buttons().length === (back ? 1 : 0) && (back ? /You can claim again\./ : /ends too soon to claim safely\./).test(P.said()) && (back || !/can claim again/.test(P.said())), P.said());
+  }
   P.type('10');
   delete globalThis.document; delete globalThis.location;
 }
