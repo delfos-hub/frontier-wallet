@@ -190,7 +190,7 @@ ok('the relayer answered: the pair is marked handed', r.b.handed === true);
   ok('a pair already handed over: re-sent near the end, same lock, no new problem', posts === 2 && r.b.terraLockId === 7 && !/claim the LUNC yourself now/.test(r.b.problem || ''));
   // DEC13 (21 Dec 2026): "claim yourself" only while the button is offered, half the margin (300 s here)
   const TON_END = NOW + 20 * 3600;
-  for (const [left, self] of [[400, true], [300, true], [299, false], [120, false]]) {
+  for (const [left, self] of [[400, true], [301, true], [300, false], [299, false], [120, false]]) {
     r = await run({ stage: 'claiming', terraLockId: 7, secret: 'ab', timeout: TON_END }, { lock: OPEN, lcd: { status: 'open', timeout: NOW + left }, relay: count });
     const p = r.b.problem || '';
     ok(`DEC13: ${left} s left on the Terra lock: ${self ? 'claim yourself' : 'no "claim yourself", the GRAM comes back after the TON lock'}`,

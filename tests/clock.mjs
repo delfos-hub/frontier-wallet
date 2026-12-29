@@ -206,6 +206,19 @@ group('E05-12: the last minute is counted in seconds');
   ok('0: expired; an hour and a bit as before', left(0) === 'expired' && left(3700) === '1 h 1 min');
 }
 
+group('#148 review: GRAM, a button drawn before the limit and pressed at it');
+{
+  const g = file('gram.js'), lift = h => { const i = g.indexOf(h); return g.slice(i, g.indexOf('\n}', i) + 2); };
+  for (const [margin, left, opens] of [[3600, 1801, true], [3600, 1800, false], [3600, 1700, false], [300, 151, true], [300, 150, false]]) {
+    let sheets = 0, drawn = 0, why = '';
+    const env = { now: () => 1000, CLAIM_MARGIN: margin, CLAIM_FEE_MAX: 1, human: String, NET: { htlc: 'h' }, addrOf: () => 'me', drawBuys: () => { drawn++; }, lateClaimText: (b, t) => 'LATE ' + t, say: () => {}, buzz: () => {}, drawTakes: () => {}, load: () => {},
+      buys: () => ({ x: { terraLockId: 7, terraTimeout: 1000 + left, secret: 's', lunc: '1' } }), consent: async () => { sheets++; throw new Error('cancelled'); } };
+    const M = new Function(...Object.keys(env), lift('function selfClaimOpen(') + lift('async function selfClaim(id)') + '\nreturn selfClaim;')(...Object.values(env));
+    try { await M('x'); } catch (e) { why = e.message; }
+    ok('margin ' + margin + ', ' + left + ' s left: ' + (opens ? 'the sheet opens' : 'no sheet, no PIN: the list is drawn again and it says why'), opens ? sheets === 1 : !sheets && drawn === 1 && why === 'LATE ' + (1000 + left), sheets + ' ' + drawn + ' ' + why);
+  }
+}
+
 group('#138 review: GRAM, the button, its words and the last check go by one clock');
 {
   const g = file('gram.js');
@@ -271,6 +284,8 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
       buys: () => ({ x: { terraLockId: 1, secret: 's', lunc: '1', terraTimeout: end } }), buysOf: () => ({ x: { terraLockId: 1, secret: 's', lunc: '1', terraTimeout: end, stage: 'claiming', since: d.C.deviceNow() - 9999 } }),
       TX,
       say: (w, t) => { said = t; },
+      // the check at the press is tested on its own below; here the last one before the signature is
+      selfClaimOpen: () => true, lateClaimText: () => 'LATE',
       sendSwap: async (...a) => { if (inFee < 0) d.wait(-inFee); else d.sleep(inFee); if (feeSync !== null) d.set(feeSync); if (feeLag) lag = feeLag; const check = a[7]; if (check) await check(); sent.push(end - d.chain()); return { hash: 'H'.repeat(20), wait: async () => ({}) }; },
       consent: async (t, r, doc, act) => { d.wait(Math.max(2, pause - asleep)); d.sleep(asleep); if (sync !== null) d.set(sync); lag = last; try { await act('m', () => {}); } catch (e) { said = e.message; throw e; } },
     };

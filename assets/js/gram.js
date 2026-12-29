@@ -2375,6 +2375,8 @@ const CLAIM_FEE_MAX = Math.ceil((NET.claim_gas_max || 400000) * 28.325);
 async function selfClaim(id){
   const b = buys()[id], me = addrOf();
   if (!b || !b.terraLockId) return;
+  // pressed on a list drawn before the limit: no PIN for a claim that can only be refused, as on USDT
+  if (b.terraTimeout && !selfClaimOpen(b.terraTimeout)) { drawBuys(); throw new Error(lateClaimText(b, b.terraTimeout)); }
   const step = { contract: NET.htlc, msg: { claim: { id: b.terraLockId, secret: b.secret } }, funds: [] };
   try {
     // No simulation before the consent: the claim carries the secret, and a
