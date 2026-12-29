@@ -1,0 +1,97 @@
+/* The seller's own claim of the USDT, without the relayer (claim-usdt.html,
+   assets/js/usdt-claim.js), against two made-up chains: what is read, what is
+   refused before anything is signed, and the call that is signed. */
+import { createHash, randomBytes } from 'crypto';
+import path from 'path';
+import { pathToFileURL } from 'url';
+import { ok, group, report } from './harness.mjs';
+
+const SRC = path.resolve(process.argv[2] || 'assets/js');
+const load = f => import(pathToFileURL(path.join(SRC, f)).href);
+const C = await load('usdt-claim.js'), TX = await load('tron-tx.js'), H = await load('tron-htlc.js'), { NETS } = await load('gram-net.js');
+const net = NETS.testnet, T = net.tron, sha = b => createHash('sha256').update(b).digest('hex');
+const NOW = 1900000000, SELLER = T.fee_to, BUYER = T.relayer;
+
+// a finished Terra claim, its Tron lock, and a TronLink; `o` changes one thing
+async function world(o = {}) {
+  const secret = o.secret || randomBytes(32).toString('hex'), hash = o.hash || sha(Buffer.from(secret, 'hex'));
+  const make = async x => { const terms = Object.assign({ hash, amount: '5000000', fee: '1000000', network_fee: '9000000', timeout: NOW + 7200, taker_ref: 'ab'.repeat(32), recipient: SELLER, refund_to: BUYER, fee_to: T.fee_to, relayer: T.relayer }, x);
+    return { terms, id: await H.lockIdOf(terms), data: 'cab565a6' + await TX.encodeTerms(terms), state: 1 }; };
+  const locks = [await make(o.terms)]; for (const x of o.more || []) locks.push(await make(x));
+  if (o.state !== undefined) locks[0].state = o.state;
+  const w = { locks, secret, hash, sent: [], signed: [], asked: [], terra: Object.assign({ hash, secret, status: 'claimed', timeout: NOW + 1000 }, o.terra), time: NOW, trx: 100000000, energy: 60000 };
+  const other = { txID: 'other', ret: [{ contractRet: 'SUCCESS' }], raw_data: { contract: [{ type: 'TransferContract', parameter: { value: {} } }] } };
+  const row = (l, ret = 'SUCCESS') => ({ txID: 'lock-' + l.id.slice(0, 6), ret: [{ contractRet: ret }], raw_data: { contract: [{ type: 'TriggerSmartContract', parameter: { value: { data: l.data } } }] } });
+  const answers = {
+    '/wallet/getnowblock': () => ({ block_header: { raw_data: { timestamp: w.time * 1000 } } }),
+    '/wallet/getchainparameters': () => ({ chainParameter: [{ key: 'getEnergyFee', value: 100 }] }),
+    '/wallet/getaccount': () => ({ balance: w.trx }),
+    '/wallet/triggerconstantcontract': b => {
+      if (b.function_selector === 'state(bytes32)') { const l = locks.find(x => x.id === b.parameter); return { result: { result: true }, constant_result: [String(l ? l.state : 0).padStart(64, '0')] }; }
+      w.tried = b; return w.refuse ? { result: { result: true, message: '4e6f' }, energy_used: 900, constant_result: [''], transaction: { ret: [{ ret: 'FAILED' }] } } : { result: { result: true }, energy_used: w.energy, constant_result: [''], transaction: { ret: [{}] } };
+    },
+    '/wallet/triggersmartcontract': b => { w.built = b; return { result: { result: true }, transaction: { txID: 'x', raw_data: {}, raw_data_hex: '40' + '80808080' + '08' + '1202abcd' } }; },
+    '/wallet/broadcasttransaction': b => { w.sent.push(b); locks[0].state = 2; return { result: true, txid: b.txID }; },
+    '/wallet/gettransactioninfobyid': b => ({ id: b.value, receipt: { result: w.result || 'SUCCESS' }, result: w.result ? 'FAILED' : undefined })
+  };
+  w.fetch = async (u, i) => {
+    w.asked.push(u); const J = x => ({ ok: true, status: 200, json: async () => x });
+    if (u.includes('/smart/')) { if (w.down && u.startsWith(net.lcd)) throw new Error('down'); return J({ data: w.terra }); }
+    if (u.includes('/transactions?')) return u.includes('page=2') ? J({ success: true, data: locks.map(l => row(l)), meta: {} })
+      : J({ success: true, data: [other, row({ id: 'failed', data: locks[0].data.slice(0, -1) + '0' }, 'REVERT')], meta: { links: { next: T.api + '/v1/accounts/' + T.htlc + '/transactions?page=2' } } });
+    const p = u.replace(T.api, ''); if (!answers[p]) throw new Error('unexpected ' + u);
+    return J(answers[p](i && i.body ? JSON.parse(i.body) : {}));
+  };
+  w.link = { address: BUYER, sign: async tx => { w.signed.push(tx); return o.sign ? o.sign(tx) : Object.assign({}, tx, { signature: ['aa'] }); } };
+  return w;
+}
+const said = async p => { try { await p; return ''; } catch (e) { return e.message; } };
+
+group('what is read');
+{
+  const w = await world(), l = await C.terraLock(net, 74, w.fetch), s = await C.secretOf(l), all = await C.tronLocks(net, l, w.fetch);
+  ok('the public secret, checked against the hash', s === w.secret);
+  ok('the lock is found on the second page, its terms give back its id', all.length === 1 && all[0].id === w.locks[0].id && all[0].state === 'open' && await H.lockIdOf(all[0].terms) === all[0].id);
+  ok('every term is the one that was locked', H.TERMS.every(k => String(all[0].terms[k]) === String(w.locks[0].terms[k])), JSON.stringify(all[0].terms));
+  ok('nothing but a Terra node and TronGrid is asked: no relayer, no offers service', w.asked.every(u => u.startsWith(net.lcd) || u.startsWith(T.api + '/')) && !w.asked.some(u => u.startsWith(net.worker)));
+  w.down = true; ok('the second Terra node answers when the first does not', !net.lcd2 || (await C.terraLock(net, 74, w.fetch)).hash === w.hash);
+  ok('another call, or a cut one, is not a lock', await C.termsOf('ee0bfee8' + w.locks[0].data.slice(8)) === null && await C.termsOf(w.locks[0].data.slice(0, -2)) === null);
+  const m = await world({ more: [{ recipient: BUYER, amount: '1' }] }), two = await C.tronLocks(net, m.terra, m.fetch);
+  ok('a second lock for the same secret is shown apart, with whom it pays', two.length === 2 && new Set(two.map(x => x.terms.recipient)).size === 2);
+}
+group('refused before anything is signed');
+for (const [name, o, re, set] of [
+  ['the buyer has not claimed', { terra: { status: 'open', secret: null } }, /not claimed the LUNC yet/],
+  ['the Terra lock was refunded', { terra: { status: 'refunded', secret: null } }, /was refunded/],
+  ['a secret of another lock', { hash: 'ab'.repeat(32) }, /does not open/],
+  ['already released', { state: 2 }, /already released/],
+  ['refunded on Tron', { state: 3 }, /refunded to the buyer/],
+  ['not held by the contract', { state: 0 }, /does not hold/],
+  ['the lock is over', { terms: { timeout: NOW - 1 } }, /has ended/],
+  ['the lock ends in under three minutes', { terms: { timeout: NOW + C.ROOM - 1 } }, /too soon/],
+  ['the contract would refuse', {}, /would refuse/, w => { w.refuse = true; }],
+  ['not enough TRX', {}, /needs about 10 TRX .* has 5\b/, w => { w.trx = 5000000; }]]) {
+  const w = await world(o); if (set) set(w);
+  const m = await said(C.claim(net, 74, w.locks[0], w.link, () => {}, w.fetch));
+  ok(name, re.test(m) && !w.signed.length && !w.sent.length, m);
+}
+{
+  const w = await world(), x = { id: w.locks[0].id, terms: Object.assign({}, w.locks[0].terms, { recipient: BUYER }) };
+  ok('terms that are not those of the lock', /not this lock/.test(await said(C.claim(net, 74, x, w.link, () => {}, w.fetch))) && !w.signed.length);
+}
+group('the claim');
+{
+  const w = await world(), lines = [], id = await C.claim(net, 74, w.locks[0], w.link, t => lines.push(t), w.fetch);
+  const want = await TX.encodeTerms(w.locks[0].terms) + w.secret;
+  ok('it goes out once, from the connected wallet, to the pinned contract', w.sent.length === 1 && w.sent[0].txID === id && w.built.owner_address === '41' + await H.tronHex(BUYER) && w.built.contract_address === '41' + await H.tronHex(T.htlc));
+  ok('claim(terms, secret): the ten terms, then the secret, no TRX with it', w.built.function_selector === C.CLAIM && w.built.parameter === want && w.tried.parameter === want && w.built.parameter.length === 704 && w.built.call_value === 0);
+  ok('the fee limit is half above the measured cost', w.built.fee_limit === 9000000 && /about 6 TRX/.test(lines.join()), lines.join('|'));
+  ok('it expires in ten minutes', w.signed[0].raw_data.expiration === (NOW + 600) * 1000);
+  const e = await world({ terms: { timeout: NOW + 300 } }); await C.claim(net, 74, e.locks[0], e.link, () => {}, e.fetch);
+  ok('...and never after the lock has ended', e.signed[0].raw_data.expiration === (NOW + 299) * 1000);
+  const c = await world({ sign: tx => Object.assign({}, tx, { txID: 'changed', signature: ['aa'] }) });
+  ok('another transaction than the one made here is not sent', /did not sign the claim made here/.test(await said(C.claim(net, 74, c.locks[0], c.link, () => {}, c.fetch))) && !c.sent.length);
+  const f = await world(); f.result = 'OUT_OF_ENERGY';
+  ok('a claim that fails on Tron is said to have failed', /failed on Tron \(OUT_OF_ENERGY\)/.test(await said(C.claim(net, 74, f.locks[0], f.link, () => {}, f.fetch))));
+}
+report();
