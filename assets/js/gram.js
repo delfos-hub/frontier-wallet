@@ -12,7 +12,7 @@
 
    Consent: as in p2p.js, nothing is signed without the PIN typed for that
    one request, and the confirmation shows exactly the text being signed. */
-import { committed, offerOver, pairOf, readOthers } from './commit.js';
+import { readRoom, ROOM_TEXT } from './commit.js';
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
 import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed } from './clock.js';
@@ -191,7 +191,6 @@ function gkOf(kind, addr){
   return k;
 }
 const signedKey = () => gk('signed');
-pairOf('gram', { offers: '/offers', takes: '/takes', signed: me => { try { return JSON.parse(localStorage.getItem(gkOf('signed', me)) || '{}'); } catch (e) { return {}; } } });
 function signedAll(){ try { return JSON.parse(localStorage.getItem(signedKey()) || '{}'); } catch (e) { return {}; } }
 function signedOffer(id){ const s = signedAll()[id]; try { return s ? JSON.parse(s) : null; } catch (e) { return null; } }
 function keepSigned(id, payload){
@@ -555,25 +554,19 @@ async function load(){
   if (LOADED_FOR !== me) COMMIT = null;
   try {
     const takesRead = me ? api('/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} });
-    const others = me ? readOthers('gram', me, api) : Promise.resolve([]);
-    const [book, takes, bal, rest] = await Promise.all([
+    const [book, takes, room] = await Promise.all([
       api('/offers').then(b => { takeBook(bookAsk, b); return b; }),
       takesRead,
-      // after the takes: what was answered by then has left it (commit.js)
-      me ? Promise.all([takesRead, others]).then(() => getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2))
-         : Promise.resolve({}),
-      others
+      me ? readRoom(me, api, () => balanceOf(me, 2)) : Promise.resolve({ me, balance: 0n, lunc: 0n })
     ]);
     // another wallet is open now, or a newer read started: what this one
     // learned about its own wallet's buyers is kept for that wallet, and
     // nothing of it is drawn on the screen of the wallet open now
     if (!live()) { if (me) takeTakes(me, ask, takes); return; }
     setPolicy(book.policy);
-    BAL = BigInt((bal.balance && bal.balance.amount) || '0'); COMMIT = null;
-    $('#gx-bal').textContent = human(BAL, 6) + ' LUNC';
+    setRoom(room);
     const mine = (book.offers || []).filter(o => o.maker === me);
     LOADED_FOR = me;
-    backs(me, { book: book.offers || [], takes: takes && takes.takes, others: rest, balance: BAL, again: true }, live);
     drawOffers(mine);
     BOOK = (book.offers || []).filter(o => o.maker !== me);
     drawBook();
@@ -603,26 +596,22 @@ $('#gx-refresh').addEventListener('click', load);
    view. They were read once, on entering it: an offer published since was not
    there, and a sold one stayed with its Buy button. A failed read leaves the
    last ones, without those past their end. What can still be offered moves only
-   with all of its reads, the balance after the takes (commit.js); a screen whose
-   first load failed is loaded again (#146 review). */
+   when both of its figures were read (commit.js); a screen whose first load
+   failed is loaded again (#146 review). */
 async function bookTick(){
   const st = $('#st-gram'), me = addrOf();
   if (!me || !LABS || LOADING || document.hidden || !st || !st.classList.contains('on')) return;
   if (LOADED_FOR !== me) return load();
   const gen = LOAD_GEN, bookAsk = askBook();
   const still = () => gen === LOAD_GEN && !LOADING && addrOf() === me;
-  const takesRead = api('/takes?maker=' + encodeURIComponent(me)).then(d => (d && Array.isArray(d.takes) ? d.takes : null)).catch(() => null);
-  const others = !COMMIT || ++TICKS % 4 === 0 ? readOthers('gram', me, api) : Promise.resolve(null);
-  const [book, takes, bal, rest] = await Promise.all([api('/offers').catch(() => null), takesRead,
-    Promise.all([takesRead, others]).then(() => getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 1)).catch(() => null), others]);
+  const [book, room] = await Promise.all([api('/offers').catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).catch(() => null)]);
   if (!still()) return;
   if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
     if (book.policy) setPolicy(book.policy);                    // the pause notice with it
     MY_OFFERS = book.offers.filter(o => o.maker === me);
     BOOK = book.offers.filter(o => o.maker !== me);
-    if (takes && bal) await backs(me, { book: book.offers, takes, others: rest, balance: BigInt((bal.balance && bal.balance.amount) || '0') }, still);
-    if (!still()) return;
   }
+  if (room && room.lunc !== null) setRoom(room);
   const on = o => !(Number(o.expires) <= now());
   BOOK = BOOK.filter(on);
   drawOffers(MY_OFFERS.filter(on));
@@ -630,17 +619,14 @@ async function bookTick(){
   preview();
 }
 setInterval(bookTick, 30000);
-// The balance and what it already backs, always from the same round of reads:
-// one without the other would offer LUNC that are taken. Null: not known, so no
-// Max. A balance read by load() shows at once; its count follows.
-let COMMIT = null, LOADED_FOR = '', TICKS = 0;
-async function backs(me, r, still){
-  let c = null;
-  try { c = await committed({ pair: 'gram', me, book: r.book, takes: r.takes, others: r.others, now: now(), api, balance: r.balance, tax: BigInt((POLICY && POLICY.tax_bps) || 0), again: r.again }); } catch (e) { report_('gram', e); }
-  if (!still() || (c === null && !r.again)) return;            // a tick that cannot tell keeps the last count
-  BAL = r.balance; COMMIT = c === null ? null : { me, lunc: c };
+// The balance and what it already backs, always from the same reads: one with an
+// older other would offer LUNC that are taken. COMMIT null: not known, so no Max
+// and no Publish.
+let COMMIT = null, LOADED_FOR = '';
+const balanceOf = (me, tries) => getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, tries);
+function setRoom(r){
+  BAL = r.balance; COMMIT = r.lunc === null ? null : { me: r.me, lunc: r.lunc };
   $('#gx-bal').textContent = human(BAL, 6) + ' LUNC';
-  if (r.again) preview();
 }
 // a list painted again only when it says something else, with the button that
 // had the focus keeping it
@@ -1003,7 +989,7 @@ const GAS_RESERVE = 100000000n;     // 100 LUNC: an answer costs ~8.5 LUNC of ga
 function available(){
   if (BAL === null || !COMMIT || COMMIT.me !== addrOf()) return null;
   const tax = BigInt(POLICY ? POLICY.tax_bps || 0 : 0);
-  // live offers and takes waiting for an answer, on both pairs, as the Worker counts them (commit.js)
+  // less its live offers and takes waiting for an answer, on both pairs (commit.js)
   const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - COMMIT.lunc;
   return a > 0n ? a : 0n;
 }
@@ -1064,6 +1050,9 @@ function readForm(){
   if (out.min > out.total) out.errs.push('The smallest part cannot be more than the total.');
   out.hours = HOURS;
   const av = available();
+  // unknown, for the wallet whose lists were read: said here. While they are read
+  // the button waits (summary), and a load that failed says so itself
+  if (av === null && out.total > 0n && LOADED_FOR === addrOf()) out.errs.push(ROOM_TEXT);
   if (av !== null && out.total > av) out.errs.push('You can offer up to ' + human(av, 6) + ' LUNC (balance after the burn tax, minus your other live offers and takes waiting for you, and ' + human(GAS_RESERVE, 6) + ' LUNC kept for gas).');
   return out;
 }
@@ -1089,7 +1078,9 @@ function summary(){
   } else box.hidden = true;
   const warn = f.errs.find(e => !/^Enter /.test(e) && !/^Add the TON/.test(e));
   say('#gx-msg', warn || '', !!warn);
-  $('#gx-post').disabled = !canSign() || f.errs.length > 0;
+  const known = available() !== null;
+  $('#gx-max-btn').disabled = !known;
+  $('#gx-post').disabled = !known || !canSign() || f.errs.length > 0;
 }
 
 // TON address: remembered per wallet, shown as one line once known
@@ -1128,11 +1119,19 @@ document.querySelectorAll('.gx-chip[data-h]').forEach(b => b.addEventListener('c
 
 function preview(){ showTon(); follow(); }
 
+// what the offer is published against, looked at again right before signing, as on
+// the USDT screen (#146 review 2): not known, or no longer enough, stops it
+function roomProblem(total){
+  const av = available();
+  if (av === null) return ROOM_TEXT;
+  return total > av ? 'Your LUNC balance changed: you can offer up to ' + human(av, 6) + ' LUNC now, so this offer was not published.' : '';
+}
 $('#gx-post').addEventListener('click', async function(){
   // the price the amount follows may have run out since it was worked out
   follow();
   const f = readForm(), who = addrOf();
   if (f.errs.length) { say('#gx-msg', f.errs[0], true); buzz('error'); return; }
+  { const rp = roomProblem(f.total); if (rp) { say('#gx-msg', rp, true); buzz('error'); return; } }
   if (!(await needTerms())) { say('#gx-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
   if (addrOf() !== who) { say('#gx-msg', 'Another wallet was opened, so this offer was not published. Check the form and publish again.', true); return; }
   // the form as it stands now, not as it was before the terms were read: the
@@ -1162,7 +1161,11 @@ $('#gx-post').addEventListener('click', async function(){
   try {
     await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
-      const signed = await signArbitrary(m, addrOf(), payload);
+      if (addrOf() !== who) throw new Error('Another wallet was opened, so this offer was not published. Check the form and publish again.');
+      // no wait between this and the signature
+      const rp = roomProblem(f.total);
+      if (rp) throw new Error(rp);
+      const signed = await signArbitrary(m, who, payload);
       // the offer's id is the sha256 of the signed text, as the Worker works it
       // out: its copy is kept and read back BEFORE posting, so no live offer is
       // left that this device cannot answer (audit D7)
@@ -1201,7 +1204,6 @@ $('#gx-offers').addEventListener('click', async function(e){
       const signed = await signArbitrary(m, addrOf(), payload);
       step(1);
       await api('/offers/' + encodeURIComponent(id) + '/cancel', signed);
-      offerOver('gram', addrOf(), id);
     }, null, {
       steps: ['Signing the cancellation', 'Taking it off the market'],
       done: () => ({ title: 'Offer cancelled', text: 'Buyers no longer see it. Deals a buyer already started still need your answer under Active deals.' })

@@ -40,6 +40,10 @@ try {
       if (/htlc-offers-testnet/.test(url.host)) {
         if (/^\/tron\/offers\/./.test(url.pathname)) return json(OFFERS.find(o => url.pathname.endsWith(o.id)));
         if (url.pathname === '/tron/offers') return json({ offers: empty ? [] : OFFERS });
+        // the GRAM side: empty lists. Unread, nothing can be published there either (#146 review 2)
+        if (url.pathname === '/offers') return json({ offers: [] });
+        if (url.pathname === '/takes') return json({ takes: [], stats: {} });
+        if (url.pathname === '/committed') return json({ maker: url.searchParams.get('maker'), committed_lunc: '0' });
         if (url.pathname === '/tron/takes') return json(url.searchParams.get('maker') ? { takes: [], stats: {} } : { buys: [] });
       }
       if (/balances/.test(url.pathname)) return json({ balance: { denom: 'uluna', amount: '14200000000000' }, balances: [] });
