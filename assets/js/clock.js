@@ -33,7 +33,16 @@
    the device slow. Only a block read then tells, and one chain that is late by as
    much hides it. So the last check of a claim close to its limit wants a second
    chain read with the first, saying the same time to within fifteen seconds (ALONE;
-   issue 141). What is left is every chain read being late alike at that moment.
+   issue 141). Two chains can still be late alike, and then agree on a time that is
+   past (issue 143). So every claim also wants a time that no block gives: the
+   offers service's own clock, asked at that moment (REF), however far the limit
+   looks: how far it looks is the very thing to check (#147 review). It never
+   replaces the chains, and no majority decides: the latest of all the times read
+   counts, those the service gave earlier in the same attempt included (#147 review
+   2). Without a fresh answer the claim is held, except when by that latest time the
+   limit is more than an hour away (REF_FAR) and two chains, read now, agree: the
+   buyer's own claim is there for when the service does not answer, and must not
+   depend on it with hours left.
    Until a read finds CAP again, or two of them twenty seconds apart agree, nothing
    is claimed close to a limit either (unsure).
 
@@ -100,16 +109,44 @@ export const UNSURE_TEXT = 'this device slept, or its clock was changed, and the
 // for the last check of a claim: true when the time is not known well enough for
 // this limit, since the device slept or its clock was set, even a moment ago
 export const unsure = limit => (BROKE || (LAST !== null && !still(LAST, drift()))) && near(limit);
+// REF: the latest it can be now by the offers service's clock. `t` is its time, in seconds, and `took` how long the answer took: it was
+// read somewhere in between, so all of it counts against a claim. An answer that is
+// slow, or behind a block already read, is not a time to go by, nor is one behind
+// what the service itself said before (REF_LOW: that answer's time, nothing added).
+// REF is kept from the first check of an attempt to its last (newRef starts one);
+// Both move on by the page's timer or the device's clock, whichever counted more
+// since: the timer stands still in a sleep.
+// FRESH: the question asked last was answered.
+let REF = null, REF_LOW = null, FRESH = false;
+const mark = t => ({ timer: t - timer() / 1000, clock: t - Date.now() / 1000 });
+const since = m => Math.max(m.timer + timer() / 1000, m.clock + Date.now() / 1000);
+export function newRef(){ REF = REF_LOW = null; FRESH = false; }
+export const REF_WAIT = 4, REF_FAR = 3600;
+export function setRef(t, took){
+  FRESH = false;
+  if (!Number.isFinite(t) || !(took >= 0 && took <= REF_WAIT)) return;
+  const at = t + took;
+  if ((PAST !== null && at < PAST + timer() / 1000 - 1) || (REF_LOW && at < since(REF_LOW) - 1)) return;
+  REF = mark(REF ? Math.max(since(REF), at) : at); REF_LOW = mark(REF_LOW ? Math.max(since(REF_LOW), t) : t);
+  FRESH = true;
+}
+export const pageTimer = () => timer() / 1000;
+// the latest it can be by all that is known: the page's own time, the service's, the blocks'
+const latest = () => Math.max(now(), REF ? since(REF) : 0, PAST === null ? 0 : PAST + timer() / 1000);
+export const refless = limit => !FRESH && (ALONE || Number(limit) - latest() <= REF_FAR);
+export const refLate = limit => latest() >= Number(limit);
+export const REF_TEXT = 'the time left could not be confirmed by the offers service.';
 export const ALONE_TEXT = 'the time left could not be confirmed by a second chain.';
 // what a claim that is held says: why, and how long there is to try again (#142
 // review), as well as it can be told
 export const heldText = (why, limit) => {
-  const s = Math.floor(Number(limit) - now()), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  const s = Math.floor(Number(limit) - latest()), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
   return why + ' Nothing was signed. ' + (s > 0 ? 'Try again now: about ' + (h ? h + ' h ' + m + ' min' : (m ? m + ' min ' : '') + (s % 60) + ' s') + ' left to claim.' : 'Try again now.');
 };
 // the same check: true when no second chain confirms the time, this close to the limit
 export const alone = limit => ALONE && near(limit);
-const near = limit => Math.abs(Number(limit) - now()) <= SKEW_MAX + SKEW_MIN;
+// by the latest time known: the service's too, once it answered (#147 review)
+const near = limit => Math.abs(Number(limit) - latest()) <= SKEW_MAX + SKEW_MIN;
 // [the correction, whether the time is settled, whether to read again soon]
 function weigh(s, at, tron){
   if (!Number.isFinite(s)) { SEEN = SHOWN = null; return [0, true]; }
