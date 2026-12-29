@@ -91,17 +91,17 @@ function part(v, d){
 // a scoped key is never used outside its scope
 function lookup(key, scope){
   // sentence by sentence, the longest known run first; all or nothing
-  const s = key.split(/(?<=[.!?])\s+(?=[A-Z\u201c"])/);
+  const s = key.split(/(?<=[.!?…])\s+(?=[A-Z\u201c"])/);
   if (s.length < 2 || s.length > 12) return lookupOne(key, scope);
   // a pattern for the whole text comes first, unless one of its values would
   // swallow the next sentence and leave it in English
-  const whole = lookupOne(key, scope, v => !/[.!?]\s+[A-Z\u201c"]/.test(v));
+  const whole = lookupOne(key, scope, v => !/[.!?…]\s+[A-Z\u201c"]/.test(v));
   if (whole) return whole;
   const out = [];
   for (let i = 0; i < s.length;) {
     let j = s.length, t = null;
     // short patterns ("{x} out") would match a sentence nobody translated
-    for (; j > i && !t; j--) t = lookupOne(s.slice(i, j).join(' '), scope, v => !/[.!?]\s+[A-Z\u201c"]/.test(v), 12);
+    for (; j > i && !t; j--) t = lookupOne(s.slice(i, j).join(' '), scope, v => !/[.!?…]\s+[A-Z\u201c"]/.test(v), 12);
     if (!t) return lookupOne(key, scope, null, 12);
     out.push(t); i = j + 1;
   }

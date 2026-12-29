@@ -221,7 +221,7 @@ ok('the relayer answered: the pair is marked handed', r.b.handed === true);
       const env = { WATCHING_BUYS: false, document: { hidden: false }, REFUSAL_FINAL_SEC: 120, now: () => clock, addrOf: () => ME, buysOf: () => st,
         saveBuyOf: (a, id, v) => { st[id] = Object.assign({}, st[id], v); }, saveBuy: () => {}, readLock: async () => OPEN, api: async () => ({}), notify: () => {}, drawBuys: () => {},
         sellerLockOk: async () => [], chime: () => {}, buzz: () => {}, load: () => {}, getJSON: async () => { if (lcd instanceof Error) throw lcd; return lcd; },
-        relayerUrl: () => 'https://relayer.test', human: x => String(x), CLAIM_MARGIN: 3600, HANDOFF_ALLOWANCE: 60, CHAIN_SKEW: 0, canSign: () => canSign, CLAIM_FEE_MAX: 1, BAL: null,
+        relayerUrl: () => 'https://relayer.test', human: x => String(x), CLAIM_MARGIN: 3600, HANDOFF_ALLOWANCE: 60, CHAIN_SKEW: 0, canSign: () => canSign, CLAIM_FEE_MAX: 1, BAL: null, inDoubt: () => false, TIME_TEXT: '', chainSkew: async () => 0,
         NET: { name: 'mainnet', chain: 'columbus-5', tonApi: '', tonCodeHash: '', lcd: '', htlc: '' }, btoa: x => x, esc: x => String(x), fetch: async () => { if (downRelay) throw new Error('down'); throw new Error('not to be called'); } };
       const code = src.slice(src.indexOf('const watchClaimText = '), src.indexOf('function lateClaimText(')) +
         ['function handoffLeft(', 'function selfClaimOpen(', 'function lateClaimText(', 'function relayerDownText(', 'function problemOf(', 'function problemHtml(', 'function selfClaimBtn(', 'async function watchBuys(){'].map(h => lift(src, h)).join('\n');

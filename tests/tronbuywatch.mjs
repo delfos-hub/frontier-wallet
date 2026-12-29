@@ -37,6 +37,8 @@ const terms = timeout => ({ hash: 'ab'.repeat(32), amount: '381', fee: '1000000'
 const record = (stage, timeout, extra = {}) => ({ [ID]: Object.assign({ created: t0() - 5000, stage, lunc: '10000000', usdt: '381',
   fee: '1000000', secret: 'ee'.repeat(32), terms: terms(timeout) }, extra) });
 
+// a lock is over once its time has come and is known (clock.js, tests/clock.mjs)
+const past = env => t => (env.now ? env.now() : Math.floor(Date.now() / 1000)) >= Number(t) && !(env.doubt && env.doubt(t));
 function load(env){
   const store = env.store || new Map([[KEY.replace('testnet', env.net || 'testnet'), JSON.stringify(env.buys)]]);
   const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
@@ -57,7 +59,7 @@ function load(env){
   const wallet = { kind: 'walletconnect', name: 'TronLink', address: BUYER_TRON,
     sign: async tx => { if (env.sign) await env.sign(tx); return Object.assign({}, tx, { signature: ['s'] }); } };
   const deps = {
-    now: env.now || (() => Math.floor(Date.now() / 1000)), chainSkew: async () => 0, dealRange: REAL_HTLC.dealRange,
+    now: env.now || (() => Math.floor(Date.now() / 1000)), doubt: env.doubt || (() => false), unsure: env.unsure || (() => false), UNSURE_TEXT: 'not certain', passed: env.passed || past(env), lockOver: env.lockOver || env.passed || past(env), provenOver: env.provenOver || (async t => (env.passed || past(env))(t)), NOT_OVER: 'not over yet', chainSkew: env.chainSkew || (async () => 0), dealRange: REAL_HTLC.dealRange,
     getJSON: env.getJSON || (async () => ({ data: {} })), iconHTML: () => '', paintIcons: () => {},
     GRAM_NET: { name: env.net || 'testnet', chain: 'rebel-2', lcd: 'L', htlc: 'terra1htlc', policy: { answer_window_sec: 900 },
       tron: Object.assign({ api: 'https://nile.test', htlc: HTLC_NEW, htlc_before: HTLC, usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf' }, env.tron) },
@@ -72,7 +74,7 @@ function load(env){
     pinTronPolicy: env.pin || (() => ({})), lockState: env.lockState, solidLockState: env.solidLockState || env.lockState, tronLockIdOf: env.lockIdOf || REAL_HTLC.lockIdOf, tronTakeRefOf: REAL_HTLC.takeRefOf, usdtFor: env.usdtFor || (() => 0n), tronFeeFor: env.tronFeeFor || (() => 0n), tronHexOf: async () => null,
     TX, TW: { current: () => wallet, onChange(){}, restoreWalletConnect: async () => null },
     localStorage, document: { addEventListener(n, f){ (env.heard = env.heard || {})[n] = f; }, dispatchEvent(){} }, setInterval: env.setInterval || (() => 0), clearInterval: () => {}, setTimeout: f => { (env.later = env.later || []).push(f); return 0; },
-    navigator: {}, fetch: env.fetch || (async () => { throw new Error('no fetch in this test'); }), crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
+    navigator: env.navigator || {}, fetch: env.fetch || (async () => { throw new Error('no fetch in this test'); }), crypto: globalThis.crypto, CustomEvent: class { constructor(t, d){ this.type = t; this.detail = d && d.detail; } }
   };
   // no Tron wallet connected (audit C025)
   if (env.noWallet) deps.TW = Object.assign({}, deps.TW, { current: () => null });
@@ -846,6 +848,10 @@ group('#102 review 3: Pay off while another offer loads, and stale allowance rea
     ok('Pay pressed while B loads: nothing registered, for A or anyone', intents.length === 0 && !E.calls.some(c => c[0] === 'build'));
     held.B(offer('B')); await b; await flush();
     ok('B’s details and quote in: Pay on again, for B', E.M.getBuying().id === 'B' && E.el('tr-bb-pay').disabled === false);
+    // an offer that is gone says so, and only until another one is opened
+    const said = () => E.el('tr-status').textContent, c = E.M.openBuy('B'); held.B(Object.assign(offer('B'), { live: false })); await c; await flush();
+    const gone = said(); await E.M.openBuy('A'); await flush();
+    ok('an offer that is gone: said, and no longer once another one is open', /no longer available/.test(gone) && !said() && E.M.getBuying().id === 'A', gone + ' | ' + said());
   }
   // 2. A's allowance read is still out when B is shown with enough approved; A's read then fails
   {
@@ -2411,6 +2417,126 @@ group('#139 review 5: once Tron says the seller was paid, nothing promises the U
     clockMs += 1000; const b = press(); await until(() => asks.length === 2);
     asks[0](); await a; await flush(); ok('the old prompt signed late: not sent', !sent.length && E.buy().stage === 'unanswered');
     asks[1](); await b; await flush(); ok('the new one is sent', sent.length === 1 && E.buy().stage === 'refunding');
+  }
+}
+
+group('#139 review 6: while Tron confirms the end, the deal window says what the card says');
+for (const stage of ['sent', 'announced']) for (const end of ['claimed', 'refunded']) {
+  const E = load({ buys: record(stage, t0() + 3600, { ending: end }), api: async () => ({}), lockState: async () => end });
+  E.M.drawBuys(); const v = E.views()[0], words = [v.title, v.text, v.safe].join(' ');
+  ok(stage + ', closing as ' + end + ': no waiting for the seller', !/Waiting for the seller|on its way\b(?! back)|does not answer/.test(words) && !v.timer && (end === 'claimed' ? /being closed/ : /on its way back/).test(words), words);
+}
+for (const stage of ['sent', 'announced']) {
+  const E = load({ buys: record(stage, t0() + 3600), api: async () => ({}), lockState: async () => 'open' });
+  const v = E.views()[0];
+  ok(stage + ', still open: as before (the control)', /If the seller does not answer/.test(v.safe), v.title);
+}
+
+group('audit E12, B02 and B03: the time first, and no button left behind');
+{
+  const near = over => record('claiming', t0() + 7200, Object.assign({ terraLockId: 9, terraTimeout: t0() + 200, since: t0() - 600, relay: 'held' }, over));
+  let asked = 0, unsure = true;
+  const E = load({ buys: near(), doubt: () => unsure, chainSkew: async () => { asked++; } });
+  let h = E.html(), v = E.views()[0];
+  ok('the time not known yet: said, asked for, no button and no "too late"', /Checking how much time is left/.test(h) && !/tr-selfclaim/.test(h) && !/too late|comes back/.test(h) && asked > 0, h.slice(0, 400));
+  ok('the window says the same', /Checking how much time is left/.test(v.text) && !v.action && !v.ask, JSON.stringify(v).slice(0, 300));
+  unsure = false; h = E.html(); v = E.views()[0];
+  ok('known: the button, in both', /tr-selfclaim/.test(h) && !/Checking how/.test(h) && !!v.action);
+
+  // the refund offered, then sent by the relayer: the next round takes the button away
+  for (const [ago, reads] of [[30, true], [1200, false]]) {
+    let st = 'open', n = 0;
+    const R = load({ buys: record('unanswered', t0() - ago, { refundable: true, lookedAt: t0() - 12 }), lockState: async () => { n++; return st; }, solidLockState: async () => 'open', api: async () => ({}) });
+    ok('the lock ended ' + ago + ' s ago: the button is there', hasRefund(R.html()));
+    st = 'refunded'; await R.M.watchBuys();
+    ok(reads ? 'twelve seconds after the last look, Tron is read again and the button goes' : 'long after, once a minute as before', (n > 0) === reads && hasRefund(R.html()) === !reads, n + ' reads');
+  }
+}
+
+group('E12 M32: two tabs, one refund to sign');
+{
+  const click = (E, sel) => E.M.onBuys({ target: { closest: x => (x === sel ? { dataset: { id: ID }, disabled: false } : null) } });
+  const quoteApi = async p => (p.startsWith('/tron/quote') ? { network_fee: '13960000', energy_price: 100 } : {});
+  // the browser's locks, shared by its tabs
+  const browser = () => {
+    const held = new Map();
+    return { locks: {
+      request: async (name, opt, f) => { if (held.has(name)) return f(null); held.set(name, 1); try { return await f({ name }); } finally { held.delete(name); } },
+      query: async () => ({ held: [...held.keys()].map(name => ({ name })), pending: [] }) } };
+  };
+  const pair = (nav = browser(), off = {}) => {
+    const store = new Map([[KEY, JSON.stringify(record('unanswered', t0() - 60, { refundable: true, offerId: 'o1', htlc: HTLC_NEW }))]]);
+    const tab = name => { const t = { ticks: [] }; t.E = load({ store, now: () => Math.floor(Date.now() / 1000) + (off[name] || 0), api: quoteApi, navigator: nav, setInterval: f => { t.ticks.push(f); return t.ticks.length; }, sign: () => new Promise((yes, no) => { t.sign = yes; t.refuse = () => no(new Error('refused')); }) });
+      t.builds = () => t.E.calls.filter(c => c[0] === 'build').length; t.said = () => t.E.el('tr-status').textContent; return t; };
+    return [tab('a'), tab('b')];
+  };
+  const settle = async () => { for (let i = 0; i < 6; i++) { await new Promise(r => setTimeout(r, 5)); await flush(); } };      // the ids are hashed off this thread
+  const SAYS = /already waiting for your signature in another Frontier tab/;
+  {
+    const [a, b] = pair();
+    await click(b.E, '.tr-refund-buy'); await settle();           // its review was open first
+    await click(a.E, '.tr-refund-buy'); await settle();
+    click(a.E, '.tr-refund-go'); await settle();
+    ok('the first tab asks for the signature', a.builds() === 1, a.said());
+    await click(b.E, '.tr-refund-go'); await settle();
+    ok('Send in the second: nothing is asked, and it says where the refund is', b.builds() === 0 && SAYS.test(b.said()), b.said());
+    await click(b.E, '.tr-refund-buy'); await settle();
+    ok('its button, pressed again: no review either', b.builds() === 0 && SAYS.test(b.said()) && !/tr-review/.test(b.E.html()), b.said());
+    a.sign(); await settle();
+    await click(b.E, '.tr-refund-buy'); await settle();
+    ok('signed in the first: one refund in all', a.builds() === 1 && b.builds() === 0 && a.E.calls.filter(c => c[0] === 'broadcast').length === 1);
+  }
+  {
+    const [a, b] = pair();
+    await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
+    a.refuse(); await settle();
+    await click(b.E, '.tr-refund-buy'); await settle(); click(b.E, '.tr-refund-go'); await settle();
+    ok('refused in the first: the second can ask', b.builds() === 1, b.said());
+  }
+  {
+    const [a, b] = pair(), was = clockMs;
+    await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
+    clockMs += 3600 * 1000; a.ticks.forEach(f => f()); await settle();
+    await click(b.E, '.tr-refund-buy'); await settle(); click(b.E, '.tr-refund-go'); await settle();
+    ok('a prompt nobody answered, its time over: the second can ask', b.builds() === 1, b.said());
+    a.sign(); await settle();
+    ok('and the first, signed too late, sends nothing', !a.E.calls.some(c => c[0] === 'broadcast'));
+    clockMs = was;
+  }
+  {
+    const [a] = pair(), was = clockMs;
+    await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
+    clockMs += 3600 * 1000;
+    await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
+    ok('the same tab after such a prompt: not stopped by its own first try', a.builds() === 2, a.said());
+    clockMs = was;
+  }
+  // #140 review 2: the clock moves past the end of A's prompt, then back. A is
+  // over for good, only the tab with the hold goes on, whoever signs first
+  for (const first of ['a', 'b']) {
+    const off = {}, [a, b] = pair(browser(), off), was = clockMs;
+    await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
+    clockMs += 30 * 1000; off.a = 3600; a.ticks.forEach(f => f()); await settle();     // past its end: the hold is let go
+    off.a = 0;
+    await click(b.E, '.tr-refund-buy'); await settle(); click(b.E, '.tr-refund-go'); await settle();
+    ok('the clock back before the end, ' + first + ' signs first: B has the hold and asks', b.builds() === 1, b.said());
+    const T = { a, b }; T[first].sign(); await settle(); T[first === 'a' ? 'b' : 'a'].sign(); await settle();
+    const cast = t => t.E.calls.filter(c => c[0] === 'broadcast').length;
+    ok('...only B\u2019s signature is sent, once', cast(a) === 0 && cast(b) === 1, cast(a) + ' / ' + cast(b) + ' ' + a.said());
+    clockMs = was;
+  }
+  // the same crossing with no hold to lose: still over for good
+  {
+    const off = {}, [a] = pair({}, off);
+    await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
+    off.a = 3600; a.E.M.drawBuys(); off.a = 0;
+    a.sign(); await settle();
+    ok('a prompt seen past its end once is not sent, also in a browser without these locks', !a.E.calls.some(c => c[0] === 'broadcast'), a.said());
+  }
+  for (const [what, nav] of [['a browser without these locks', {}], ['one that refuses them', { locks: { request: async () => { throw new Error('SecurityError'); }, query: async () => { throw new Error('SecurityError'); } } }]]) {
+    const [a] = pair(nav);
+    await click(a.E, '.tr-refund-buy'); await settle(); click(a.E, '.tr-refund-go'); await settle();
+    ok(what + ': the refund works as before', a.builds() === 1, a.said());
   }
 }
 

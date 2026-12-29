@@ -24,7 +24,7 @@ const MAIN = net.NETS.mainnet.policy, TEST = net.NETS.testnet.policy;
 let NOW = 1800000000, BLOCK = NOW, POLICY = MAIN;
 const make = () => new Function('now', 'deviceNow', 'setSkew', 'getJSON', 'NET', 'POLICY', [
   'let CHAIN_SKEW = null, CHAIN_SKEW_AT = 0, CHAIN_SKEW_FOR = 300;', line(src, 'const CLOCK_TOL ='), line(src, 'const ANNOUNCE_SEC ='),
-  lift(src, 'async function chainSkew('), lift(src, 'async function clockProblem('), lift(src, 'function answerFloor('),
+  lift(src, 'async function blockSkew('), 'const sawBlock = () => {}; const chainSkew = blockSkew, tronSkew = async () => null;', lift(src, 'async function clockProblem('), lift(src, 'function answerFloor('),
   lift(src, 'function terraTimeout('), line(src, 'const MARGIN ='), lift(src, 'function heldAt('),
   'return { clockProblem, answerFloor, terraTimeout, heldAt };'].join('\n'))(
   () => NOW, () => NOW, () => false,

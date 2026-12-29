@@ -35,6 +35,8 @@ try {
     let takes = [], solid = 1;            // solid: what the Tron lock says (1 open)
     const byId = {};
     await page.route('**/*', route => {
+      // the chain's time: a refund is offered only once a block proves the lock is over (#140 review 6)
+      if (/blocks\/latest$/.test(new URL(route.request().url()).pathname)) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ block: { header: { time: new Date().toISOString() } } }) });
       const url = new URL(route.request().url());
       if (url.origin === base) {
         const file = path.resolve(root, '.' + url.pathname);

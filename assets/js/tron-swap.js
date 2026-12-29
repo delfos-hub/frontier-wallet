@@ -27,7 +27,7 @@ import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw, rawFromNumber } from './amount.js';
 import { now } from './clock.js';
-import { api, consent, say, left, esc, feeFor, feeLine, lockIdOf, clockProblem, chainSkew, needTerms, backNote,
+import { api, consent, say, left, esc, feeFor, feeLine, lockIdOf, clockProblem, chainSkew, lockOver, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS } from './gram.js';
 import { checkTronTake, isTron, lockState, solidLockState, pinTronPolicy, terraTimeoutFor, answerFloorFor, usdtFor, luncBoundsFor, dealRange } from './tron-htlc.js';
 
@@ -521,7 +521,7 @@ function drawTakes(){
     const id = mineFor(t.lock_id).id, s = STATUS[t.lock_id] || {};
     // the chain says the lock is open and past its timeout: the LUNC can come
     // back, whether or not the answer ever reached the Worker (#95 review)
-    const expired = s.terra === 'open' && s.timeout && now() >= s.timeout;
+    const expired = s.terra === 'open' && s.timeout && lockOver(s.timeout);
     rows.push('<div class="gx-item gx-deal" data-lock="' + esc(t.lock_id) + '">' + pair +
       '<div class="gx-l">' + head(t) + '<span>' + (expired
         ? unclaimedLine(id, s)
@@ -533,7 +533,7 @@ function drawTakes(){
   for (const d of deals) {
     const s = STATUS[d.lock_id] || {};
     let line = 'Your LUNC is locked · waiting for the buyer to claim', step = 2, btn = '<span class="gx-tag pending">live</span>';
-    if (s.terra === 'open' && s.timeout && now() >= s.timeout) {
+    if (s.terra === 'open' && s.timeout && lockOver(s.timeout)) {
       line = unclaimedLine(d.terra_lock_id, s);
       btn = '<button class="btn solid gx-answer tr-refund" type="button" data-id="' + d.terra_lock_id + '" data-lock="' + esc(d.lock_id) + '">Refund</button>';
     } else if (s.terra === 'claimed') {
@@ -597,7 +597,7 @@ async function followDeals(){
           title: 'Your LUNC came back', text: 'The buyer did not claim in time, so the LUNC locked for them went back: about ' + amt(d.lunc, 6) + ' LUNC, ' + backNote() + '. ' + wentTo(to, me) });
         continue;
       }
-      if (st === 'open' && s.timeout && now() >= s.timeout) notify({ key: 'tron:unclaimed:' + d.lock_id, wallet: me, kind: 'warn', icon: 'LUNC', label: 'Deal · USDT',
+      if (st === 'open' && s.timeout && lockOver(s.timeout)) notify({ key: 'tron:unclaimed:' + d.lock_id, wallet: me, kind: 'warn', icon: 'LUNC', label: 'Deal · USDT',
         title: 'The buyer did not take the LUNC', text: takeBackText(STATUS[d.lock_id]),
         live: true, valid: () => (STATUS[d.lock_id] || {}).terra === 'open', actions: [{ label: 'Open', primary: true, run: () => openWin(d.lock_id) }] });
       if (st !== 'claimed') continue;
@@ -1221,7 +1221,7 @@ function viewOf(t){
     cards: ['tron:take:' + id, 'tron:soon:' + id] };
   const rows = to ? [['USDT goes to', short(to)]] : [];
   const terra = rec.id || t.terra_lock_id;
-  if (terra && s.terra === 'open' && s.timeout && now() >= s.timeout)
+  if (terra && s.terra === 'open' && s.timeout && lockOver(s.timeout))
     return Object.assign(v, { ask: true, tone: 'warn', back: { amount: lunc, sym: 'LUNC' }, steps: null, title: 'The buyer did not take the LUNC', text: takeBackText(s),
       rows: [['Comes back', backNote()]], cards: v.cards.concat('tron:unclaimed:' + id),
       action: { label: busy ? 'One moment…' : s.to === addrOf() ? 'Take the LUNC back' : 'Send the LUNC back', off: busy, run: () => fromWin(id, () => refund({ dataset: { id: String(terra), lock: id }, disabled: false })) } });
