@@ -29,7 +29,7 @@ import { sendSwap, signArbitrary, toRaw } from './tx.js';
 import { notify, dismiss } from './notify.js';
 import { currentLang, formatRaw } from './amount.js';
 import { api, consent, say, left, esc, needTerms, relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS,
-  clockProblem, chainSkew, lockOver, provenOver, NOT_OVER } from './gram.js';
+  clockProblem, clockHeld, chainSkew, lockOver, provenOver, NOT_OVER } from './gram.js';
 import { now, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, passed } from './clock.js';
 import { pinTronPolicy, lockState, solidLockState, dealRange, usdtFor, tronFeeFor, tronHex as tronHexOf, lockIdOf as tronLockIdOf, takeRefOf as tronTakeRefOf } from './tron-htlc.js';
 import * as TX from './tron-tx.js';
@@ -1459,7 +1459,7 @@ async function selfClaim(me, id, btn){
         const timeKnown = () => { const end = Number(l.timeout) - CLAIM_MARGIN / 2; if (unsure(end)) throw new Error(heldText(UNSURE_TEXT, end)); if (alone(end)) throw new Error(heldText(ALONE_TEXT, end)); };
         const lastCheck = async () => {
           const clk = await clockProblem(true);
-          if (clk) throw new Error(clk + '. Nothing was signed.');
+          if (clk) throw new Error(clockHeld(clk, l ? Number(l.timeout) - CLAIM_MARGIN / 2 : 0));
           if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
           const late = TX.selfClaimProblems({ l, b: buysOf(me)[id] || b, me, now: now(), claimMargin: CLAIM_MARGIN, canSign: canSign() });
           if (late.length) throw new Error(late.join('; ') + '. Nothing was signed.');

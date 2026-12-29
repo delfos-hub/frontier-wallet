@@ -247,10 +247,10 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
 {
   const g = file('gram.js'), tb = file('tron-buy.js'), TX = await import('../assets/js/tron-tx.js');
   const cut = (src, h) => { const i = src.indexOf(h); if (i < 0) throw new Error('not found: ' + h); return src.slice(i, src.indexOf('\n}', i) + 2); };
-  const readers = ['async function tronSkew(', 'async function tonSkew(', 'function chainSkew(', 'async function readSkew(', 'async function blockSkew(', 'async function clockProblem('].map(h => cut(g, h)).join('\n');
+  const readers = ['async function tronSkew(', 'async function tonSkew(', 'function chainSkew(', 'async function readSkew(', 'async function blockSkew(', 'async function clockProblem('].map(h => cut(g, h)).join('\n') + '\n' + ['const TIME_UNREAD =', 'const clockHeld ='].map(h => g.slice(g.indexOf(h), g.indexOf('\n', g.indexOf(h)))).join('\n');
   // the device `off` seconds from the chains; `lag`: how old the block each one serves is, null when it does not answer
   // `asleep`: seconds of the time the sheet is open that the device sleeps, its timer stopped
-  const attempt = async (coin, off, margin, left, tron, opened, last, asleep = 0, inFee = 0, retry = null, sync = null, twice = false, feeSync = null) => {
+  const attempt = async (coin, off, margin, left, tron, opened, last, asleep = 0, inFee = 0, retry = null, sync = null, twice = false, feeSync = null, feeLag = null) => {
     let pause = 22;
     const d = device(off), end = d.chain() + left, sent = []; let lag = opened, said = '';
     const lock = { status: 'open', timeout: end, amount: '1', recipient: 'me' };
@@ -268,7 +268,7 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
       buys: () => ({ x: { terraLockId: 1, secret: 's', lunc: '1', terraTimeout: end } }), buysOf: () => ({ x: { terraLockId: 1, secret: 's', lunc: '1', terraTimeout: end, stage: 'claiming', since: d.C.deviceNow() - 9999 } }),
       TX,
       say: (w, t) => { said = t; },
-      sendSwap: async (...a) => { d.sleep(inFee); if (feeSync !== null) d.set(feeSync); const check = a[7]; if (check) await check(); sent.push(end - d.chain()); return { hash: 'H'.repeat(20), wait: async () => ({}) }; },
+      sendSwap: async (...a) => { d.sleep(inFee); if (feeSync !== null) d.set(feeSync); if (feeLag) lag = feeLag; const check = a[7]; if (check) await check(); sent.push(end - d.chain()); return { hash: 'H'.repeat(20), wait: async () => ({}) }; },
       consent: async (t, r, doc, act) => { d.wait(Math.max(2, pause - asleep)); d.sleep(asleep); if (sync !== null) d.set(sync); lag = last; try { await act('m', () => {}); } catch (e) { said = e.message; throw e; } },
     };
     let first = null;
@@ -334,6 +334,27 @@ group('#140 review 2: the last check before the secret is published, GRAM and US
       r = await attempt(coin, 0, margin, need + 40, tron, now, { terra: t, tron: u });
       ok(name + ', awake, blocks ' + t + ' and ' + u + ' s old: held', !r.sent.length && ONE.test(r.said), JSON.stringify(r));
     }
+    // #142 review 2: a device slower than two minutes. The block the time is not taken
+    // from does not confirm it: Terra 12 s behind, the second chain on time
+    for (const off of [-121, -125, -131]) {
+      r = await attempt(coin, off, margin, need + 19, tron, { terra: 12, tron: 0 }, { terra: 12, tron: 0 });
+      ok(name + ', a device ' + -off + ' s slow, Terra 12 s behind, ' + (need - 3) + ' s left: nothing is sent', !r.sent.length && ONE.test(r.said), JSON.stringify(r));
+    }
+    for (const off of [-120, -119, 100]) {
+      r = await attempt(coin, off, margin, need + 40, tron, { terra: 12, tron: 0 }, { terra: 12, tron: 0 });
+      ok(name + ', ' + off + ' s off, ' + (need + 18) + ' s left: the claim goes', r.sent.length === 1, JSON.stringify(r));
+      r = await attempt(coin, off, margin, need + 19, tron, { terra: 12, tron: 0 }, { terra: 12, tron: 0 });
+      ok(name + ', ' + off + ' s off, ' + (need - 3) + ' s left: nothing is sent', !r.sent.length && HELD.test(r.said), JSON.stringify(r));
+    }
+    const slow = [];
+    for (let off = -150; off <= 150; off += 5) for (const t of [0, 5, 14]) for (const u of [0, 9]) for (const left of [need + 21, need + 12]) {
+      r = await attempt(coin, off, margin, left, tron, { terra: t, tron: u }, { terra: t, tron: u });
+      if (r.sent.length && !(t && u)) slow.push([off, t, u, left].join('/'));
+    }
+    ok(name + ': devices from 150 s slow to 150 s fast, one chain on time: never sent under the limit', !slow.length, slow.slice(0, 4).join(' | '));
+    // Terra gone for the second read: tried again now, with the time there is
+    r = await attempt(coin, 0, margin, need + 30, tron, now, now, 0, 0, null, null, false, null, { terra: null, tron: 0 });
+    ok(name + ', Terra not answering after the fee, 8 s left: nothing is sent, and no minute to wait', !r.sent.length && /time could not be read\. Nothing was signed\. Try again now: about [78] s left/.test(r.said), JSON.stringify(r));
     const bad = [];
     for (const off of [-119, -60, -20, 0, 20, 60, 100]) for (const t of [0, 10, 20, 40]) for (const u of [0, 30, null]) for (const left of [need + 1, need + 10, need + 21]) {
       r = await attempt(coin, off, margin, left, tron, now, { terra: Math.min(t, 119 - off), tron: u });

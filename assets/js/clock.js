@@ -59,7 +59,9 @@ const still = (a, b) => Math.abs(a - b) <= 2;
 // LAST: the drift at the last read. BROKE: it moved and no read has settled it yet.
 // CAP: since it moved, the most this device is taken to be fast: never over zero.
 let LAST = null, BROKE = false, CAP = null, SKEW = 0, FLOOR = null, SHOWN = null, SEEN = null, SETTLED = false;
-// ALONE: the last read had one chain only, or two that do not say the same time.
+// ALONE: the last read had one chain only, or two that do not say the same time, or
+// one more than two minutes from the device: weigh() may leave such a block out, and
+// what it leaves out confirms nothing (#142 review 2).
 let ALONE = true;
 // PAST: the latest block time read, less the page's timer. FAR: one more than two
 // minutes ahead of the device, not believed until a second one says the same.
@@ -87,7 +89,7 @@ export const now = () => deviceNow() - SKEW;
 export function setSkew(s, at = deviceNow(), other = null){
   const [skew, known, again] = weigh(s, at, Number.isFinite(other) ? other : null);
   SKEW = skew; SETTLED = known;
-  ALONE = !Number.isFinite(s) || !Number.isFinite(other) || Math.abs(s - other) > SAME;
+  ALONE = !Number.isFinite(s) || !Number.isFinite(other) || Math.abs(s - other) > SAME || Math.max(Math.abs(s), Math.abs(other)) > SKEW_MAX;
   return !!again;
 }
 // the time could not be read: the device's own is all there is. Nothing is
@@ -102,8 +104,8 @@ export const ALONE_TEXT = 'the time left could not be confirmed by a second chai
 // what a claim that is held says: why, and how long there is to try again (#142
 // review), as well as it can be told
 export const heldText = (why, limit) => {
-  const s = Math.floor(Number(limit) - now()), m = Math.floor(s / 60);
-  return why + ' Nothing was signed. ' + (s > 0 ? 'Try again now: about ' + (m ? m + ' min ' : '') + (s % 60) + ' s left to claim.' : 'Try again now.');
+  const s = Math.floor(Number(limit) - now()), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return why + ' Nothing was signed. ' + (s > 0 ? 'Try again now: about ' + (h ? h + ' h ' + m + ' min' : (m ? m + ' min ' : '') + (s % 60) + ' s') + ' left to claim.' : 'Try again now.');
 };
 // the same check: true when no second chain confirms the time, this close to the limit
 export const alone = limit => ALONE && near(limit);

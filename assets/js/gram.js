@@ -1492,9 +1492,12 @@ async function provenOver(limit, tonLock){
   return passed(limit);
 }
 const NOT_OVER = 'The lock has not ended yet by the chain\u2019s time, so nothing was sent. Try again in a minute.';
+const TIME_UNREAD = 'the chain\u2019s time could not be read';
+// the same said on a claim, up to its limit: a minute can be more than is left (#142 review 2)
+const clockHeld = (clk, limit) => (clk.startsWith(TIME_UNREAD) ? heldText(TIME_UNREAD + '.', limit) : clk + '. Nothing was signed.');
 async function clockProblem(fresh, tonLock){
   let s;
-  try { s = await chainSkew(fresh, tonLock); } catch (e) { return 'the chain\u2019s time could not be read, try again in a minute'; }
+  try { s = await chainSkew(fresh, tonLock); } catch (e) { return TIME_UNREAD + ', try again in a minute'; }
   return Math.abs(s) > CLOCK_TOL ? 'this device\u2019s clock is ' + Math.max(1, Math.round(Math.abs(s) / 60)) + ' min off the chain\u2019s time; set it to automatic and try again' : '';
 }
 /* The least a new Terra lock may have left. The Worker takes the report while
@@ -2373,12 +2376,11 @@ async function selfClaim(id){
         // the chains' time read again, as the device can sleep and have its clock
         // set in between with nothing to show for it (#142 review)
         const lastCheck = async () => {
-          const clk = await clockProblem(true, id);
-          if (clk) throw new Error(clk + '. Nothing was signed.');
+          const end = Number(l.timeout) - CLAIM_MARGIN / 2, clk = await clockProblem(true, id);
+          if (clk) throw new Error(clockHeld(clk, end));
           if (addrOf() !== me) throw new Error('the open Terra account changed during the review. Nothing was signed.');
           if (Number(l.timeout) - now() < CLAIM_MARGIN / 2) throw new Error('too close to the end of the seller\u2019s lock to claim safely now. Nothing was signed.');
           // the device slept, or its clock was set, with this sheet open (#140 review 3)
-          const end = Number(l.timeout) - CLAIM_MARGIN / 2;
           if (unsure(end)) throw new Error(heldText(UNSURE_TEXT, end));
           if (alone(end)) throw new Error(heldText(ALONE_TEXT, end));      // (issue 141)
         };
@@ -2935,5 +2937,5 @@ async function terraPolicy(){
   if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
   return POLICY;
 }
-export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, chainSkew, lockOver, provenOver, NOT_OVER, needTerms, backNote,
+export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, clockHeld, chainSkew, lockOver, provenOver, NOT_OVER, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS };
