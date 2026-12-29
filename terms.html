@@ -422,8 +422,9 @@ while more than 30 minutes are left on the seller’s lock. Frontier reads
 the time from the clock of the offers service before it signs such a
 claim, and in the last minutes before that limit from two networks as
 well. The claim is held if the two networks do not both confirm the time
-in those last minutes, or if the offers service does not answer when an
-hour or less is left before the limit: the buyer may have to try again,
+in those last minutes. It is also held if the offers service gives no
+reliable answer, except when more than an hour is left before the limit
+and two networks confirm the time. The buyer may then have to try again,
 and may no longer be able to claim in Frontier.</p>
 <p><strong>Configured endpoint.</strong> Frontier communicates only with
 the relayer endpoint built into the application.</p>
