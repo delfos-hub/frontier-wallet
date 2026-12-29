@@ -934,6 +934,12 @@ async function post(){
   try {
     posted = await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
+      // the rules as they are now, as on the GRAM screen (#146 review 5): a pause, or
+      // a higher burn tax, that came while the sheet was open
+      let p;
+      try { p = await api('/tron/policy'); } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
+      if (p.paused) throw new Error(pausedMsg(p.paused, 'USDT').replace(' Nothing was paid.', ''));
+      if (Number(p.tax_bps) > TAX_BPS) TAX_BPS = Number(p.tax_bps);
       if (moved()) throw new Error(MOVED);
       // no await between this check and the signature request
       const bp = balanceProblem(who, f.total);

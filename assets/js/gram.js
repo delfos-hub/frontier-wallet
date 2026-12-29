@@ -166,11 +166,21 @@ function dealErr(gram){
   if (lim.max && gram > lim.max) return 'A deal can be worth at most ' + human(lim.max, 9) + ' GRAM.';
   return '';
 }
-function setPolicy(p){
+// ask: the number of the read they came with (askBook). Every read of the rules is
+// in that one order: an answer asked for before the rules in use never puts back
+// what they replaced, a lower tax or the time before a pause (#146 review 5)
+let POLICY_AT = 0;
+function setPolicy(p, ask){
+  if (ask < POLICY_AT) return POLICY;
+  POLICY_AT = ask;
   try { POLICY = pinPolicy(p); POLICY_ERR = ''; }
   catch (e) { POLICY = null; POLICY_ERR = e.message; }
   pairNotice('#gx-notice', POLICY_ERR, POLICY && POLICY.paused);
   return POLICY;
+}
+async function readRules(){
+  const ask = askBook();
+  return setPolicy((await api('/offers')).policy, ask);
 }
 
 /* Offers this wallet signed, kept on the device (audit round 3, B1). When a
@@ -564,7 +574,7 @@ async function load(){
     // learned about its own wallet's buyers is kept for that wallet, and
     // nothing of it is drawn on the screen of the wallet open now
     if (!live()) { if (me) takeTakes(me, ask, takes); return; }
-    setPolicy(book.policy);
+    setPolicy(book.policy, bookAsk);
     if (!room) { BAL = 0n; COMMIT = null; }
     const mine = (book.offers || []).filter(o => o.maker === me);
     LOADED_FOR = me;
@@ -608,7 +618,7 @@ async function bookTick(){
   const [book] = await Promise.all([api('/offers').catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).then(r => { if (still() && r.lunc !== null) setRoom(r); }).catch(() => {})]);
   if (!still()) return;
   if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
-    if (book.policy) setPolicy(book.policy);                    // the pause notice with it
+    if (book.policy) setPolicy(book.policy, bookAsk);                    // the pause notice with it
     MY_OFFERS = book.offers.filter(o => o.maker === me);
     BOOK = book.offers.filter(o => o.maker !== me);
   }
@@ -1164,10 +1174,9 @@ $('#gx-post').addEventListener('click', async function(){
   try {
     await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
-      // the rules as they are now, not as they were when the sheet opened (#146 review 4)
-      let rules;
-      try { rules = (await api('/offers')).policy; } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
-      setPolicy(rules);
+      // the rules as they are now, not as they were when the sheet opened (#146 review
+      // 4). A newer read that ended first stays, and is what the offer is checked against
+      try { await readRules(); } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
       if (addrOf() !== who) throw new Error('Another wallet was opened, so this offer was not published. Check the form and publish again.');
       // no wait between this and the signature
       const rp = POLICY && POLICY.paused ? pausedMsg(POLICY.paused) : roomProblem(f.total);
@@ -1601,7 +1610,7 @@ function heldAt(t, n){
   return paid > 0 ? Math.min(now(), paid) : now();
 }
 async function checkTake(t){
-  if (!POLICY) setPolicy((await api('/offers')).policy);
+  if (!POLICY) await readRules();
   if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
   // what I signed, not the Worker's copy of it (audit round 3, B1)
   const offer = signedOffer(t.offer_id);
@@ -1928,7 +1937,7 @@ async function watchTakes(){
   if (addrOf() !== me) return;
   // an answer without a list says nothing about the buyers: all kept
   if (!d || !Array.isArray(d.takes)) return;
-  if (!POLICY) { try { setPolicy((await api('/offers')).policy); } catch (e) {} }
+  if (!POLICY) { try { await readRules(); } catch (e) {} }
   if (addrOf() !== me) return;
   const list = takeTakes(me, ask, d);
   if (!list) return;
@@ -2202,7 +2211,7 @@ $('#gx-bb-pay').addEventListener('click', async function(){
     if (!tc.wallet) { await tc.openModal(); bbSay('Connect your TON wallet, then press Pay again.'); return; }
     const acc = tonAccount();
     if (acc.chain !== NET.tonChain) { bbSay('Your TON wallet is on the wrong network: switch it to ' + (NET.tonChain === '-3' ? 'testnet' : 'mainnet') + '.', true); return; }
-    const policy = POLICY || setPolicy((await api('/offers')).policy);
+    const policy = POLICY || await readRules();
     if (!policy) { bbSay(POLICY_ERR || 'The swap rules could not be loaded. Try again in a minute.', true); return; }
     if (policy.paused) { bbSay(pausedMsg(policy.paused), true); load(); return; }
     // the fee from the rules just loaded, not from the quote drawn before them (audit C6)
@@ -2584,7 +2593,7 @@ async function sellerLockOk(b, take){
   if (reads.some(r => !r)) return ['the seller\u2019s lock could not be read' + (reads.length > 1 ? ' from both nodes' : '') + ' right now'];
   if (reads.length > 1 && JSON.stringify(reads[0]) !== JSON.stringify(reads[1])) return ['two nodes disagree about the seller\u2019s lock'];
   const l = reads[0];
-  if (!POLICY) setPolicy((await api('/offers')).policy);
+  if (!POLICY) await readRules();
   if (!POLICY) return [POLICY_ERR || 'the swap rules could not be loaded'];
   const p = POLICY;
   let taxBps;
@@ -3008,7 +3017,7 @@ $('#gx-pin').addEventListener('input', async function(){
    TON flow above does not change. */
 // the pinned TON rules, loaded if need be: the Terra side's numbers and the burn tax
 async function terraPolicy(){
-  if (!POLICY) setPolicy((await api('/offers')).policy);
+  if (!POLICY) await readRules();
   if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
   return POLICY;
 }

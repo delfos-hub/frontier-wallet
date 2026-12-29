@@ -966,7 +966,7 @@ group('counter-audit E08: the seller\u2019s side');
     const w = { offers: [], one: {}, takes: [], owed: '0', bal: L(5400000), fail: {}, gate: {}, asked: [], say: true };
     const hit = async (k, v) => { w.asked.push(k); const g = w.gate[k]; const val = v(); if (g) await g; if (w.fail[k]) throw Object.assign(new Error('503'), { status: 503 }); return val; };
     w.E = load(Object.assign({ say: true, committed: async maker => hit('owed', () => ({ maker, committed_lunc: maker === A ? w.owed : '0' })), api: async p => {
-      if (p === '/tron/policy') return {};
+      if (p === '/tron/policy') return w.rules ? w.rules() : {};
       if (p === '/tron/offers') return hit('book', () => ({ offers: w.offers }));
       if (p.startsWith('/tron/takes')) return hit('takes', () => ({ takes: w.takes, stats: {} }));
       if (p.startsWith('/tron/offers/')) { const id = p.split('/')[3]; return hit('one', () => { if (!w.one[id]) throw Object.assign(new Error('no such offer'), { status: 404 }); return w.one[id]; }); }
@@ -1030,6 +1030,16 @@ group('counter-audit E08: the seller\u2019s side');
     ok('#146 review 4: the burn tax not read: no Max, no Publish', w.max() === null && w.E.P.el('tr-max-btn').disabled && w.E.P.el('tr-post').disabled, String(w.max()));
     await w.E.M.post(); ok('...pressed all the same: nothing to sign', !w.E.consented.length);
     down = false; await w.tick(); w.E.M.summary(); ok('...the next read has it: the limit is after the tax', Math.abs(w.max() - 5372900.5) < 1 && /You can offer up to/.test(w.E.P.el('tr-msg').textContent), w.max() + ' ' + w.E.P.el('tr-msg').textContent); }
+  // #146 review 5: the rules change, or cannot be read, while the sheet is open
+  for (const [what, then, why, signs] of [['a pause', () => ({ paused: 'closed for a test' }), /closed for a test/, 0], ['a higher tax', () => ({ tax_bps: 100 }), /you can offer up to 5,345,901 LUNC now/, 0],
+    ['no answer', () => { throw new Error('503'); }, /could not be read, so this offer was not published/, 0], ['the same rules', () => ({ tax_bps: 50 }), /^$/, 1]]) {
+    let goOn, open = false, said = ''; const signed = [];
+    w = market({ store: new Map([['fw:tron:addr:testnet:' + A, TA]]), terraPolicy: async () => ({ paused: false, tax_bps: '50' }), signArbitrary: async () => { signed.push(1); throw new Error('signer'); },
+      consent: async (t, l, p, run) => { open = true; await new Promise(r => { goOn = r; }); try { return await run('m', () => {}); } catch (e) { said = e.message; throw e; } } });
+    await w.on(); await w.E.M.checkAddr(); w.E.P.el('tr-sell').value = '5370000'; w.E.P.el('tr-get').value = '240';
+    const p = w.E.M.post(); await flush(); await flush(); w.rules = then; if (goOn) goOn(); await p.catch(() => {}); await flush();
+    ok('#146 review 5: the sheet open, then ' + what + ': ' + (signs ? 'it goes to the signature' : 'nothing is signed'), open && signed.length === signs && (signs ? said === 'signer' : why.test(said)), JSON.stringify([open, signed.length, said, w.E.P.el('tr-msg').textContent]));
+  }
   // never read: nothing to go by
   for (const bad of ['503', 'other', 'text']) {
     w = market(bad === '503' ? {} : { committed: async maker => (bad === 'other' ? { maker: B, committed_lunc: '0' } : { maker, committed_lunc: 'x' }) }); if (bad === '503') w.fail.owed = true;

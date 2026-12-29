@@ -151,6 +151,21 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
       }
     }
   }
+  // #146 review 5: the read of the confirmation (A) is asked for first and answered last; a read of the half minute (B) has newer rules
+  if (pre === 'gx') for (const [what, newer, re] of [['a higher tax', { tax_bps: 100 }, /you can offer up to 5,345,901 LUNC now/], ['a pause', { paused: 'closed for a test' }, /closed for a test/]]) {
+    W.rules = RULES; await press('#gx-refresh'); await until(async () => await page.locator('#gx-notice').isHidden());
+    const put = () => page.evaluate(() => { for (const [q, x] of [['#gx-sell', '5370000'], ['#gx-get', '240']]) { const i = document.querySelector(q); i.value = x; i.dispatchEvent(new Event('input')); } });
+    await until(async () => { await put(); return !(await page.locator('#gx-post').isDisabled()); });
+    await page.evaluate(() => { window.__still = true; }); await page.waitForTimeout(700);
+    await press('#gx-post'); await page.waitForSelector('#gx-sheet:not([hidden])');
+    let letA; W.hold = { go: new Promise(r => { letA = r; }) }; const posted = W.posted;
+    await page.fill('#gx-pin', '24681357'); const held = await until(async () => !!W.hold.taken);
+    W.rules = Object.assign({}, RULES, newer); await page.evaluate(() => { window.__still = false; }); const r = W.reads; await until(async () => W.reads > r + 1); await page.waitForTimeout(300);
+    letA(); await page.waitForSelector('#gx-sheet[data-mode="fail"]'); const text = await page.locator('#gx-done-text').innerText(); W.hold = null; await press('#gx-done-btns button');
+    ok('#146 review 5: ' + what + ' came while the confirmation read the rules, its own answer older and last: nothing is signed or sent', held && re.test(text) && W.posted === posted, held + ' ' + text + ' ' + W.posted);
+    ok('...and the newer rules stay', what === 'a pause' ? await page.locator('#gx-notice').isVisible() : /5345901/.test(await max()), await max());
+    W.rules = RULES;
+  }
   if (pre === 'gx') {
     await page.evaluate(() => { const t = document.querySelector('#gx-ton'); t.value = 'UQDv5WLiT79cdIQjT9KE1BWeyomLMz7H8iRnW5_ef7LkgePj'; document.querySelector('#gx-ton-line').hidden = false; document.querySelector('#gx-ton-edit').hidden = true; document.querySelector('#gx-ton-change').click(); });
     const r = W.reads; await until(async () => W.reads > r + 2);
