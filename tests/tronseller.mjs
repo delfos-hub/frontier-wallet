@@ -906,9 +906,9 @@ group('counter-audit E08: the seller\u2019s side');
 {
   const t0 = () => Math.floor(Date.now() / 1000);
   // E08-04
-  let head = 'claimed', solid = 'open', view = null; const cards = [];
+  let head = 'claimed', solid = 'open', view = null, skip = 0; const cards = [];
   const t = { lock_id: 'Z1', status: 'locked', terra_lock_id: 9, created: t0() - 300, lunc: '1000000000', usdt: '2000000', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: t0() + 4000 } };
-  const E = load({ api: async p => (p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n), lockState: async () => head,
+  const E = load({ now: () => t0() + skip, api: async p => (p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n), lockState: async () => head,
     solidLockState: async () => { if (solid === 'down') throw new Error('503'); return solid; }, getJSON: async () => ({ data: { status: 'claimed', timeout: t0() + 900, refund_to: A } }) });
   E.P.document.addEventListener('frontier:deals', e => { view = e.detail.list.find(v => v.key === 'sell:Z1') || view; });
   await E.M.loadPolicy(); E.M.remember('Z1', { id: 9, lunc: t.lunc, usdt: t.usdt, reported: true });
@@ -919,6 +919,12 @@ group('counter-audit E08: the seller\u2019s side');
   }
   head = 'open'; await E.M.followDeals(); await flush();
   ok('E08-04: the block was replaced: on its way, still followed', view.live && /on its way/.test(view.text), view.text);
+  // the relayer does not come: the way without it, ten minutes after the buyer's claim
+  const card = async s => { skip = s; await E.M.followDeals(); await E.M.load(); await flush(); return E.P.el('tr-takes').innerHTML; };
+  ok('nine minutes on: the relayer still has its time, no link', !/claim-usdt/.test(await card(540)));
+  ok('eleven minutes on: "Claim it yourself", for this lock and this network', /<a [^>]*href="claim-usdt\.html\?net=testnet&lock=9">Claim it yourself</.test(await card(660)), await card(660));
+  head = 'claimed';
+  ok('released meanwhile: no link', !/claim-usdt/.test(await card(700)));
   head = solid = 'claimed'; await E.M.followDeals(); await flush();
   ok('E08-04: final: the USDT is yours', view.title === 'The USDT is yours' && cards.some(c => c.key === 'tron:done:Z1'), view.title);
 }

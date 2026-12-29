@@ -110,7 +110,7 @@ export async function claim(net, lockNo, x, w, say = () => {}, fetchImpl = fetch
   if (has < room) throw new Error('This Tron wallet needs about ' + trx(room) + ' TRX for the network fee and has ' + trx(has) + '. Nothing was sent.');
   const built = await buildCall(T, { owner: w.address, contract: T.htlc, sig: CLAIM, param, feeLimit: most }, fetchImpl);
   const tx = await withExpiration(built, Math.min(time + 600, Number(x.terms.timeout) - 1) * 1000);
-  say('Confirm in TronLink. The network fee is about ' + trx(cost) + ' TRX.');
+  say('Confirm in TronLink. The network fee is up to about ' + trx(cost + 1000000n) + ' TRX.');
   const signed = await w.sign(tx);
   if (!signed || !signed.signature || signed.txID !== tx.txID) throw new Error('TronLink did not sign the claim made here. Nothing was sent.');
   const id = await broadcast(T, signed, fetchImpl);

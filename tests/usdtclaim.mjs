@@ -85,7 +85,7 @@ group('the claim');
   const want = await TX.encodeTerms(w.locks[0].terms) + w.secret;
   ok('it goes out once, from the connected wallet, to the pinned contract', w.sent.length === 1 && w.sent[0].txID === id && w.built.owner_address === '41' + await H.tronHex(BUYER) && w.built.contract_address === '41' + await H.tronHex(T.htlc));
   ok('claim(terms, secret): the ten terms, then the secret, no TRX with it', w.built.function_selector === C.CLAIM && w.built.parameter === want && w.tried.parameter === want && w.built.parameter.length === 704 && w.built.call_value === 0);
-  ok('the fee limit is half above the measured cost', w.built.fee_limit === 9000000 && /about 6 TRX/.test(lines.join()), lines.join('|'));
+  ok('the fee limit is half above the measured cost', w.built.fee_limit === 9000000 && /up to about 7 TRX/.test(lines.join()), lines.join('|'));
   ok('it expires in ten minutes', w.signed[0].raw_data.expiration === (NOW + 600) * 1000);
   const e = await world({ terms: { timeout: NOW + 300 } }); await C.claim(net, 74, e.locks[0], e.link, () => {}, e.fetch);
   ok('...and never after the lock has ended', e.signed[0].raw_data.expiration === (NOW + 299) * 1000);

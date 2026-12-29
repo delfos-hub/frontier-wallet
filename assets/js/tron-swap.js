@@ -541,6 +541,9 @@ function drawTakes(){
       line = usdtSaid(s) || 'The buyer claimed the LUNC · the relayer is releasing your USDT to your Tron address';
       if (!usdtSaid(s) && s.since && now() - s.since > 1800) line += '. It is taking longer than usual: the Tron lock gives it until ' +
         new Date(Number((d.terms && d.terms.timeout) || 0) * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '; tell the Delfos team if it does not arrive';
+      // ten minutes after the buyer's claim, the way without the relayer (claim-usdt.html)
+      if (!usdtSaid(s) && s.since && now() - s.since > SELF_CLAIM_USDT && Number(d.terra_lock_id) > 0)
+        btn = '<a class="btn solid gx-answer" target="_blank" rel="noopener" href="claim-usdt.html?net=' + NET.name + '&lock=' + Number(d.terra_lock_id) + '">Claim it yourself</a>';
     }
     rows.push('<div class="gx-item gx-deal" data-lock="' + esc(d.lock_id) + '">' + pair +
       '<div class="gx-l">' + head(d) + '<span>' + line + '</span>' + stepper(step) + '</div>' + btn + '</div>');
@@ -553,6 +556,7 @@ function drawTakes(){
 
 // the answered deals, read from both chains: Terra tells whether the buyer
 // took the LUNC, Tron whether the USDT reached me
+const SELF_CLAIM_USDT = 600;
 let FOLLOWING = false;
 const WATCHED_AT = {};
 // who the contract pays a refund to, read from the lock itself: it may be
