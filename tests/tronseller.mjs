@@ -356,7 +356,7 @@ group('#101 review: an old Nile sale is read on the contract it was made in');
   await E.M.followDeals(); await flush();
   ok('a sale that kept its contract is read there directly', reads.includes(OLD + ':OLDSALE2') && !reads.includes(NEW + ':OLDSALE2'), reads.join(' '));
 }
-ok('a sale answered from here keeps the contract', /offer_id: t\.offer_id, htlc: TRON\.htlc \}, who\)/.test(src));
+ok('a sale answered from here keeps the contract', /offer_id: t\.offer_id, htlc: TRON\.htlc, tron_end: Number\(t\.terms\.timeout\) \|\| 0 \}, who\)/.test(src));
 
 group('#86 item 2: the seller’s answer reads the solidified state');
 for (const [solid, head, want] of [['open', 'open', 'open'], ['none', 'open', 'unconfirmed'], ['none', 'none', 'none'], ['claimed', 'claimed', 'claimed']]) {
@@ -906,9 +906,9 @@ group('counter-audit E08: the seller\u2019s side');
 {
   const t0 = () => Math.floor(Date.now() / 1000);
   // E08-04
-  let head = 'claimed', solid = 'open', view = null; const cards = [];
+  let head = 'claimed', solid = 'open', view = null, skip = 0; const cards = [];
   const t = { lock_id: 'Z1', status: 'locked', terra_lock_id: 9, created: t0() - 300, lunc: '1000000000', usdt: '2000000', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: t0() + 4000 } };
-  const E = load({ api: async p => (p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n), lockState: async () => head,
+  const E = load({ now: () => t0() + skip, api: async p => (p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}), notify: n => cards.push(n), lockState: async () => head,
     solidLockState: async () => { if (solid === 'down') throw new Error('503'); return solid; }, getJSON: async () => ({ data: { status: 'claimed', timeout: t0() + 900, refund_to: A } }) });
   E.P.document.addEventListener('frontier:deals', e => { view = e.detail.list.find(v => v.key === 'sell:Z1') || view; });
   await E.M.loadPolicy(); E.M.remember('Z1', { id: 9, lunc: t.lunc, usdt: t.usdt, reported: true });
@@ -919,8 +919,71 @@ group('counter-audit E08: the seller\u2019s side');
   }
   head = 'open'; await E.M.followDeals(); await flush();
   ok('E08-04: the block was replaced: on its way, still followed', view.live && /on its way/.test(view.text), view.text);
+  // the relayer does not come: the way without it, ten minutes after the buyer's claim
+  const card = async s => { skip = s; await E.M.followDeals(); await E.M.load(); await flush(); return E.P.el('tr-takes').innerHTML; };
+  ok('nine minutes on: the relayer still has its time, no link', !/claim-usdt/.test(await card(540)));
+  ok('eleven minutes on: "Claim it yourself", for this lock and this network', /<a [^>]*href="claim-usdt\.html\?net=testnet&lock=9">Claim it yourself</.test(await card(660)), await card(660));
+  head = 'claimed';
+  ok('released meanwhile: no link', !/claim-usdt/.test(await card(700)));
   head = solid = 'claimed'; await E.M.followDeals(); await flush();
   ok('E08-04: final: the USDT is yours', view.title === 'The USDT is yours' && cards.some(c => c.key === 'tron:done:Z1'), view.title);
+}
+{
+  // #144 review, point 2: the seller's own way to the USDT stays in reach
+  const T0 = Math.floor(Date.now() / 1000), END = T0 + 9000, iso = s => new Date(s * 1000).toISOString();
+  const t = { lock_id: 'Z2', status: 'locked', terra_lock_id: 9, created: T0 - 300, lunc: '1000000000', usdt: '2000000', offer_id: 'o', taker_terra: B, terms: { amount: '2000000', recipient: TA, timeout: END } };
+  const world = ({ mined = null, store, own = true, terraEnd = T0 + 5000 } = {}) => {
+    const w = { at: T0, worker: true, searches: 0, mined };
+    w.E = load({ store, now: () => w.at, lockState: async () => 'open', api: async p => { if (!w.worker) throw new Error('503'); return p.startsWith('/tron/takes') ? { takes: [t], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}; },
+      getJSON: async u => { if (!/\/txs\?query=/.test(u)) return { data: { status: 'claimed', timeout: terraEnd, refund_to: A } };
+        w.searches++; if (!w.mined) throw new Error('no index'); return { tx_responses: [{ code: 0, timestamp: iso(w.mined) }] }; } });
+    if (own) w.E.M.remember('Z2', { id: 9, lunc: t.lunc, usdt: t.usdt, tron_end: END, reported: true });
+    w.E.P.el('st-tron').classList.add('on');
+    w.cycle = async s => { w.at = T0 + s; await w.E.M.watchTakes(); await flush(); await w.E.M.watchTakes(); await flush(); return /claim-usdt/.test(w.E.P.el('tr-takes').innerHTML); };
+    return w;
+  };
+  let w = world(), store;
+  await w.cycle(0);
+  ok('the first observation is kept per network, wallet and deal', JSON.parse(w.E.store.get('fw:tron:claims:testnet:' + A)).Z2.at === T0);
+  store = w.E.store; w = world({ store });
+  ok('a reload does not start the wait again', !(await w.cycle(590)) && await w.cycle(610));
+  w = world(); await w.cycle(0); w.worker = false;
+  ok('the offers service away after that: the link still comes, from the chains', !(await w.cycle(590)) && await w.cycle(610));
+  w = world({ store }); w.worker = false;
+  ok('...also when it is away from the start', await w.cycle(610));
+  w = world({ mined: T0 - 700 });
+  ok('a late first visit: the claim\u2019s own block time counts, the link is there at once', await w.cycle(0));
+  const n = w.searches; await w.cycle(120);
+  ok('...and is not searched for again', n === 1 && w.searches === 1, n + ' ' + w.searches);
+  w = world({ terraEnd: T0 - 900 });
+  ok('no block time: the claim is at least as old as the end of the Terra lock', await w.cycle(0));
+  w = world(); await w.cycle(0); w.mined = T0 - 500;
+  ok('a block time that comes later replaces the first observation', await w.cycle(120));
+  w = world(); await w.cycle(0);
+  ok('exactly 180 s before the Tron lock\u2019s end: still there, as on the page', await w.cycle(8820));
+  ok('179 s, 100 s, and after the end: gone', !(await w.cycle(8821)) && !(await w.cycle(8900)) && !(await w.cycle(9100)));
+  ok('...without a date of 1970 or one gone by', !/gives it until/.test(w.E.P.el('tr-takes').innerHTML) && /tell the Delfos team/.test(w.E.P.el('tr-takes').innerHTML));
+  store = w.E.store; w = world({ store }); w.worker = false;
+  ok('the cut-off holds without the offers service, from what was kept here', !(await w.cycle(8900)));
+  // #144 review 2: the answer went through, and the service is away before its next list
+  { const row = Object.assign({}, t, { status: 'pending', terra_lock_id: null });
+    const cycles = async (claimed, secs) => {
+      const w = world({ own: false }), st = { terra: 'open' };
+      w.E = load({ now: () => w.at, lockState: async () => 'open', api: async p => { if (!w.worker) throw new Error('503'); return p.startsWith('/tron/takes') ? { takes: [row], stats: {} } : p === '/tron/offers' ? { offers: [] } : {}; },
+        getJSON: async u => { if (/\/txs\?query=/.test(u)) throw new Error('no index'); return { data: { status: st.terra, timeout: T0 + 5000, refund_to: A } }; } });
+      w.E.P.el('st-tron').classList.add('on');
+      await w.cycle(0);
+      w.E.M.remember('Z2', { id: 9, tx: 'AB', lunc: t.lunc, usdt: t.usdt, tron_end: END, reported: true }); w.worker = false;
+      await w.cycle(15); st.terra = 'claimed'; let link = false;
+      for (let s = claimed; s <= claimed + secs; s += 15) link = await w.cycle(s);
+      return { link, html: w.E.P.el('tr-takes').innerHTML, w };
+    };
+    let r = await cycles(30, 540); ok('a stale row of the service: the claim on Terra goes first, no "Report"', !/>Report</.test(r.html) && /The buyer claimed the LUNC/.test(r.html) && !r.link, r.html.slice(0, 300));
+    r = await cycles(30, 630); ok('...and the link comes after ten minutes, without a reload', r.link && !/>Report</.test(r.html));
+    ok('...once: the deal has one row', (r.html.match(/data-lock="Z2"/g) || []).length === 1);
+    ok('...with the same cut-off', await r.w.cycle(8820) && !(await r.w.cycle(8821))); }
+  const { ROOM } = await import(pathToFileURL(path.resolve('assets/js/usdt-claim.js')).href);
+  ok('one cut-off for the link and the page', ROOM === 180 && /SELF_CLAIM_ROOM = 180;/.test(src));
 }
 {
   // E08-06 and E08-11: three buyers, and what the click finds
