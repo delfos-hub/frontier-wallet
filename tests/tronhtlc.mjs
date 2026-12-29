@@ -146,4 +146,23 @@ group('audit C026: luncBoundsFor agrees with the Worker, both bounds inclusive, 
   ok('Nans, 21 Dec: at 99.999999 per LUNC the least LUNC for 100 USDT is 1,000,000.000001', n2.lo === 1000000000001n && H.usdtFor(1000000000000n, 99999999n) === 99999999n, String(n2.lo));
 }
 
+group('E04-03: the size a deal can have is the one the Worker admits');
+{
+  // the Worker's rule (offers-worker/src/tron-offers.mjs), written out: within the
+  // seller's range and what is left, and worth min_deal to max_deal, price rounded up
+  const admits = (o, p, u) => { const usdt = (u * BigInt(o.price) + 999999999999n) / 1000000000000n;
+    return u >= BigInt(o.min_lunc) && u <= BigInt(o.max_lunc) && u <= BigInt(o.remaining_lunc) && (!p.min_deal || usdt >= BigInt(p.min_deal)) && (!p.max_deal || usdt <= BigInt(p.max_deal)); };
+  let bad = [], checked = 0, none = 0;
+  for (const price of ['50000000', '41666660', '99999999', '38000001'])
+    for (const [min_lunc, max_lunc, remaining_lunc] of [['1', '11000000000000', '25000000000000'], ['2000000000000', '10000000000000', '25000000000000'], ['300000050000', '6000001000000', '300000050000'], ['1', '25000000000000', '4999999999999']])
+      for (const p of [{}, { min_deal: '100000000', max_deal: '500000000' }, { min_deal: '250000000', max_deal: '500000000' }]) {
+        const o = { price, min_lunc, max_lunc, remaining_lunc }, r = H.dealRange(o, p);
+        if (!r) { none++; for (const u of [1n, BigInt(min_lunc), BigInt(max_lunc), BigInt(remaining_lunc)]) if (admits(o, p, u)) bad.push(['none', price, min_lunc, u]); continue; }
+        for (const [u, want] of [[r.lo - 1n, false], [r.lo, true], [r.lo + 1n, r.lo + 1n <= r.hi], [r.hi - 1n, r.hi - 1n >= r.lo], [r.hi, true], [r.hi + 1n, false]]) {
+          checked++; if (u > 0n && admits(o, p, u) !== want) bad.push([price, min_lunc, JSON.stringify(p), String(u), want]);
+        }
+      }
+  ok('both ends and one uluna around them, ' + checked + ' amounts; ' + none + ' offers with no deal left', !bad.length && none > 0, bad.slice(0, 3).join(' | '));
+}
+
 report();

@@ -387,4 +387,25 @@ group('W-F01: recovery words are shown as they are, in every language');
   ok('i18n.js skips them too, and the words in Settings', ['[data-no-i18n]', '.sd-words', '#seedgrid .word b', '.slot-w', '.chip[data-w]', '.dragghost'].every(x => skip.includes(x)), skip.join());
 }
 
+{
+  group('#140 review: the time being checked, the whole paragraph as the screens write it');
+  const tr = await translator(SRC), C = 'Checking how much time is left\u2026';
+  const T3 = ['The seller locked your LUNC and this wallet checked it \u2713. ' + C + ' The seller\u2019s lock ends at 18:05.', 'The seller did not answer. ' + C, 'The LUNC was not claimed in time. ' + C];
+  const { UNSURE_TEXT, ALONE_TEXT, heldText, deviceNow } = await import('../assets/js/clock.js');
+  // a claim that is held: why, and the time left to try again (issue 141, #142 review)
+  for (const l of LANGS.slice(1)) for (const why of [UNSURE_TEXT, ALONE_TEXT, /const TIME_UNREAD = '([^']+)'/.exec(fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8'))[1].replace('\\u2019', '\u2019') + '.']) for (const s of [131, 41, -5, 7565]) {
+    const t = heldText(why, deviceNow() + s), out = tr(parse('<p>' + t[0].toUpperCase() + t.slice(1) + '</p>'), l.code).all().join(' ');
+    ok(l.code + ': a claim held, ' + s + ' s: all of it translated, the time kept', !/This device|could not|was signed|second chain|Try again|about|left to|chain\u2019s/.test(out) && (s < 0 || new RegExp(s > 7000 ? '2\\D+[56]' : s > 60 ? '2\\D+1[01]' : '4[01]').test(out)), t + ' => ' + out);
+  }
+  const over = /const NOT_OVER = '([^']+)'/.exec(fs.readFileSync(path.join(SRC, 'gram.js'), 'utf8'))[1].replace('\\u2019', '\u2019');
+  for (const l of LANGS.slice(1)) for (const t of [over, 'Refund: ' + over]) {
+    const out = tr(parse('<p>' + t + '</p>'), l.code).all().join(' ');
+    ok(l.code + ': a refund before the end, translated (#140 review 6)', !/has not ended|nothing was|Try again/.test(out), out);
+  }
+  for (const l of LANGS.slice(1)) {
+    const left = T3.filter(t => { const out = tr(parse('<p>' + t + '</p>'), l.code).all().join(' '); return /Checking|seller|lock ends|LUNC was/.test(out) || (t.includes('18:05') && !out.includes('18:05')); });
+    ok(l.code + ': all of it is translated, the end time kept', !left.length, left.join(' | '));
+  }
+}
+
 report();

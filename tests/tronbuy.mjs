@@ -88,7 +88,7 @@ ok('another hash: refused', chk({ ...lock, hash: 'ee'.repeat(32) }).includes('an
 ok('paying someone else: refused', chk({ ...lock, recipient: 'terra1other' }).includes('it does not pay you'));
 ok('not LUNC: refused', chk({ ...lock, asset: { native: { denom: 'uusd' } } }).includes('it is not LUNC'));
 ok('too little after the burn tax: refused', chk({ ...lock, amount: '500000000' }).some(x => /burn tax/.test(x)));
-ok('ending too soon to claim: refused', chk({ ...lock, timeout: NOW + 200 }).some(x => /too soon/.test(x)));
+ok('ending too soon to claim: refused', chk({ ...lock, timeout: NOW + 100 }).some(x => /too soon/.test(x)));
 ok('ending too late for the seller to be paid: refused', chk({ ...lock, timeout: NOW + 4200 - 600 }).some(x => /too late/.test(x)));
 ok('already claimed: refused', chk({ ...lock, status: 'claimed' }).some(x => /claimed/.test(x)));
 // audit C011/C027: the relayer refuses a first claim at timeout <= now + margin
@@ -97,15 +97,15 @@ ok('already claimed: refused', chk({ ...lock, status: 'claimed' }).some(x => /cl
 {
   const relayerTakes = (left, margin) => !(NOW + left <= NOW + margin);
   const rows = [];
-  for (const margin of [300, 3600]) for (const left of [margin - 1, margin, margin + 1]) {
-    const wallet = chk({ ...lock, timeout: NOW + left }, { claimMargin: margin, allowance: 0, b: { ...b, terms: { timeout: NOW + left + 4000 } } }).length === 0;
-    rows.push([margin, left, wallet, relayerTakes(left, margin)]);
-  }
+  for (const margin of [300, 3600]) for (const left of [margin - 1, margin, margin + 1]) rows.push([margin, left, T.handoffLeft(NOW + left, NOW, margin, 0), relayerTakes(left, margin)]);
   ok('the six boundary points: the wallet and the relayer agree, equality refused on both sides', rows.every(r => r[2] === r[3]) && rows.map(r => r[2]).join() === 'false,false,true,false,false,true', JSON.stringify(rows));
   for (const margin of [300, 3600]) {
-    const at = left => chk({ ...lock, timeout: NOW + left }, { claimMargin: margin, b: { ...b, terms: { timeout: NOW + left + 4000 } } }).length === 0;
+    const at = left => T.handoffLeft(NOW + left, NOW, margin);
     ok(`margin ${margin}: with the ${T.HANDOFF_ALLOWANCE} s allowance the last handoff is at ${margin + T.HANDOFF_ALLOWANCE + 1} s left, and the relayer takes it after the allowance`,
       !at(margin + T.HANDOFF_ALLOWANCE) && at(margin + T.HANDOFF_ALLOWANCE + 1) && relayerTakes(margin + 1, margin));
+    // E05-06: too late for the relayer is not too late for the buyer's own claim
+    const lockOk = left => chk({ ...lock, timeout: NOW + left }, { claimMargin: margin, b: { ...b, terms: { timeout: NOW + left + 4000 } } }).length === 0;
+    ok(`margin ${margin}: the seller's lock is accepted down to ${margin / 2 + 1} s left, as the claim by hand`, lockOk(margin) && lockOk(margin / 2 + 1) && !lockOk(margin / 2));
   }
 }
 ok('a node that does not answer: not handed over', chk(null, { reads: [lock, null] }).some(x => /could not be read/.test(x)));
