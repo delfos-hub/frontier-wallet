@@ -91,12 +91,41 @@ function pinRules(w){
   return Object.assign(p, { tax_bps: tax, at: now() });
 }
 const limitsOf = p => [p.min_deal, p.max_deal].map(x => (x == null ? '' : String(x))).join('/');
+let HEARD = null;
 function takeRules(ask, w, paused){
+  if (HEARD) HEARD.push([w, paused]);
   if (ask < RULES_AT) return;
   RULES_AT = ask;
   try {
     TP = pinRules(w); TP_ERR = ''; TP_PAUSED = paused ? String(paused) : ''; TAX_BPS = TP.tax_bps;
   } catch (e) { TP = null; TP_ERR = String(e.message || e); TP_PAUSED = paused ? String(paused) : ''; }
+}
+/* The last look at the rules, between the PIN and the signature (#146 reviews 5 to 8).
+   No order says which of two answers is the newer truth: the list of offers may be
+   10 s old on the service, and an answer asked for earlier may have been worked out
+   later. So none is chosen. The rules in use when it starts, the answer to this very
+   question, every other answer that comes in meanwhile, and the rules in use at the
+   end all have to allow the offer: one pause, one answer that does not pass or one
+   other limit stops it, and the highest burn tax counts. A stop too many costs one
+   more try. This answer never replaces rules that came in while it was awaited.
+   Returns the judgement as a function, to be called with no wait before the signature. */
+async function lastRules(limits){
+  const inUse = () => ({ p: TP, paused: TP_PAUSED, err: TP_ERR }), before = inUse(), at = RULES_AT, ask = askBook(), heard = HEARD = [];
+  let own;
+  try { own = await api('/tron/policy'); }
+  catch (e) { HEARD = null; throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
+  return () => {
+    HEARD = null;
+    if (RULES_AT === at) takeRules(ask, own, own && own.paused);
+    const all = [[own, own && own.paused]].concat(heard).map(([w, paused]) => {
+      try { return { p: pinRules(w), paused }; } catch (e) { return { p: null, paused, err: String(e.message || e) }; }
+    }).concat([before, inUse()]);
+    const bad = all.find(x => !x.p), stop = all.find(x => x.paused);
+    if (stop) throw new Error(pausedMsg(String(stop.paused), 'USDT').replace(' Nothing was paid.', ''));
+    if (bad) throw new Error('Not published: ' + bad.err + '.');
+    if (all.some(x => limitsOf(x.p) !== limits)) throw new Error('The smallest or largest deal changed, so this offer was not published. Check the form and publish again.');
+    return Math.max(...all.map(x => x.p.tax_bps));
+  };
 }
 async function tronPolicy(){
   if (TP && now() - TP.at < 600) return TP;
@@ -958,25 +987,12 @@ async function post(){
   try {
     posted = await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
-      // the rules as they are now, as on the GRAM screen (#146 review 5): a pause, or
-      // a higher burn tax, that came while the sheet was open
-      const ask = askBook();
-      let p;
-      try { p = await api('/tron/policy'); } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
-      // This answer is judged on its own, whatever its place in the order: the list of
-      // offers may be up to 10 s old on the service, so a read asked for later can say
-      // what was true before. The rules in use count as well: either one stops the
-      // offer, and the higher burn tax counts (#146 review 7)
-      takeRules(ask, p, p && p.paused);
-      let own;
-      try { own = pinRules(p); } catch (e) { throw new Error('Not published: ' + (e.message || e) + '.'); }
-      const paused = p.paused || TP_PAUSED;
-      if (paused) throw new Error(pausedMsg(String(paused), 'USDT').replace(' Nothing was paid.', ''));
-      if (!TP) throw new Error('Not published: ' + TP_ERR + '.');
-      if (limitsOf(own) !== limits || limitsOf(TP) !== limits) throw new Error('The smallest or largest deal changed, so this offer was not published. Check the form and publish again.');
+      // the rules as they are now, as on the GRAM screen (lastRules)
+      const judge = await lastRules(limits);
+      const taxBps = judge();
       if (moved()) throw new Error(MOVED);
       // no await between this check and the signature request
-      const bp = balanceProblem(who, f.total, own.tax_bps);
+      const bp = balanceProblem(who, f.total, taxBps);
       if (bp) throw new Error(bp);
       const signed = await signArbitrary(m, who, payload);
       // kept and read back before posting: no live offer this device cannot answer (audit D7)

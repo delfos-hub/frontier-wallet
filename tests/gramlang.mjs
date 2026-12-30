@@ -135,7 +135,7 @@ group('why a pair is paused, and where it is said (#128 and #130 reviews)');
   }
   // the notice: written only by a read of the rules
   const said = {}, N = pauseWords((id, t, bad) => { said[id] = [t || '', !!bad]; });
-  const rules = new Function('pairNotice', 'pinPolicy', 'let POLICY = null, POLICY_ERR = "", POLICY_AT = 0;' + lift('function setPolicy(p, ask){') + '\nreturn setPolicy;')(N.pairNotice, p => { if (p.bad) throw new Error('Unknown fee address.'); return p; });
+  const rules = new Function('pairNotice', 'pinPolicy', 'let POLICY = null, POLICY_ERR = "", POLICY_AT = 0, HEARD = null;' + lift('function setPolicy(p, ask){') + '\nreturn setPolicy;')(N.pairNotice, p => { if (p.bad) throw new Error('Unknown fee address.'); return p; });
   rules({ paused: std('GRAM') });
   ok('a pause is said by the read of the rules', said['#gx-notice'].join() === 'New GRAM swaps are paused for now. Swaps already started finish as usual.,true', said['#gx-notice'].join());
   rules({}); ok('and goes when the Worker says trading is back', said['#gx-notice'].join() === ',false');

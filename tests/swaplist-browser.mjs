@@ -42,7 +42,7 @@ await page.route('**/*', async route => {
     if ((p === '/tron/policy' || p === '/policy') && W.down) return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' });
     if (p === '/tron/policy' || p === '/policy') { const now = () => JSON.stringify(Object.assign({ paused: null }, p === '/policy' ? W.rules : W.trules)); let was = now(); if (W.holdTP && !W.holdTP.taken) { W.holdTP.taken = true; await W.holdTP.go; if (W.holdTP && W.holdTP.late) was = JSON.stringify(W.holdTP.late); } return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
     // one read of the offers kept back until it is let go (#146 review 3)
-    if ((p === '/tron/offers' || p === '/offers') && W.hold && !W.hold.taken) { const h = W.hold, was = JSON.stringify({ policy: p === '/offers' ? W.rules : W.trules, offers: W.offers }); h.taken = true; await h.go; return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
+    if ((p === '/tron/offers' || p === '/offers') && W.hold && !W.hold.taken) { const h = W.hold, was = JSON.stringify({ policy: p === '/offers' ? W.rules : W.trules, offers: W.offers }); h.taken = true; await h.go; const late = h.late && JSON.stringify({ policy: h.late, paused: h.late.paused || null, offers: W.offers }); return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: late || was }); }
     if (p === '/tron/offers' || p === '/offers') { W.reads++; return W.down ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ policy: p === '/offers' ? W.rules : W.trules, paused: (p === '/offers' ? W.rules : W.trules).paused || null, offers: W.net && (p === '/offers') !== (W.net === 'GRAM') ? [] : W.offers }); }
     if (/^(\/tron)?\/offers\/./.test(p)) { const o = W.one[p.split('/').pop()] || W.offers.find(o => p.endsWith(o.id)); return o ? json(o) : route.fulfill({ status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }); }
     if (/takes$/.test(p) && url.searchParams.get('maker')) return W.takesDown ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ takes: p === '/takes' && W.net === 'GRAM' || p === '/tron/takes' && W.net === 'USDT' ? W.takes : [], stats: {} });
@@ -202,6 +202,20 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
     const r = W.reads; await page.evaluate(() => { window.__still = false; }); await until(async () => W.reads > r + 1); await page.waitForTimeout(250);
     A.open(); const s = await end();
     ok('#146 review 7: the confirmation is answered with ' + what + ' after a later read of the kept list: nothing is signed or sent', held && re.test(s) && W.posted === posted, held + ' ' + s + ' ' + W.posted);
+  }
+  // #146 review 8: a list (B) is delivered while the confirmation's own answer (A), the old rules, is awaited; asked for before A or after it. And a second list, the old rules again, right after B
+  const tick = () => page.evaluate(() => { window.__still = false; });
+  for (const first of ['B', 'A']) for (const again of [false, true]) for (const [what, own, re] of [['a pause', { paused: 'the relayer is waiting for more TRX' }, /waiting for more TRX/], ['a higher tax', { tax_bps: 100 }, /you can offer up to 5,345,901 LUNC now/]]
+    .concat(pre === 'tr' ? [['a larger smallest deal', { min_deal: '300000000' }, /smallest or largest deal changed/]] : []).concat([['unchanged rules', {}, null]])) {
+    await ready(); const A = gate(), B = gate(), posted = W.posted, old = Object.assign({}, base);
+    A.late = old; B.late = Object.assign({}, base, own);
+    if (first === 'B') { W.hold = B; await tick(); await until(async () => !!B.taken); await page.evaluate(() => { window.__still = true; }); }
+    W.holdTP = A; await page.fill('#gx-pin', '24681357'); const held = await until(async () => !!A.taken);
+    if (first === 'A') { W.hold = B; await tick(); await until(async () => !!B.taken); await page.evaluate(() => { window.__still = true; }); }
+    B.open(); await page.waitForTimeout(250);
+    if (again) { const r = W.reads; await tick(); await until(async () => W.reads > r); await page.waitForTimeout(250); }
+    A.open(); const s = await end();
+    ok('#146 review 8: asked for ' + (first === 'B' ? 'before' : 'after') + ' the confirmation, the list comes first, with ' + what + (again ? ', then an older list' : '') + ': ' + (re ? 'nothing is signed or sent' : 'it is published'), held && (re ? re.test(s) && W.posted === posted : W.posted === posted + 1), held + ' ' + s + ' ' + (W.posted - posted));
   }
   { await ready(); const A = gate(), posted = W.posted; W.holdTP = A; await page.fill('#gx-pin', '24681357'); await until(async () => !!A.taken); const r = W.reads; await page.evaluate(() => { window.__still = false; }); await until(async () => W.reads > r + 1); await page.waitForTimeout(250); A.open(); const s = await end();
     ok('...the same order with unchanged rules: it is published', W.posted === posted + 1, s); }

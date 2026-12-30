@@ -170,13 +170,39 @@ function dealErr(gram){
 // in that one order: an answer asked for before the rules in use never puts back
 // what they replaced, a lower tax or the time before a pause (#146 review 5)
 let POLICY_AT = 0;
+let HEARD = null;
 function setPolicy(p, ask){
+  if (HEARD) HEARD.push(p);
   if (ask < POLICY_AT) return POLICY;
   POLICY_AT = ask;
   try { POLICY = pinPolicy(p); POLICY_ERR = ''; }
   catch (e) { POLICY = null; POLICY_ERR = e.message; }
   pairNotice('#gx-notice', POLICY_ERR, POLICY && POLICY.paused);
   return POLICY;
+}
+/* The last look at the rules, between the PIN and the signature of an offer (#146
+   reviews 4 to 8). No order says which of two answers is the newer truth: the list
+   of offers may be 10 s old on the service, and an answer asked for earlier may have
+   been worked out later. So none is chosen. The rules in use when it starts, the
+   answer to this very question, every other answer that comes in meanwhile, and the
+   rules in use at the end all have to allow the offer: one pause or one answer that
+   does not pass stops it, and the highest burn tax counts. A stop too many costs one
+   more try. This answer never replaces rules that came in while it was awaited.
+   Returns the judgement as a function, to be called with no wait before the signature. */
+async function lastRules(){
+  const inUse = () => ({ p: POLICY, err: POLICY_ERR }), before = inUse(), at = POLICY_AT, ask = askBook(), heard = HEARD = [];
+  let own;
+  try { own = await api('/policy'); }
+  catch (e) { HEARD = null; throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
+  return () => {
+    HEARD = null;
+    if (POLICY_AT === at) setPolicy(own, ask);
+    const all = [own].concat(heard).map(w => { try { return { p: pinPolicy(w) }; } catch (e) { return { p: null, err: e.message }; } }).concat([before, inUse()]);
+    const bad = all.find(x => !x.p), stop = all.find(x => x.p && x.p.paused);
+    if (stop) throw new Error(pausedMsg(stop.p.paused));
+    if (bad) throw new Error('Not published: ' + bad.err);
+    return Math.max(...all.map(x => x.p.tax_bps));
+  };
 }
 async function readRules(){
   const ask = askBook();
@@ -1176,20 +1202,12 @@ $('#gx-post').addEventListener('click', async function(){
   try {
     await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
-      // the rules as they are now, not as they were when the sheet opened (#146 review
-      // 4). GET /policy: the list of offers may be up to 10 s old on the service, so a
-      // read asked for later can say what was true before. This answer is judged on its
-      // own, whatever its place in the order, and the rules in use as well: either one
-      // stops the offer, and the higher burn tax counts (#146 review 7)
-      const ask = askBook();
-      let own;
-      try { own = await api('/policy'); } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
-      setPolicy(own, ask);
-      try { own = pinPolicy(own); } catch (e) { throw new Error('Not published: ' + e.message); }
+      // the rules as they are now, not as they were when the sheet opened (lastRules)
+      const judge = await lastRules();
+      const taxBps = judge();
       if (addrOf() !== who) throw new Error('Another wallet was opened, so this offer was not published. Check the form and publish again.');
       // no wait between this and the signature
-      const paused = own.paused || (POLICY && POLICY.paused);
-      const rp = paused ? pausedMsg(paused) : roomProblem(f.total, own.tax_bps);
+      const rp = roomProblem(f.total, taxBps);
       if (rp) throw new Error(rp);
       const signed = await signArbitrary(m, who, payload);
       // the offer's id is the sha256 of the signed text, as the Worker works it
