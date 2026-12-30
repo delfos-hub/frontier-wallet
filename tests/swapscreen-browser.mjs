@@ -44,6 +44,7 @@ try {
         if (url.pathname === '/tron/offers') return json({ offers: empty ? [] : OFFERS });
         // the GRAM side: empty lists. Unread, nothing can be published there either (#146 review 2)
         if (url.pathname === '/offers') return json({ policy: RULES, offers: [] });
+        if (url.pathname === '/policy') return json(RULES);
         if (url.pathname === '/takes') return json({ takes: [], stats: {} });
         if (url.pathname === '/committed') return json({ maker: url.searchParams.get('maker'), committed_lunc: '0' });
         if (url.pathname === '/tron/takes') return json(url.searchParams.get('maker') ? { takes: [], stats: {} } : { buys: [] });

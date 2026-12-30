@@ -38,7 +38,9 @@ await page.route('**/*', async route => {
   if (/htlc-offers-testnet/.test(url.host)) {
     if (route.request().method() === 'POST') { if (/offers$/.test(p)) W.posted++; return json({}); }
     if (p === '/committed') { W.asked++; return W.owedDown ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ maker: url.searchParams.get('maker'), committed_lunc: W.owed }); }
-    if (p === '/tron/policy') { const was = JSON.stringify(Object.assign({ paused: null }, W.trules)); if (W.holdTP && !W.holdTP.taken) { W.holdTP.taken = true; await W.holdTP.go; } return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
+    // GET /policy and GET /tron/policy, never from the list's cache
+    if ((p === '/tron/policy' || p === '/policy') && W.down) return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' });
+    if (p === '/tron/policy' || p === '/policy') { const now = () => JSON.stringify(Object.assign({ paused: null }, p === '/policy' ? W.rules : W.trules)); let was = now(); if (W.holdTP && !W.holdTP.taken) { W.holdTP.taken = true; await W.holdTP.go; if (W.holdTP && W.holdTP.late) was = JSON.stringify(W.holdTP.late); } return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
     // one read of the offers kept back until it is let go (#146 review 3)
     if ((p === '/tron/offers' || p === '/offers') && W.hold && !W.hold.taken) { const h = W.hold, was = JSON.stringify({ policy: p === '/offers' ? W.rules : W.trules, offers: W.offers }); h.taken = true; await h.go; return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: was }); }
     if (p === '/tron/offers' || p === '/offers') { W.reads++; return W.down ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : json({ policy: p === '/offers' ? W.rules : W.trules, paused: (p === '/offers' ? W.rules : W.trules).paused || null, offers: W.net && (p === '/offers') !== (W.net === 'GRAM') ? [] : W.offers }); }
@@ -162,10 +164,10 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
     await until(async () => { await put(); return !(await page.locator('#gx-post').isDisabled()); });
     await page.evaluate(() => { window.__still = true; }); await page.waitForTimeout(700);
     await press('#gx-post'); await page.waitForSelector('#gx-sheet:not([hidden])');
-    let letA; W.hold = { go: new Promise(r => { letA = r; }) }; const posted = W.posted;
-    await page.fill('#gx-pin', '24681357'); const held = await until(async () => !!W.hold.taken);
+    let letA; W.holdTP = { go: new Promise(r => { letA = r; }) }; const posted = W.posted;
+    await page.fill('#gx-pin', '24681357'); const held = await until(async () => !!W.holdTP.taken);
     W.rules = Object.assign({}, RULES, newer); await page.evaluate(() => { window.__still = false; }); const r = W.reads; await until(async () => W.reads > r + 1); await page.waitForTimeout(300);
-    letA(); await page.waitForSelector('#gx-sheet[data-mode="fail"]'); const text = await page.locator('#gx-done-text').innerText(); W.hold = null; await press('#gx-done-btns button');
+    letA(); await page.waitForSelector('#gx-sheet[data-mode="fail"]'); const text = await page.locator('#gx-done-text').innerText(); W.holdTP = null; await press('#gx-done-btns button');
     ok('#146 review 5: ' + what + ' came while the confirmation read the rules, its own answer older and last: nothing is signed or sent', held && re.test(text) && W.posted === posted, held + ' ' + text + ' ' + W.posted);
     ok('...and the newer rules stay', what === 'a pause' ? await page.locator('#gx-notice').isVisible() : /5345901/.test(await max()), await max());
     W.rules = RULES;
@@ -180,7 +182,7 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
   const end = async () => { await page.waitForSelector('#gx-sheet[data-mode="fail"], #gx-sheet[data-mode="done"]'); const s = await page.locator('#gx-done-text').innerText(); await press('#gx-done-btns button'); W.rules = RULES; W.trules = TRULES; W.hold = W.holdTP = W.holdBal = null; await page.evaluate(() => { window.__still = false; }); return s; };
   for (const [what, newer, re] of [['a higher tax', { tax_bps: 100 }, /you can offer up to 5,345,901 LUNC now/], ['a pause', { paused: 'closed for a test' }, /closed for a test/]]) {
     // the confirmation asks (A) and waits; a read of the half minute (B) has newer rules, and its balance never comes; A is answered then
-    await ready(); const A = gate(), bal = gate(), posted = W.posted; if (pre === 'gx') W.hold = A; else W.holdTP = A;
+    await ready(); const A = gate(), bal = gate(), posted = W.posted; W.holdTP = A;
     await page.fill('#gx-pin', '24681357'); const held = await until(async () => !!A.taken);
     if (pre === 'gx') W.rules = Object.assign({}, RULES, newer); else W.trules = Object.assign({}, TRULES, newer);
     W.holdBal = bal; const r = W.reads; await page.evaluate(() => { window.__still = false; }); await until(async () => W.reads > r && bal.taken); await page.waitForTimeout(250);
@@ -191,6 +193,18 @@ for (const [net, pre, st] of [['USDT', 'tr', 'tron'], ['GRAM', 'gx', 'gram']]) {
     await ready(); const posted = W.posted; W.trules = what === 'an empty answer' ? {} : Object.assign({}, TRULES, w);
     await page.fill('#gx-pin', '24681357'); const s = await end(); ok('#146 review 6: the last answer is ' + what + ': nothing is signed or sent', re.test(s) && W.posted === posted, s + ' ' + W.posted);
   }
+  // #146 review 7: the read of the half minute (B) is asked for later, ends first and is a list the service kept: the old rules. The confirmation's own answer (A) comes last and is the newer one
+  const base = pre === 'gx' ? RULES : TRULES;
+  for (const [what, own, re] of [['a pause', Object.assign({}, base, { paused: 'the relayer is waiting for more TRX' }), /waiting for more TRX/], ['an empty answer', {}, /Not published: /], ['a higher tax', Object.assign({}, base, { tax_bps: 100 }), /you can offer up to 5,345,901 LUNC now/]]
+    .concat(pre === 'tr' ? [['a larger smallest deal', Object.assign({}, base, { min_deal: '300000000' }), /smallest or largest deal changed/]] : [])) {
+    await ready(); const A = gate(), posted = W.posted; A.late = own; W.holdTP = A;
+    await page.fill('#gx-pin', '24681357'); const held = await until(async () => !!A.taken);
+    const r = W.reads; await page.evaluate(() => { window.__still = false; }); await until(async () => W.reads > r + 1); await page.waitForTimeout(250);
+    A.open(); const s = await end();
+    ok('#146 review 7: the confirmation is answered with ' + what + ' after a later read of the kept list: nothing is signed or sent', held && re.test(s) && W.posted === posted, held + ' ' + s + ' ' + W.posted);
+  }
+  { await ready(); const A = gate(), posted = W.posted; W.holdTP = A; await page.fill('#gx-pin', '24681357'); await until(async () => !!A.taken); const r = W.reads; await page.evaluate(() => { window.__still = false; }); await until(async () => W.reads > r + 1); await page.waitForTimeout(250); A.open(); const s = await end();
+    ok('...the same order with unchanged rules: it is published', W.posted === posted + 1, s); }
   { await ready(); const posted = W.posted; await page.fill('#gx-pin', '24681357'); await until(async () => W.posted > posted); const s = await end(); ok('...and with the same rules it is published', W.posted === posted + 1, s); }
   if (pre === 'gx') {
     await page.evaluate(() => { const t = document.querySelector('#gx-ton'); t.value = 'UQDv5WLiT79cdIQjT9KE1BWeyomLMz7H8iRnW5_ef7LkgePj'; document.querySelector('#gx-ton-line').hidden = false; document.querySelector('#gx-ton-edit').hidden = true; document.querySelector('#gx-ton-change').click(); });

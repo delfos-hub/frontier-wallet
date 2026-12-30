@@ -85,13 +85,17 @@ function onHome(){ const st = card && card.closest('.step'); return !!(st && st.
 // the order it was asked for (askBook): one asked for before the rules in use never
 // puts back what they replaced (#146 review 6). Rules that do not pass: TP null.
 let TP = null, TP_ERR = '', TP_PAUSED = '', RULES_AT = 0;
+function pinRules(w){
+  const p = pinTronPolicy(TRON, { htlc: NET.htlc, policy: NET.policy }, w), tax = w.tax_bps;
+  if (!Number.isInteger(tax) || tax < NET.policy.min_tax_bps || tax > NET.policy.max_tax_bps) throw new Error('the offers service has another burn tax than this wallet trusts');
+  return Object.assign(p, { tax_bps: tax, at: now() });
+}
+const limitsOf = p => [p.min_deal, p.max_deal].map(x => (x == null ? '' : String(x))).join('/');
 function takeRules(ask, w, paused){
   if (ask < RULES_AT) return;
   RULES_AT = ask;
   try {
-    const p = pinTronPolicy(TRON, { htlc: NET.htlc, policy: NET.policy }, w), tax = w.tax_bps;
-    if (!Number.isInteger(tax) || tax < NET.policy.min_tax_bps || tax > NET.policy.max_tax_bps) throw new Error('the offers service has another burn tax than this wallet trusts');
-    TP = Object.assign(p, { at: now() }); TP_ERR = ''; TP_PAUSED = paused ? String(paused) : ''; TAX_BPS = tax;
+    TP = pinRules(w); TP_ERR = ''; TP_PAUSED = paused ? String(paused) : ''; TAX_BPS = TP.tax_bps;
   } catch (e) { TP = null; TP_ERR = String(e.message || e); TP_PAUSED = paused ? String(paused) : ''; }
 }
 async function tronPolicy(){
@@ -764,10 +768,11 @@ function paintRates(){
   else box.innerHTML = '<b>1 USDT ≈ ' + amt(String(Math.round(1 / MARKET)), 0) + ' LUNC</b><span>LUNC $' +
     MARKET.toPrecision(3) + ' · ' + MARKET_AT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span>';
 }
-function available(){
+// taxBps: a higher burn tax than the one in use, as the last read before a signature had it
+function available(taxBps = 0){
   // the burn tax not read: not known, as on the GRAM screen (#146 review 4)
   if (BAL === null || COMMIT === null || TAX_BPS === null) return null;
-  const tax = BigInt(TAX_BPS);
+  const tax = BigInt(Math.max(TAX_BPS, taxBps));
   // less its live offers and the buyers waiting, on both pairs (commit.js)
   const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - COMMIT;
   return a > 0n ? a : 0n;
@@ -892,10 +897,10 @@ function summary(){
 // signing: a refresh still reading it, a read that failed, a read made for
 // another wallet or an amount the balance no longer covers stops the offer
 // (#104 review)
-function balanceProblem(who, total){
+function balanceProblem(who, total, taxBps){
   if (LOADING) return 'Your LUNC balance is being read again, so this offer was not published. Publish once the balance shows.';
   if (BAL_DOWN || BAL === null || COMMIT === null || TAX_BPS === null || BAL_FOR !== who) return 'The balance, offers and deals for this wallet could not all be read, so this offer was not published. Press refresh to try again.';
-  const av = available();
+  const av = available(taxBps);
   if (av === null || total > av) return 'Your LUNC balance changed: you can offer up to ' + amt(av || 0n, 6) + ' LUNC now, so this offer was not published.';
   return '';
 }
@@ -930,6 +935,8 @@ async function post(){
   try { const p = await api('/tron/policy'); if (p.paused) { say('#tr-msg', pausedMsg(p.paused, 'USDT').replace(' Nothing was paid.', ''), true); return; } } catch (e) {}
   if (moved()) { say('#tr-msg', MOVED, true); return; }
   { const fm = formNow(f); if (fm) { say('#tr-msg', fm, true); buzz('error'); return; } }
+  if (!TP) { say('#tr-msg', TP_ERR + ' Not publishing.', true); return; }
+  const limits = limitsOf(TP);
   const expires = now() + f.hours * 3600 - 120;
   const payload = JSON.stringify({
     type: 'htlc-offer-tron', v: 1, network: NET.name, maker: who, maker_tron: f.addr,
@@ -956,13 +963,20 @@ async function post(){
       const ask = askBook();
       let p;
       try { p = await api('/tron/policy'); } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
-      // a newer read that ended first stays, and is what the offer is checked against
+      // This answer is judged on its own, whatever its place in the order: the list of
+      // offers may be up to 10 s old on the service, so a read asked for later can say
+      // what was true before. The rules in use count as well: either one stops the
+      // offer, and the higher burn tax counts (#146 review 7)
       takeRules(ask, p, p && p.paused);
-      if (TP_PAUSED) throw new Error(pausedMsg(TP_PAUSED, 'USDT').replace(' Nothing was paid.', ''));
+      let own;
+      try { own = pinRules(p); } catch (e) { throw new Error('Not published: ' + (e.message || e) + '.'); }
+      const paused = p.paused || TP_PAUSED;
+      if (paused) throw new Error(pausedMsg(String(paused), 'USDT').replace(' Nothing was paid.', ''));
       if (!TP) throw new Error('Not published: ' + TP_ERR + '.');
+      if (limitsOf(own) !== limits || limitsOf(TP) !== limits) throw new Error('The smallest or largest deal changed, so this offer was not published. Check the form and publish again.');
       if (moved()) throw new Error(MOVED);
       // no await between this check and the signature request
-      const bp = balanceProblem(who, f.total);
+      const bp = balanceProblem(who, f.total, own.tax_bps);
       if (bp) throw new Error(bp);
       const signed = await signArbitrary(m, who, payload);
       // kept and read back before posting: no live offer this device cannot answer (audit D7)

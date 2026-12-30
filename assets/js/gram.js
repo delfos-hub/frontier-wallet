@@ -999,10 +999,11 @@ const dec = (n, d) => formatRaw(rawFromNumber(n, d), d, currentLang(), { group: 
 // LUNC kept out of Max for the gas of answering takes (review of #15):
 // a maker who offers everything could not pay for the answer and would get a strike
 const GAS_RESERVE = 100000000n;     // 100 LUNC: an answer costs ~8.5 LUNC of gas (review of D10)
-function available(){
+// taxBps: a higher burn tax than the one in use, as the last read before a signature had it
+function available(taxBps = 0){
   // no swap rules, no burn tax: without it the figure would be too high (#146 review 4)
   if (BAL === null || !POLICY || !COMMIT || COMMIT.me !== addrOf()) return null;
-  const tax = BigInt(POLICY.tax_bps);
+  const tax = BigInt(Math.max(POLICY.tax_bps, taxBps));
   // less its live offers and takes waiting for an answer, on both pairs (commit.js)
   const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - COMMIT.lunc;
   return a > 0n ? a : 0n;
@@ -1135,8 +1136,8 @@ function preview(){ showTon(); follow(); }
 
 // what the offer is published against, looked at again right before signing, as on
 // the USDT screen (#146 review 2): not known, or no longer enough, stops it
-function roomProblem(total){
-  const av = available();
+function roomProblem(total, taxBps){
+  const av = available(taxBps);
   if (av === null) return POLICY_ERR ? 'Not published: ' + POLICY_ERR : ROOM_TEXT;
   return total > av ? 'Your LUNC balance changed: you can offer up to ' + human(av, 6) + ' LUNC now, so this offer was not published.' : '';
 }
@@ -1176,11 +1177,19 @@ $('#gx-post').addEventListener('click', async function(){
     await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
       // the rules as they are now, not as they were when the sheet opened (#146 review
-      // 4). A newer read that ended first stays, and is what the offer is checked against
-      try { await readRules(); } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
+      // 4). GET /policy: the list of offers may be up to 10 s old on the service, so a
+      // read asked for later can say what was true before. This answer is judged on its
+      // own, whatever its place in the order, and the rules in use as well: either one
+      // stops the offer, and the higher burn tax counts (#146 review 7)
+      const ask = askBook();
+      let own;
+      try { own = await api('/policy'); } catch (e) { throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
+      setPolicy(own, ask);
+      try { own = pinPolicy(own); } catch (e) { throw new Error('Not published: ' + e.message); }
       if (addrOf() !== who) throw new Error('Another wallet was opened, so this offer was not published. Check the form and publish again.');
       // no wait between this and the signature
-      const rp = POLICY && POLICY.paused ? pausedMsg(POLICY.paused) : roomProblem(f.total);
+      const paused = own.paused || (POLICY && POLICY.paused);
+      const rp = paused ? pausedMsg(paused) : roomProblem(f.total, own.tax_bps);
       if (rp) throw new Error(rp);
       const signed = await signArbitrary(m, who, payload);
       // the offer's id is the sha256 of the signed text, as the Worker works it
