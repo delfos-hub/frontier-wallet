@@ -461,7 +461,8 @@ for (const [where, dk, delay] of [['desktop', true, 280], ['phone', false, 460]]
          const hm = () => '1 h'; const left = () => '10 min';
          const buysOf = () => ({}); const ownDeals = () => []; const mineFor = () => ({});
          const LABS = true; let LOADING = false, TAKES = [], POLICY = { answer_window_sec: 900 };
-         let POLICY_ERR = '', BAL = 0n, MY_LIVE = 0n, BOOK = [];
+         let POLICY_ERR = '', BAL = 0n, COMMIT = null, LOADED_FOR = '', BOOK = [];
+         const readRoom = me => Promise.resolve({ me, balance: 0n, lunc: 0n }), balanceOf = () => Promise.resolve({}), setRoom = () => {};
          let LOAD_FOR = '', LOAD_GEN = 0;
          const PAUSED_MSG = '';
          const setPolicy = () => {}; const resolveIds = () => Promise.resolve(); const checkFinished = () => {}; const finals = () => ({});

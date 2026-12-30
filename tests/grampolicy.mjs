@@ -124,4 +124,12 @@ ok('R4 (6): every GRAM record key carries the network', /'fw:gram:' \+ kind \+ '
     /const where = keep \? localStorage : sessionStorage;/.test(net) && /if \(!keep\) localStorage\.removeItem\('fw:gram:net'\)/.test(net));
 }
 
+group('the line of a buy whose secret was kept back (#148 review)');
+{
+  const line = new Function('b', 'const now = () => 0, left = String, passed = () => false, POLICY = null, KEEP_OPEN = "", TIME_TEXT = "", announceBy = () => "";' + lift(src, 'function buyLine(b){') + '\nreturn buyLine(b);');
+  ok('handed over: the relayer is claiming', /relayer is claiming it for you now/.test(line({ stage: 'claiming', handed: true })) && /relayer is claiming/.test(line({ stage: 'claiming' })));
+  ok('kept back, too close to the end: it does not say that the relayer claims', !/relayer/.test(line({ stage: 'claiming', claimWhy: 'late' })) && /locked your LUNC/.test(line({ stage: 'claiming', claimWhy: 'late' })));
+  ok('handed over before, late since: the relayer has it', /relayer is claiming/.test(line({ stage: 'claiming', claimWhy: 'late', handed: true })));
+}
+
 report();

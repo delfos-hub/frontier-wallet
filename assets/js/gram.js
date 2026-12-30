@@ -12,6 +12,7 @@
 
    Consent: as in p2p.js, nothing is signed without the PIN typed for that
    one request, and the confirmation shows exactly the text being signed. */
+import { readRoom, ROOM_TEXT } from './commit.js';
 import { fmt, getJSON, iconHTML, paintIcons } from './chain.js';
 import { rateOk, swapRates } from './swaprate.js';
 import { deviceNow, now, setSkew, noSkew, doubt, unsure, UNSURE_TEXT, alone, ALONE_TEXT, heldText, sawBlock, passed, newRef, setRef, REF_WAIT, REF_TEXT, pageTimer, refless, refLate } from './clock.js';
@@ -165,11 +166,47 @@ function dealErr(gram){
   if (lim.max && gram > lim.max) return 'A deal can be worth at most ' + human(lim.max, 9) + ' GRAM.';
   return '';
 }
-function setPolicy(p){
+// ask: the number of the read they came with (askBook). Every read of the rules is
+// in that one order: an answer asked for before the rules in use never puts back
+// what they replaced, a lower tax or the time before a pause (#146 review 5)
+let POLICY_AT = 0;
+let HEARD = null;
+function setPolicy(p, ask){
+  if (HEARD) HEARD.push(p);
+  if (ask < POLICY_AT) return POLICY;
+  POLICY_AT = ask;
   try { POLICY = pinPolicy(p); POLICY_ERR = ''; }
   catch (e) { POLICY = null; POLICY_ERR = e.message; }
   pairNotice('#gx-notice', POLICY_ERR, POLICY && POLICY.paused);
   return POLICY;
+}
+/* The last look at the rules, between the PIN and the signature of an offer (#146
+   reviews 4 to 8). No order says which of two answers is the newer truth: the list
+   of offers may be 10 s old on the service, and an answer asked for earlier may have
+   been worked out later. So none is chosen. The rules in use when it starts, the
+   answer to this very question, every other answer that comes in meanwhile, and the
+   rules in use at the end all have to allow the offer: one pause or one answer that
+   does not pass stops it, and the highest burn tax counts. A stop too many costs one
+   more try. This answer never replaces rules that came in while it was awaited.
+   Returns the judgement as a function, to be called with no wait before the signature. */
+async function lastRules(){
+  const inUse = () => ({ p: POLICY, err: POLICY_ERR }), before = inUse(), at = POLICY_AT, ask = askBook(), heard = HEARD = [];
+  let own;
+  try { own = await api('/policy'); }
+  catch (e) { HEARD = null; throw new Error('The swap rules could not be read, so this offer was not published. Try again in a moment.'); }
+  return () => {
+    HEARD = null;
+    if (POLICY_AT === at) setPolicy(own, ask);
+    const all = [own].concat(heard).map(w => { try { return { p: pinPolicy(w) }; } catch (e) { return { p: null, err: e.message }; } }).concat([before, inUse()]);
+    const bad = all.find(x => !x.p), stop = all.find(x => x.p && x.p.paused);
+    if (stop) throw new Error(pausedMsg(stop.p.paused));
+    if (bad) throw new Error('Not published: ' + bad.err);
+    return Math.max(...all.map(x => x.p.tax_bps));
+  };
+}
+async function readRules(){
+  const ask = askBook();
+  return setPolicy((await api('/offers')).policy, ask);
 }
 
 /* Offers this wallet signed, kept on the device (audit round 3, B1). When a
@@ -550,22 +587,23 @@ async function load(){
   // and its book read in the same order as Home's: Home follows it at once
   // (a publish or a cancel shows there without waiting for Home's own read)
   const bookAsk = askBook();
+  if (LOADED_FOR !== me) COMMIT = null;
   try {
-    const [book, takes, bal] = await Promise.all([
-      api('/offers').then(b => { takeBook(bookAsk, b); return b; }),
-      me ? api('/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} }),
-      me ? getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, 2)
-         : Promise.resolve({})
+    const takesRead = me ? api('/takes?maker=' + encodeURIComponent(me)) : Promise.resolve({ takes: [], stats: {} });
+    const [book, takes, room] = await Promise.all([
+      // the rules at once: the takes or the balance may come much later (#146 review 6)
+      api('/offers').then(b => { takeBook(bookAsk, b); setPolicy(b.policy, bookAsk); return b; }),
+      takesRead,
+      // taken as soon as it is there: the list of offers may fail or come much later
+      me ? readRoom(me, api, () => balanceOf(me, 2)).then(r => { if (live()) setRoom(r); return r; }) : Promise.resolve(null)
     ]);
     // another wallet is open now, or a newer read started: what this one
     // learned about its own wallet's buyers is kept for that wallet, and
     // nothing of it is drawn on the screen of the wallet open now
     if (!live()) { if (me) takeTakes(me, ask, takes); return; }
-    setPolicy(book.policy);
-    BAL = BigInt((bal.balance && bal.balance.amount) || '0');
-    $('#gx-bal').textContent = human(BAL, 6) + ' LUNC';
+    if (!room) { BAL = 0n; COMMIT = null; }
     const mine = (book.offers || []).filter(o => o.maker === me);
-    MY_LIVE = mine.reduce((a, o) => a + BigInt(o.remaining_lunc), 0n);
+    LOADED_FOR = me;
     drawOffers(mine);
     BOOK = (book.offers || []).filter(o => o.maker !== me);
     drawBook();
@@ -583,6 +621,7 @@ async function load(){
     preview();
   } catch (e) {
     report_('gram', e);
+    if (live()) LOADED_FOR = '';                                // the next tick loads the screen again
     if (live()) say('#gx-status', 'Could not load: ' + (e && e.message || e), true);
   } finally {
     if (gen === LOAD_GEN) LOADING = false;
@@ -590,19 +629,67 @@ async function load(){
 }
 $('#gx-refresh').addEventListener('click', load);
 
+/* The offers are read again every half minute while the screen is open and in
+   view. They were read once, on entering it: an offer published since was not
+   there, and a sold one stayed with its Buy button. A failed read leaves the
+   last ones, without those past their end. What can still be offered moves only
+   when both of its figures were read (commit.js); a screen whose first load
+   failed is loaded again (#146 review). */
+async function bookTick(){
+  const st = $('#st-gram'), me = addrOf();
+  if (!me || !LABS || LOADING || document.hidden || !st || !st.classList.contains('on')) return;
+  if (LOADED_FOR !== me) return load();
+  const gen = LOAD_GEN, bookAsk = askBook();
+  const still = () => gen === LOAD_GEN && !LOADING && addrOf() === me;
+  // the rules at once, not after the balance (#146 review 6): they are nobody's own
+  const rules = b => { if (b && Array.isArray(b.offers) && b.policy) { setPolicy(b.policy, bookAsk); if (still()) summary(); } return b; };
+  const [book] = await Promise.all([api('/offers').then(rules).catch(() => null), readRoom(me, api, () => balanceOf(me, 1)).then(r => { if (still() && r.lunc !== null) setRoom(r); }).catch(() => {})]);
+  if (!still()) return;
+  if (book && Array.isArray(book.offers) && takeBook(bookAsk, book)) {
+    MY_OFFERS = book.offers.filter(o => o.maker === me);
+    BOOK = book.offers.filter(o => o.maker !== me);
+  }
+  const on = o => !(Number(o.expires) <= now());
+  BOOK = BOOK.filter(on);
+  drawOffers(MY_OFFERS.filter(on));
+  drawBook();
+  preview();
+}
+setInterval(bookTick, 30000);
+// The balance and what it already backs, always from the same reads: one with an
+// older other would offer LUNC that are taken. COMMIT null: not known, so no Max
+// and no Publish.
+let COMMIT = null, LOADED_FOR = '', ROOM_N = 0;
+const balanceOf = (me, tries) => getJSON(NET.lcd + '/cosmos/bank/v1beta1/balances/' + me + '/by_denom?denom=uluna', 10000, tries);
+function setRoom(r){
+  if (r.n < ROOM_N) return;
+  ROOM_N = r.n;
+  BAL = r.balance; COMMIT = r.lunc === null ? null : { me: r.me, lunc: r.lunc };
+  $('#gx-bal').textContent = human(BAL, 6) + ' LUNC';
+}
+// a list painted again only when it says something else, with the button that
+// had the focus keeping it
+function repaint(box, html){
+  if (box._said === html && box.innerHTML) return;
+  const f = document.activeElement, id = f && f.dataset && f.dataset.id && box.contains(f) ? f.dataset.id : null;
+  box.innerHTML = html; box._said = html;
+  const again = id && [...box.querySelectorAll('button[data-id]')].find(b => b.dataset.id === id);
+  if (again) again.focus({ preventScroll: true });
+}
+
 let MY_OFFERS = [];
 function drawOffers(list){
   MY_OFFERS = list;
   const box = $('#gx-offers');
-  if (!list.length) { box.innerHTML = '<div class="gx-none">No live offers.</div>'; return; }
-  box.innerHTML = list.map(o =>
+  if (!list.length) { repaint(box, '<div class="gx-none">No live offers.</div>'); return; }
+  repaint(box, list.map(o =>
     '<div class="gx-item">' +
       '<div class="gx-l"><b class="sx-price" data-no-i18n>' + Math.round(1e15 / Number(o.price)).toLocaleString('en-US') + '</b><em>LUNC per 1 GRAM</em>' +
         '<i class="sx-bar"><i style="width:' + (Number(o.total_lunc) > 0 ? Math.max(0, Math.min(100, Math.round(Number(o.remaining_lunc) / Number(o.total_lunc) * 100))) : 0) + '%"></i></i>' +
         '<span>' + human(o.remaining_lunc, 6) + ' of ' + human(o.total_lunc, 6) + ' LUNC left \u00b7 ' +
         human(o.min_lunc, 6) + ' to ' + human(o.max_lunc, 6) + ' per take \u00b7 ends in ' + left(o.expires - now()) + '</span></div>' +
       '<button class="dust gx-cancel" type="button" data-id="' + esc(o.id) + '">cancel</button>' +
-    '</div>').join('');
+    '</div>').join(''));
 }
 
 /* ---------------- active deals ----------------
@@ -891,7 +978,6 @@ let USD = { lunc: null, gram: null };
 let MARKET_AT = null;        // when the prices were read
 let MODE = 0;                // % above market the GRAM field follows, or null once typed by hand
 let HOURS = 24;
-let MY_LIVE = 0n;            // uluna still offered in my live offers
 
 async function loadMarket(){
   const r = await swapRates();
@@ -939,12 +1025,13 @@ const dec = (n, d) => formatRaw(rawFromNumber(n, d), d, currentLang(), { group: 
 // LUNC kept out of Max for the gas of answering takes (review of #15):
 // a maker who offers everything could not pay for the answer and would get a strike
 const GAS_RESERVE = 100000000n;     // 100 LUNC: an answer costs ~8.5 LUNC of gas (review of D10)
-function available(){
-  if (BAL === null) return null;
-  const tax = BigInt(POLICY ? POLICY.tax_bps || 0 : 0);
-  // the Worker counts takes waiting for an answer against the balance too
-  const pending = TAKES.filter(t => t.status === 'pending').reduce((a, t) => a + BigInt(t.lunc), 0n);
-  const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - MY_LIVE - pending;
+// taxBps: a higher burn tax than the one in use, as the last read before a signature had it
+function available(taxBps = 0){
+  // no swap rules, no burn tax: without it the figure would be too high (#146 review 4)
+  if (BAL === null || !POLICY || !COMMIT || COMMIT.me !== addrOf()) return null;
+  const tax = BigInt(Math.max(POLICY.tax_bps, taxBps));
+  // less its live offers and takes waiting for an answer, on both pairs (commit.js)
+  const a = (BAL - GAS_RESERVE) * (10000n - tax) / 10000n - COMMIT.lunc;
   return a > 0n ? a : 0n;
 }
 
@@ -1004,6 +1091,9 @@ function readForm(){
   if (out.min > out.total) out.errs.push('The smallest part cannot be more than the total.');
   out.hours = HOURS;
   const av = available();
+  // unknown, for the wallet whose lists were read: said here. While they are read
+  // the button waits (summary), and a load that failed says so itself
+  if (av === null && out.total > 0n && LOADED_FOR === addrOf()) out.errs.push(ROOM_TEXT);
   if (av !== null && out.total > av) out.errs.push('You can offer up to ' + human(av, 6) + ' LUNC (balance after the burn tax, minus your other live offers and takes waiting for you, and ' + human(GAS_RESERVE, 6) + ' LUNC kept for gas).');
   return out;
 }
@@ -1029,20 +1119,26 @@ function summary(){
   } else box.hidden = true;
   const warn = f.errs.find(e => !/^Enter /.test(e) && !/^Add the TON/.test(e));
   say('#gx-msg', warn || '', !!warn);
-  $('#gx-post').disabled = !canSign() || f.errs.length > 0;
+  const known = available() !== null;
+  $('#gx-max-btn').disabled = !known;
+  $('#gx-post').disabled = !known || !canSign() || f.errs.length > 0;
 }
 
 // TON address: remembered per wallet, shown as one line once known
 const TON_ADDR = () => ($('#gx-ton').value || '').trim();
+// the field opened with "change" stays open until an address is entered, also
+// while the screen reads its lists again (#146 review)
+let TON_EDIT = '';
 function showTon(){
+  if (TON_EDIT && TON_EDIT === addrOf()) return;
   const a = TON_ADDR();
   const known = tonOk(a);
   $('#gx-ton-line').hidden = !known;
   $('#gx-ton-edit').hidden = known;
   if (known) $('#gx-ton-short').textContent = a.slice(0, 6) + '\u2026' + a.slice(-6);
 }
-$('#gx-ton-change').addEventListener('click', () => { $('#gx-ton-line').hidden = true; $('#gx-ton-edit').hidden = false; $('#gx-ton').focus(); });
-$('#gx-ton').addEventListener('change', () => { if (tonOk(TON_ADDR())) { try { localStorage.setItem(tonKey(), TON_ADDR()); } catch (e) {} showTon(); } summary(); });
+$('#gx-ton-change').addEventListener('click', () => { TON_EDIT = addrOf(); $('#gx-ton-line').hidden = true; $('#gx-ton-edit').hidden = false; $('#gx-ton').focus(); });
+$('#gx-ton').addEventListener('change', () => { if (tonOk(TON_ADDR())) { TON_EDIT = ''; try { localStorage.setItem(tonKey(), TON_ADDR()); } catch (e) {} showTon(); } summary(); });
 $('#gx-ton').addEventListener('input', summary);
 
 $('#gx-sell').addEventListener('input', follow);
@@ -1064,11 +1160,19 @@ document.querySelectorAll('.gx-chip[data-h]').forEach(b => b.addEventListener('c
 
 function preview(){ showTon(); follow(); }
 
+// what the offer is published against, looked at again right before signing, as on
+// the USDT screen (#146 review 2): not known, or no longer enough, stops it
+function roomProblem(total, taxBps){
+  const av = available(taxBps);
+  if (av === null) return POLICY_ERR ? 'Not published: ' + POLICY_ERR : ROOM_TEXT;
+  return total > av ? 'Your LUNC balance changed: you can offer up to ' + human(av, 6) + ' LUNC now, so this offer was not published.' : '';
+}
 $('#gx-post').addEventListener('click', async function(){
   // the price the amount follows may have run out since it was worked out
   follow();
   const f = readForm(), who = addrOf();
   if (f.errs.length) { say('#gx-msg', f.errs[0], true); buzz('error'); return; }
+  { const rp = roomProblem(f.total); if (rp) { say('#gx-msg', rp, true); buzz('error'); return; } }
   if (!(await needTerms())) { say('#gx-msg', 'Accept the Terms of Use to publish an offer.', true); return; }
   if (addrOf() !== who) { say('#gx-msg', 'Another wallet was opened, so this offer was not published. Check the form and publish again.', true); return; }
   // the form as it stands now, not as it was before the terms were read: the
@@ -1098,7 +1202,14 @@ $('#gx-post').addEventListener('click', async function(){
   try {
     await consent('Publish this offer', lines, payload, async function (m, step) {
       step(0);
-      const signed = await signArbitrary(m, addrOf(), payload);
+      // the rules as they are now, not as they were when the sheet opened (lastRules)
+      const judge = await lastRules();
+      const taxBps = judge();
+      if (addrOf() !== who) throw new Error('Another wallet was opened, so this offer was not published. Check the form and publish again.');
+      // no wait between this and the signature
+      const rp = roomProblem(f.total, taxBps);
+      if (rp) throw new Error(rp);
+      const signed = await signArbitrary(m, who, payload);
       // the offer's id is the sha256 of the signed text, as the Worker works it
       // out: its copy is kept and read back BEFORE posting, so no live offer is
       // left that this device cannot answer (audit D7)
@@ -1548,7 +1659,7 @@ function heldAt(t, n){
   return paid > 0 ? Math.min(now(), paid) : now();
 }
 async function checkTake(t){
-  if (!POLICY) setPolicy((await api('/offers')).policy);
+  if (!POLICY) await readRules();
   if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
   // what I signed, not the Worker's copy of it (audit round 3, B1)
   const offer = signedOffer(t.offer_id);
@@ -1875,7 +1986,7 @@ async function watchTakes(){
   if (addrOf() !== me) return;
   // an answer without a list says nothing about the buyers: all kept
   if (!d || !Array.isArray(d.takes)) return;
-  if (!POLICY) { try { setPolicy((await api('/offers')).policy); } catch (e) {} }
+  if (!POLICY) { try { await readRules(); } catch (e) {} }
   if (addrOf() !== me) return;
   const list = takeTakes(me, ask, d);
   if (!list) return;
@@ -2017,8 +2128,8 @@ function drawBook(){
   const box = $('#gx-book');
   const list = BOOK.slice().sort((a, b) => (BigInt(a.price) < BigInt(b.price) ? -1 : 1));
   $('#gx-book-n').textContent = list.length ? list.length + ' live' : '';
-  if (!list.length) { box.innerHTML = '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'; return; }
-  box.innerHTML = list.map(function (o, k) {
+  if (!list.length) { repaint(box, '<div class="gx-none sx-empty"><b>No offers yet</b><span>Want to sell LUNC? Publish an offer, and Frontier tells you when a buyer comes.</span><button class="btn solid sx-make" type="button">Create an offer</button></div>'); return; }
+  repaint(box, list.map(function (o, k) {
     // numbers only: the Worker's data never reaches the page as markup (audit round 3, B2)
     const st = o.maker_stats || {};
     const ans = Math.max(0, Math.floor(Number(st.answered) || 0)), miss = Math.max(0, Math.floor(Number(st.unanswered) || 0));
@@ -2030,7 +2141,7 @@ function drawBook(){
         '<span>' + rec + '</span></div></div>' +
       '<button class="btn solid gx-answer gx-buy-btn" type="button" data-id="' + esc(o.id) + '">Buy</button>' +
     '</div>';
-  }).join('');
+  }).join(''));
   paintIcons(box);
 }
 $('#gx-book').addEventListener('click', function(e){
@@ -2149,7 +2260,7 @@ $('#gx-bb-pay').addEventListener('click', async function(){
     if (!tc.wallet) { await tc.openModal(); bbSay('Connect your TON wallet, then press Pay again.'); return; }
     const acc = tonAccount();
     if (acc.chain !== NET.tonChain) { bbSay('Your TON wallet is on the wrong network: switch it to ' + (NET.tonChain === '-3' ? 'testnet' : 'mainnet') + '.', true); return; }
-    const policy = POLICY || setPolicy((await api('/offers')).policy);
+    const policy = POLICY || await readRules();
     if (!policy) { bbSay(POLICY_ERR || 'The swap rules could not be loaded. Try again in a minute.', true); return; }
     if (policy.paused) { bbSay(pausedMsg(policy.paused), true); load(); return; }
     // the fee from the rules just loaded, not from the quote drawn before them (audit C6)
@@ -2292,7 +2403,8 @@ function buyLine(b){
     ? 'Your GRAM is on its way into the lock on TON. The seller is told as soon as it lands. Keep Frontier open until the LUNC arrives' + KEEP_OPEN + ': it finishes the swap once the seller has locked.'
     : 'Your GRAM is on its way into the lock on TON. Usually under a minute. Keep this page open' + announceBy(b) + ', so the seller is told, then until the LUNC arrives.';
   if (b.stage === 'announced') return 'The seller has been told. Waiting for them to lock your LUNC (up to ' + left(Math.max(0, (POLICY ? POLICY.answer_window_sec : 900))) + '). Keep Frontier open meanwhile' + KEEP_OPEN + ': it hands the secret to the relayer once it has checked the seller\u2019s lock.';
-  if (b.stage === 'claiming') return 'The seller locked your LUNC and this wallet checked it \u2713. The relayer is claiming it for you now.';
+  // kept back, too close to the end: nobody claims for the buyer, and problemOf says what to do (#148 review)
+  if (b.stage === 'claiming') return 'The seller locked your LUNC and this wallet checked it \u2713.' + (b.claimWhy === 'late' && !b.handed ? '' : ' The relayer is claiming it for you now.');
   if (b.stage === 'unanswered') return 'The seller did not answer. ' + (!late && now() >= b.timeout ? TIME_TEXT : 'Your GRAM can come back ' + (late ? 'now.' : 'in ' + left(b.timeout - now()) + '.'));
   if (b.stage === 'refunding') return 'Refund sent. The GRAM comes back to your TON wallet in a minute.';
   return b.stage;
@@ -2537,7 +2649,7 @@ async function sellerLockOk(b, take){
   if (reads.some(r => !r)) return ['the seller\u2019s lock could not be read' + (reads.length > 1 ? ' from both nodes' : '') + ' right now'];
   if (reads.length > 1 && JSON.stringify(reads[0]) !== JSON.stringify(reads[1])) return ['two nodes disagree about the seller\u2019s lock'];
   const l = reads[0];
-  if (!POLICY) setPolicy((await api('/offers')).policy);
+  if (!POLICY) await readRules();
   if (!POLICY) return [POLICY_ERR || 'the swap rules could not be loaded'];
   const p = POLICY;
   let taxBps;
@@ -2961,9 +3073,9 @@ $('#gx-pin').addEventListener('input', async function(){
    TON flow above does not change. */
 // the pinned TON rules, loaded if need be: the Terra side's numbers and the burn tax
 async function terraPolicy(){
-  if (!POLICY) setPolicy((await api('/offers')).policy);
+  if (!POLICY) await readRules();
   if (!POLICY) throw new Error((POLICY_ERR || 'the swap rules could not be loaded') + ' Not answering without them.');
   return POLICY;
 }
-export { api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, clockHeld, chainSkew, lockOver, provenOver, NOT_OVER, needTerms, backNote,
+export { repaint, api, consent, say, human, left, esc, feeFor, feeLine, lockIdOf, clockProblem, clockHeld, chainSkew, lockOver, provenOver, NOT_OVER, needTerms, backNote,
   relayerUrl, terraPolicy, taxBpsFor, pausedMsg, pairNotice, LABS };
