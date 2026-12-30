@@ -130,6 +130,22 @@ NETS.mainnet = {
     min_deal: '5000000000',           // 5 GRAM
     max_deal: '500000000000',         // 500 GRAM
     max_open_takes_per_taker: 3
+  },
+  // USDT on Tron for LUNC, as on testnet above; the Worker's env.mainnet has the same values
+  tron: {
+    // the team-only trial (widgets#89): shown only on a device that opened the wallet
+    // with ?usdt-trial=1 (0 ends it). Everyone else sees what they saw before. The
+    // offers service holds the list of who may trade; this line goes at the opening
+    trial: true,
+    api: 'https://api.trongrid.io',
+    htlc: 'REPLACE_WITH_MAINNET_HTLC_TRON',             // contracts/htlc-tron HtlcTron, the only mainnet deploy
+    usdt: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',        // Tether USDT-TRC20
+    fee_to: 'TJeNqksD561khcbyc6n9G25mxdSEF5PDDE',      // the Tron treasury multisig, 2-of-3 (Joker, Pablo, Nans)
+    relayer: 'TUEYM4BebamtNDtHwBTnnfgY1V9JXn3jTu',
+    fee_bps: 30,                                        // 0.3%
+    min_fee: '1000000',                                 // at least 1 USDT
+    explorer: 'https://tronscan.org/#/transaction/',
+    walletconnect: NETS.testnet.tron.walletconnect
   }
 };
 
@@ -151,7 +167,17 @@ function pickNet(){
   } catch (e) { /* no browser here */ }
   return NETS.mainnet.ready ? NETS.mainnet : NETS.testnet;
 }
-const GRAM_NET = pickNet();
+function withTrial(net){
+  if (!net.tron || !net.tron.trial) return net;
+  try {
+    const q = new URLSearchParams(location.search).get('usdt-trial');
+    if (q === '1') localStorage.setItem('fw:usdt-trial', '1');
+    if (q === '0') localStorage.removeItem('fw:usdt-trial');
+    if (localStorage.getItem('fw:usdt-trial') === '1') return net;
+  } catch (e) { /* no browser here, or no storage */ }
+  return Object.assign({}, net, { tron: undefined });
+}
+const GRAM_NET = withTrial(pickNet());
 
 // The Terms of Use the swap is offered under (terms.html). A new version id
 // asks every user to accept again before their next offer or buy.
